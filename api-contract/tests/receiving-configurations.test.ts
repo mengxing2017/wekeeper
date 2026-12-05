@@ -1,6 +1,9 @@
 import {afterEach, expect, it, vi} from 'vitest'
 import {mobileReceivingConfigurations, wecomReceivingConfigurations} from '../src/modules/receiving-configurations'
 import fixture from '../fixtures/receiving-configuration.json'
+import resourcesFixture from '../fixtures/mobile-candidate-resources.json'
+import duplicateFixture from '../fixtures/receiving-target-duplicate.json'
+import type {ReceivingResources} from '../src/modules/receiving-configurations'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -31,4 +34,32 @@ it('creates a receiving target directly in a business unit',async()=>{
  expect(await mobileReceivingConfigurations.target(unit,id,input)).toEqual({id,name:'接收群'})
  expect(fetchMock.mock.calls[0][0]).toBe(`/api/v1/mobile-execution/business-units/${unit}/receiving-targets/${id}`)
  expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({data:{type:'receiving-targets',attributes:input}})
+})
+
+it('preserves receiving target identity and duplicate confirmation on explicit retry', async () => {
+  const unit = fixture.configuration.business_unit_id
+  const {id, ...attributes} = duplicateFixture
+  const fetchMock = vi.fn().mockImplementation(async () => Response.json({data: {type: 'receiving-targets', id, attributes}}, {headers: {'content-type': 'application/vnd.api+json'}}))
+  vi.stubGlobal('fetch', fetchMock)
+  const input = {client_kind: 'wechat' as const, name: '个人微信接收群', directory_group_id: null}
+  const result = await mobileReceivingConfigurations.target(unit, id, input)
+  expect(result).toEqual(duplicateFixture)
+  if (!('confirmation_required' in result)) throw new Error('expected duplicate confirmation')
+  await mobileReceivingConfigurations.target(unit, id, {...input, duplicate_confirmation: result.duplicate_confirmation})
+  expect(fetchMock.mock.calls[1][0]).toBe(fetchMock.mock.calls[0][0])
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body).data.attributes).toEqual({...input, duplicate_confirmation: duplicateFixture.duplicate_confirmation})
+})
+
+it('exposes actual resource eligibility without equating configuration phones to enabled bindings', async () => {
+  const resources: ReceivingResources = {
+    ...resourcesFixture,
+    targets: resourcesFixture.targets.map(target => ({...target, client_kind: 'wechat'})),
+  }
+  const unit = fixture.configuration.business_unit_id
+  const fetchMock = vi.fn().mockResolvedValue(Response.json({data: {type: 'receiving-resources', id: unit, attributes: resources}}, {headers: {'content-type': 'application/vnd.api+json'}}))
+  vi.stubGlobal('fetch', fetchMock)
+  expect(await mobileReceivingConfigurations.resources(unit)).toMatchObject(resources)
+  expect(fetchMock.mock.calls[0][0]).toBe(`/api/v1/mobile-execution/business-units/${unit}/receiving-resources`)
+  expect(resources.devices[0].enabled).toBe(true)
+  expect(resources.bindings[0].enabled).toBe(false)
 })

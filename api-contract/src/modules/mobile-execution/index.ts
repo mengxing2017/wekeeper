@@ -1,4 +1,6 @@
 import type {MobileClient} from "./client-kind"
+import type {DuplicateConfirmation} from './resource-types'
+export type {DuplicateConfirmation} from './resource-types'
 export {mobileClientLabels,type MobileClient} from "./client-kind"
 import { requestCollection, requestResource, type Collection } from '../../http'
 export interface MobileTarget {
@@ -8,9 +10,6 @@ export interface MobileTarget {
 export interface TargetInput {
   client_kind: MobileClient; search_text: string; remark?: string;
   duplicate_confirmation?: string;
-}
-export interface DuplicateConfirmation {
-  id: string; confirmation_required: true; duplicate_confirmation: string;
 }
 export interface MobileDevice {
   id: string; name: string; enabled: boolean; last_seen_at: string | null;
