@@ -8,7 +8,7 @@ it('unit schemes and task previews use explicit scopes without opening a resourc
  await business.businessScheme('unit/a')
  await business.saveBusinessScheme(input,'save','unit/a')
  await business.inheritBusinessScheme('unit/a',{expected_revision:1,reason:'默认',confirmed:true},'inherit')
- await business.taskPreview({business_unit_id:'unit/a',target_ids:['target'],message:'  原样文字\n',between_targets_seconds:30},'preview')
+ await business.taskPreview({client_kind:'wechat',business_unit_id:'unit/a',target_ids:['target'],message:'  原样文字\n',between_targets_seconds:30},'preview')
  expect(calls[0]).toEqual(['/api/v1/mobile-execution/business-schemes/units/unit%2Fa'])
  expect(calls[1]).toEqual(['/api/v1/mobile-execution/business-schemes/units/unit%2Fa/versions','POST',input,undefined,{'Idempotency-Key':'save'}])
  expect((calls[2] as unknown[])[0]).toBe('/api/v1/mobile-execution/business-schemes/units/unit%2Fa/inheritances')
@@ -86,7 +86,7 @@ it('scheme writes and task previews use their Rust JSON API resource types',asyn
  await business.saveBusinessScheme(input,'save')
  await business.saveBusinessScheme(input,'unit-save','unit')
  await business.inheritBusinessScheme('unit',{expected_revision:2,reason:'restore',confirmed:true},'inherit')
- const preview={business_unit_id:null,target_ids:['target'],message:'正文',between_targets_seconds:30}
+ const preview={client_kind:'wechat' as const,business_unit_id:null,target_ids:['target'],message:'正文',between_targets_seconds:30}
  await business.taskPreview(preview,'preview')
  expect(calls.map(c=>(c.body as {data:{type:string}}).data.type)).toEqual(['mobile-business-schemes','mobile-business-schemes','mobile-business-schemes','mobile-task-previews'])
  expect(calls[3].body).toEqual({data:{type:'mobile-task-previews',attributes:preview}})

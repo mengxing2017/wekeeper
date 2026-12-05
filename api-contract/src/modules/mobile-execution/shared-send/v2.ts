@@ -57,7 +57,7 @@ export function createSharedSendV2Client(client:Pick<Client,'requestResource'>) 
 }
 
 
-export interface TaskPreviewInput {draft_id?:string;expected_revision?:number;business_unit_id:string|null;target_ids:string[];message:string;between_targets_seconds:number;selections?:Array<{target_id:string;device_id:string}>}
+export interface TaskPreviewInput {client_kind:MobileClient;draft_id?:string;expected_revision?:number;business_unit_id:string|null;target_ids:string[];message:string;between_targets_seconds:number;selections?:Array<{target_id:string;device_id:string}>}
 
 export interface SendingStatus {platform:'default'|'disabled'|'enabled';can_confirm:boolean;owner:string;message:string}
 export interface BusinessSchemeInput {expected_revision:number;enabled:boolean;confirmed:boolean;timezone:string;allowed_windows:ResolvedScheme['allowed_windows'];limits:ResolvedScheme['limits'];reason:string}
