@@ -47,3 +47,4 @@ report/
 /docs/.vitepress/cache/
 
 /docs/.vitepress/caddy/
+.scratch/
