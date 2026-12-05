@@ -45,12 +45,22 @@ function useActions(scope: string) {
   return { busy, run, error }
 }
 
-export function ExecutionDevices() {
-  const [page, setPage] = useState(1),
+export function ExecutionDevices({ selectedDeviceId, onSelectDevice, onViewBindings, pageNumber, onPageChange }: {
+  selectedDeviceId?: string
+  onSelectDevice?: (id: string) => void
+  onViewBindings?: (id: string) => void
+  pageNumber?: number
+  onPageChange?: (page: number) => void
+} = {}) {
+  const [localPage, setLocalPage] = useState(1),
     [pairing, setPairing] = useState<{ code: string; expiresAt: string; name: string } | null>(
       null,
     ),
-    [deviceId, setDeviceId] = useState('')
+    [localDeviceId, setLocalDeviceId] = useState('')
+  const page = pageNumber ?? localPage
+  const setPage = onPageChange ?? setLocalPage
+  const deviceId = selectedDeviceId ?? localDeviceId
+  const setDeviceId = onSelectDevice ?? setLocalDeviceId
   const devices = useQuery({
     queryKey: ['mobile', 'platform', 'devices', page],
     queryFn: () => api.devices(page),
@@ -58,6 +68,8 @@ export function ExecutionDevices() {
     refetchOnWindowFocus: 'always',
   })
   const devicesFresh = useControlFreshness(devices.dataUpdatedAt, devices.isError)
+  const deviceDetail = useQuery({ queryKey: ['mobile', 'platform', 'device', deviceId], queryFn: () => api.device(deviceId), enabled: Boolean(deviceId) && !devices.data?.items.some(device => device.id === deviceId) })
+  const selectedDevice = devices.data?.items.find(device => device.id === deviceId) ?? deviceDetail.data
   const cache = useQueryClient(),
     actions = useActions('platform')
   const refresh = async () => {
@@ -69,6 +81,7 @@ export function ExecutionDevices() {
         (e, i) => e && <Alert key={i} type="error" title={e.message} />,
       )}
       {actions.error && <Alert type="error" title={actions.error} />}
+      {deviceDetail.error && <Alert type="error" title={deviceDetail.error.message} action={<Button onClick={() => setDeviceId('')}>关闭设备详情</Button>} />}
       {pairing && (
         <Alert
           type="warning"
@@ -145,8 +158,8 @@ export function ExecutionDevices() {
           subject="设备"
         />
       </Card>
-      {devices.data?.items
-        .filter((d) => d.id === deviceId)
+      {[selectedDevice]
+        .filter((device) => device !== undefined)
         .map((d) => (
           <Drawer open size="large" key={d.id} title="设备管理" onClose={() => setDeviceId('')}>
             <Card
@@ -158,6 +171,7 @@ export function ExecutionDevices() {
                 设备 ID：{d.id} · 最近业务接触：{d.last_seen_at ?? '尚未连接'}
               </p>
               <Space wrap>
+                <Button href={onViewBindings ? undefined : `/admin?view=mobile-target-bindings&device_id=${encodeURIComponent(d.id)}`} onClick={() => onViewBindings?.(d.id)}>查看候选绑定</Button>
                 <Button href={`/admin?view=mobile-delivery-exchanges&device_id=${encodeURIComponent(d.id)}`}>查看执行包记录</Button>
                 <Button
                   disabled={actions.busy}

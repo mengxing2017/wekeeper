@@ -22,6 +22,7 @@ export const pageHelp: Record<string, string> = {
   'mobile-manual-compose': 'operator/mobile-execution-tasks',
   'mobile-task-detail': 'operator/mobile-execution-tasks',
   'mobile-targets': 'operator/mobile-targets',
+  'mobile-target-bindings': 'operator/mobile-targets#candidate-bindings',
   'mobile-business-schemes': 'platform-admin/shared-mobile-resources',
   'execution-devices': 'operator/execution-resources',
   'wecom-senders': 'operator/official-senders',

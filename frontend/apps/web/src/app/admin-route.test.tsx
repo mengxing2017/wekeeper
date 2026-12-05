@@ -6,6 +6,35 @@ import { AppRoutes } from './routes'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+it('registers candidate bindings separately and clears resource filters when switching pages', async () => {
+  const targetId = '00000000-0000-4000-8000-000000000001'
+  const requests: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    requests.push(url)
+    const reply = (type: string, attributes: unknown) => Response.json({ data: { type, id: 'current', attributes } }, { headers: { 'Content-Type': 'application/vnd.api+json' } })
+    if (url.endsWith('/auth/session')) return reply('sessions', { csrf: 'csrf', user: { id: 'admin', username: 'admin', display_name: '系统管理员', platform_admin: true, wecom_authenticated: false } })
+    if (url.includes(`/mobile-execution/targets/${targetId}`)) return reply('mobile-targets', { id: targetId, client_kind: 'wecom', search_text: '同名群', remark: '', enabled: true, metadata_revision: 1, locator_revision: 1, archived_at: null })
+    if (url.includes('/mobile-execution/target-bindings') || url.includes('/mobile-execution/targets?')) return Response.json({ data: [], meta: { page: { number: 1, size: 30, has_more: false } } }, { headers: { 'Content-Type': 'application/vnd.api+json' } })
+    throw new Error(`Unexpected request: ${url}`)
+  }))
+  const router = createMemoryRouter([{ path: '*', element: <AppRoutes /> }], { initialEntries: [`/admin?view=mobile-target-bindings&target_id=${targetId}&search=群&page=2`] })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>)
+  await screen.findByRole('heading', { name: '手机候选绑定', level: 1 }, { timeout: 15000 })
+  await waitFor(() => expect(requests.some(url => url.includes('target-bindings?') && url.includes(`target_id=${targetId}`))).toBe(true))
+  fireEvent.click(screen.getByRole('menuitem', { name: '手机目标群' }))
+  await screen.findByRole('heading', { name: '手机目标群', level: 1 })
+  expect(new URLSearchParams(router.state.location.search).get('target_id')).toBeNull()
+  expect(new URLSearchParams(router.state.location.search).get('search')).toBeNull()
+  expect(new URLSearchParams(router.state.location.search).get('page')).toBeNull()
+  expect(requests.some(url => /workspace|school/.test(url))).toBe(false)
+  await act(async () => { await router.navigate(-1) })
+  await screen.findByRole('heading', { name: '手机候选绑定', level: 1 })
+  expect(new URLSearchParams(router.state.location.search).get('target_id')).toBe(targetId)
+  expect(new URLSearchParams(router.state.location.search).get('page')).toBe('2')
+  router.dispose()
+})
+
 it('registers a separate execution-package page and does not carry automatic record filters across navigation', async () => {
   const requests: string[] = []
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {

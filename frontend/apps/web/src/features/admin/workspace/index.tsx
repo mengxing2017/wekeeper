@@ -12,6 +12,7 @@ import { MobileExecutionTasks } from '../../operations/mobile-execution/tasks'
 import { ManualTaskList } from '../../operations/mobile-execution/manual-task-list'
 import { SharedMobileResources } from '../mobile-resources'
 import { MobileTargets } from '../../operations/mobile-execution/targets'
+import { TargetBindings } from '../mobile-resources/target-bindings'
 import { navigation, visibleNavigationKeys, DEFAULT_ADMIN_VIEW, type NavigationPage } from '../../../app/navigation'
 import { ListPanel } from '../../../shared/list-panel'
 import { formatDate } from '../../../shared/format-date'
@@ -71,10 +72,31 @@ export function Workspace() {
 function Admin({ user, logout }: { user: User; logout: () => Promise<void> }) {
   const cache = useQueryClient()
   const [params, setParams] = useSearchParams()
+  const location = useLocation()
   const allowedKeys = visibleNavigationKeys(user.platform_admin)
   const tab = params.get('view') ?? DEFAULT_ADMIN_VIEW
   const knownPage = navigation.find(n => n.key === tab)
-  const navigate = (view: string) => setParams(previous => { const next = new URLSearchParams(previous); if (view !== previous.get('view') && [view, previous.get('view')].some(value => value === 'mobile-dispatch-records' || value === 'mobile-delivery-exchanges')) for (const key of dispatchUrlKeys) next.delete(key); next.set('view',view); next.delete('subview'); for (const key of [...next.keys()]) if (key.startsWith('stats_')) next.delete(key); return next })
+  const navigate = (view: string) => setParams(previous => {
+    const next = new URLSearchParams(previous)
+    if (view !== previous.get('view')) {
+      if ([view, previous.get('view')].some(value => value === 'mobile-dispatch-records' || value === 'mobile-delivery-exchanges')) {
+        for (const key of dispatchUrlKeys) next.delete(key)
+      }
+      if ([view, previous.get('view')].some(value => ['mobile-targets', 'mobile-target-bindings', 'execution-devices'].includes(value ?? ''))) {
+        for (const key of ['target_id', 'device_id', 'client_kind', 'search', 'page']) next.delete(key)
+      }
+    }
+    next.set('view', view)
+    next.delete('subview')
+    for (const key of [...next.keys()]) if (key.startsWith('stats_')) next.delete(key)
+    return next
+  })
+  const updateDeviceLocation = (key: 'device_id' | 'page', value?: string) => setParams(previous => {
+    const next = new URLSearchParams(previous)
+    if (value) next.set(key, value)
+    else next.delete(key)
+    return next
+  }, { replace: true })
   const refresh = async () => { await cache.invalidateQueries({queryKey:['business']}) }
   function renderPage(page: NavigationPage) {
     switch (page.kind) {
@@ -92,10 +114,17 @@ function Admin({ user, logout }: { user: User; logout: () => Promise<void> }) {
       case 'mobile-manual-compose': return <MobileExecutionTasks admin mode="compose" />
       case 'mobile-task-detail': return <MobileExecutionTasks admin mode="detail" />
       case 'mobile-targets': return <MobileTargets admin />
+      case 'mobile-target-bindings': return <TargetBindings />
       case 'wecom-senders': return <OfficialSenders />
       case 'broadcast-tasks': return <BroadcastTasks admin platformAdmin />
       case 'groups': return <Panel administrator platformAdmin resource="groups" refresh={refresh} />
-      case 'execution-devices': return <ExecutionDevices />
+      case 'execution-devices': return <ExecutionDevices
+        selectedDeviceId={params.get('device_id') ?? ''}
+        pageNumber={Math.max(1, Number(params.get('page')) || 1)}
+        onPageChange={page => updateDeviceLocation('page', String(page))}
+        onSelectDevice={id => updateDeviceLocation('device_id', id)}
+        onViewBindings={id => setParams(new URLSearchParams({ view: 'mobile-target-bindings', device_id: id }), { state: { mobileResourceReturn: location.pathname + location.search } })}
+      />
       case 'mobile-business-schemes': return <SharedMobileResources />
       case 'wecom-assets': return <Assets />
       case 'wecom-directory': return <Directory />

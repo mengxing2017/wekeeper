@@ -6,6 +6,7 @@ import { api } from './api'
 vi.mock('./api', () => ({
   api: {
     devices: vi.fn(),
+    device: vi.fn(),
     createDevice: vi.fn(),
     enrollment: vi.fn(),
   },
@@ -72,4 +73,17 @@ it('shows a grouped short code and explains that device ID entry is unnecessary'
   expect(api.enrollment).toHaveBeenCalledWith('device', { expected_revision: 1 }, expect.any(String))
   fireEvent.click(screen.getByRole('button', { name: /^关\s*闭$/ }))
   expect(screen.queryByText('0012 3456')).toBeNull()
+})
+
+it('opens a device deep link outside the current list page and links its exact candidate relations', async () => {
+  vi.mocked(api.devices).mockResolvedValue({ items: [] })
+  vi.mocked(api.device).mockResolvedValue({
+    id: 'off-page-phone', revision: 1, name: '深链手机', enabled: false,
+    credential_generation: 0, client_instance_id: null, last_seen_at: null,
+    created_at: '2026-10-30T00:00:00Z',
+  })
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ExecutionDevices selectedDeviceId="off-page-phone" /></QueryClientProvider>)
+  const link = await screen.findByRole('link', { name: '查看候选绑定' })
+  expect(link.getAttribute('href')).toBe('/admin?view=mobile-target-bindings&device_id=off-page-phone')
+  expect(api.device).toHaveBeenCalledWith('off-page-phone')
 })

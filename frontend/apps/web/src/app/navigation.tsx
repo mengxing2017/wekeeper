@@ -35,6 +35,7 @@ export const navigationDomains = [
   { key: 'support', label: '系统管理', icon: <SafetyCertificateOutlined /> },
 ] as const
 export type NavigationPage =
+  | {kind: 'mobile-target-bindings'}
   | {kind: 'statistics-overview' | 'mobile-dispatch-records' | 'mobile-delivery-exchanges' | 'groups' | 'broadcast-tasks' | 'execution-devices' | 'mobile-business-schemes' | 'mobile-manual-tasks' | 'mobile-manual-compose' | 'mobile-task-detail' | 'mobile-targets' | 'wecom-senders' | 'audit' | 'wecom-assets' | 'wecom-directory' | 'administrators' | 'source-credentials' | 'advertisements' | 'keyword-rules' | 'source-automation-tasks'}
   | {kind: 'receiving-configurations'; channel: 'mobile' | 'wecom'}
   | {kind: 'source-routes'; mode: 'receipts' | 'configuration'}
@@ -84,7 +85,8 @@ export const navigation: NavigationItem[] = [
   { key: 'mobile-manual-tasks', page: {kind: 'mobile-manual-tasks'}, icon: <ScheduleOutlined />, label: '手动发送', description: '查看人工发送任务与草稿，从新建入口编写、预览并确认。', domain: 'mobile' },
   { key: 'mobile-manual-compose', page: {kind: 'mobile-manual-compose'}, icon: <SendOutlined />, label: '新建手动发送', description: '编辑手机群消息并预览确认。', domain: 'mobile', hidden:true },
   { key: 'mobile-task-detail', page: {kind: 'mobile-task-detail'}, icon: <HistoryOutlined />, label: '发送详情', description: '查看授权、逐群进度、执行尝试与诊断。', domain: 'mobile', hidden:true },
-  { key: 'mobile-targets', page: {kind: 'mobile-targets'}, icon: <AimOutlined />, label: '手机目标群', description: '管理独立手机搜索目标和设备绑定，与官方客户群隔离。', domain: 'mobile' },
+  { key: 'mobile-targets', page: {kind: 'mobile-targets'}, icon: <AimOutlined />, label: '手机目标群', description: '维护手机目标群的类型、名称、备注和启用状态。', domain: 'mobile' },
+  { key: 'mobile-target-bindings', page: {kind: 'mobile-target-bindings'}, icon: <AimOutlined />, label: '手机候选绑定', description: '维护手机与目标群的候选关系及真实关系约束。', domain: 'mobile' },
   { key: 'mobile-receiving-configurations', page: {kind: 'receiving-configurations', channel: 'mobile'}, icon: <ControlOutlined />, label: '手机接收配置', description: '按业务单位维护接收群与候选手机。', domain: 'mobile' },
   { key: 'wecom-receiving-configurations', page: {kind: 'receiving-configurations', channel: 'wecom'}, icon: <WechatOutlined />, label: '企业微信接收配置', description: '按业务单位维护接收群与发送账号。', domain: 'wecom' },
   { key: 'wecom-senders', page: {kind: 'wecom-senders'}, icon: <UserOutlined />, label: '发送账号', description: '查看已核实的官方成员及发送资格，与手机账号无关。', domain: 'wecom' },

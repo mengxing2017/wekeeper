@@ -15,6 +15,13 @@ it('every visible entry identifies a distinct page or meaningful business mode',
  expect(new Set(pages).size).toBe(pages.length)
 })
 
+it('separates target metadata and global candidate relationships into adjacent pages', () => {
+ const targetIndex = navigation.findIndex(item => item.key === 'mobile-targets')
+ expect(navigation[targetIndex].description).not.toContain('设备绑定')
+ expect(navigation[targetIndex + 1]).toMatchObject({key:'mobile-target-bindings', label:'手机候选绑定', page:{kind:'mobile-target-bindings'}})
+ expect(visibleNavigationKeys(false)).not.toContain('mobile-target-bindings')
+})
+
 it('keeps statistics as the explicit default and first independent entry',async()=>{
  const {DEFAULT_ADMIN_VIEW}=await import('./navigation')
  expect(DEFAULT_ADMIN_VIEW).toBe('statistics-overview')
