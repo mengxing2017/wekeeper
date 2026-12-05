@@ -111,6 +111,16 @@ impl<R: Store> Service<R> {
     pub async fn task_read(&self, a: &Actor, id: Option<Uuid>) -> Result<Value> {
         self.0.task_read(a, id).await
     }
+    pub async fn manual_tasks(
+        &self,
+        actor: &Actor,
+        query: crate::distribution::domain::shared_mobile::task_queries::ManualTaskQuery,
+        drafts: bool,
+    ) -> Result<Value> {
+        actor.platform()?;
+        query.validate()?;
+        self.0.manual_tasks(actor, query, drafts).await
+    }
     pub async fn device_write(
         &self,
         c: &Credential,

@@ -103,6 +103,12 @@ pub trait Store: Clone + Send + Sync {
         command: TaskCommand,
     ) -> impl Future<Output = Result<Value>> + Send;
     fn task_read(&self, a: &Actor, id: Option<Uuid>) -> impl Future<Output = Result<Value>> + Send;
+    fn manual_tasks(
+        &self,
+        actor: &Actor,
+        query: crate::distribution::domain::shared_mobile::task_queries::ManualTaskQuery,
+        drafts: bool,
+    ) -> impl Future<Output = Result<Value>> + Send;
     fn device_write(
         &self,
         c: &Credential,

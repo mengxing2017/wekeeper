@@ -40,6 +40,30 @@ async fn list(State(a): State<Application>, actor: Actor) -> Result<ApiResponse>
         service(&a).task_read(&actor, None).await?,
     ))
 }
+async fn manual_list(
+    State(application): State<Application>,
+    actor: Actor,
+    Query(query): Query<crate::distribution::domain::shared_mobile::task_queries::ManualTaskQuery>,
+) -> Result<ApiResponse> {
+    Ok(resource(
+        "mobile-manual-task-pages",
+        service(&application)
+            .manual_tasks(&actor, query, false)
+            .await?,
+    ))
+}
+async fn drafts(
+    State(application): State<Application>,
+    actor: Actor,
+    Query(query): Query<crate::distribution::domain::shared_mobile::task_queries::ManualTaskQuery>,
+) -> Result<ApiResponse> {
+    Ok(resource(
+        "mobile-manual-draft-pages",
+        service(&application)
+            .manual_tasks(&actor, query, true)
+            .await?,
+    ))
+}
 async fn detail(
     State(a): State<Application>,
     actor: Actor,
@@ -262,6 +286,11 @@ pub fn router() -> Router<Application> {
             "/api/v1/mobile-execution/shared-v2-tasks",
             get(list).post(confirm),
         )
+        .route(
+            "/api/v1/mobile-execution/shared-v2-task-list",
+            get(manual_list),
+        )
+        .route("/api/v1/mobile-execution/shared-v2-draft-list", get(drafts))
         .route("/api/v1/mobile-execution/shared-v2-tasks/{id}", get(detail))
         .route(
             "/api/v1/mobile-execution/shared-v2-tasks/{id}/stops",

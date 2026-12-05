@@ -25,6 +25,7 @@ mod readiness;
 pub mod records;
 mod resource_budgets;
 mod secrets;
+mod task_queries;
 mod task_status;
 mod tasks;
 mod wait_states;
@@ -87,6 +88,12 @@ fn uid(v: &Value, k: &str) -> Result<Uuid> {
 async fn task(tx: &mut Tx<'_>, id: Uuid) -> Result<Value> {
     let mut value: Value = sqlx::query_scalar("SELECT to_jsonb(t)||jsonb_build_object('client_kind',(SELECT d.client_kind FROM mobile_v9_task_drafts d WHERE d.id=t.draft_id),'items',coalesce((SELECT jsonb_agg(to_jsonb(i)||jsonb_build_object('attempts',(SELECT jsonb_agg(to_jsonb(a)||jsonb_build_object('plan',p.plan,'plan_digest',p.digest,'evidence',(SELECT to_jsonb(e) FROM channel_execution_observations e WHERE e.attempt_id=a.id ORDER BY CASE WHEN e.evidence_type='device_observed_sent' THEN 0 WHEN e.normalized_result='sent' THEN 1 WHEN e.evidence_type='operator_reconciled' AND e.detail->>'decision'='verified_not_sent' THEN 2 ELSE 3 END,e.id DESC LIMIT 1),'result_reason',(SELECT g.result_body->>'reason' FROM mobile_execution_grants g WHERE g.attempt_id=a.id)) ORDER BY a.attempt_no) FROM mobile_v9_attempts a JOIN mobile_v9_plans p ON p.id=a.plan_id WHERE a.item_id=i.id)) ORDER BY i.position) FROM mobile_v9_task_items i WHERE i.task_id=t.id),'[]'::jsonb)) FROM mobile_v9_tasks t WHERE t.id=$1").bind(id).fetch_optional(&mut **tx).await?.ok_or(Error::NotFound)?;
     let receipts:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('attempt_id',r.attempt_id,'received_at',r.received_at) FROM mobile_v9_task_receipts r JOIN mobile_v9_attempts a ON a.id=r.attempt_id JOIN mobile_v9_task_items i ON i.id=a.item_id WHERE i.task_id=$1").bind(id).fetch_all(&mut **tx).await?;
+    value["authorization"] = sqlx::query_scalar::<_, Value>("SELECT jsonb_build_object('message',d.message,'executed_by',p.plan->>'executed_by','configuration_id',p.plan->>'configuration_id','receipt_id',(SELECT receipt_id FROM mobile_dispatch_intakes WHERE task_id=t.id ORDER BY created_at,id LIMIT 1),'message_id',(SELECT message_id FROM mobile_dispatch_intakes WHERE task_id=t.id ORDER BY created_at,id LIMIT 1)) FROM mobile_v9_tasks t JOIN mobile_v9_task_drafts d ON d.id=t.draft_id JOIN mobile_v9_previews p ON p.id=t.preview_id WHERE t.id=$1").bind(id).fetch_one(&mut **tx).await?;
+    let authorization = serde_json::from_value::<
+        crate::distribution::domain::shared_mobile::task_queries::TaskAuthorization,
+    >(value["authorization"].take())
+    .map_err(|_| Error::Conflict)?;
+    value["authorization"] = serde_json::to_value(authorization).map_err(|_| Error::Conflict)?;
     // attempt_id is UNIQUE on mobile_execution_grants; never borrow a successor's facts.
     let executions: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('attempt_id',g.attempt_id,'observation',jsonb_build_object('execution_id',g.id,'execution_accepted_at',g.accepted_at,'result_received_at',g.result_received_at,'device_started_at',g.device_started_at,'device_finished_at',g.device_finished_at)) FROM mobile_execution_grants g JOIN mobile_v9_attempts a ON a.id=g.attempt_id JOIN mobile_v9_task_items i ON i.id=a.item_id WHERE i.task_id=$1").bind(id).fetch_all(&mut **tx).await?;
     if let Some(items) = value["items"].as_array_mut() {
@@ -263,6 +270,14 @@ impl Store for Repository {
         };
         tx.commit().await?;
         Ok(v)
+    }
+    async fn manual_tasks(
+        &self,
+        actor: &Actor,
+        query: crate::distribution::domain::shared_mobile::task_queries::ManualTaskQuery,
+        drafts: bool,
+    ) -> Result<Value> {
+        task_queries::read(&self.0, actor, query, drafts).await
     }
     async fn device_write(
         &self,

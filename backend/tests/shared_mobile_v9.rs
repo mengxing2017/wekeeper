@@ -76,6 +76,117 @@ impl Fixture {
 }
 
 struct ObjectLimits;
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn manual_task_pages_filter_before_pagination_and_preserve_source_identity() {
+    use wekeeper_api::distribution::domain::shared_mobile::task_queries::ManualTaskQuery;
+    let fixture = Fixture::new().await;
+    let seed = pool_confirm(&fixture, vec![fixture.targets[0]]).await;
+    let seed_id: Uuid = serde_json::from_value(seed["id"].clone()).unwrap();
+    let mut expected = std::collections::BTreeSet::new();
+    for index in 0..226 {
+        let draft = Uuid::now_v7();
+        let intent = Uuid::now_v7();
+        let preview = Uuid::now_v7();
+        let task = Uuid::now_v7();
+        sqlx::query("INSERT INTO mobile_v9_task_drafts SELECT (jsonb_populate_record(NULL::mobile_v9_task_drafts,to_jsonb(d)||jsonb_build_object('id',$1::uuid,'intent_id',$2::uuid,'message','分页检索通知'))).* FROM mobile_v9_task_drafts d WHERE d.id=(SELECT draft_id FROM mobile_v9_tasks WHERE id=$3)").bind(draft).bind(intent).bind(seed_id).execute(&fixture.pool).await.unwrap();
+        sqlx::query("INSERT INTO mobile_v9_previews SELECT (jsonb_populate_record(NULL::mobile_v9_previews,to_jsonb(p)||jsonb_build_object('id',$1::uuid,'draft_id',$2::uuid))).* FROM mobile_v9_previews p WHERE p.id=(SELECT preview_id FROM mobile_v9_tasks WHERE id=$3)").bind(preview).bind(draft).bind(seed_id).execute(&fixture.pool).await.unwrap();
+        let source = if index % 2 == 0 {
+            "manual"
+        } else {
+            "source_route"
+        };
+        sqlx::query("INSERT INTO mobile_v9_tasks SELECT (jsonb_populate_record(NULL::mobile_v9_tasks,to_jsonb(t)||jsonb_build_object('id',$1::uuid,'draft_id',$2::uuid,'intent_id',$3::uuid,'preview_id',$4::uuid,'authorization_kind',$5::text,'stopped',$7::boolean,'created_at','2026-12-05T00:00:00Z'))).* FROM mobile_v9_tasks t WHERE t.id=$6").bind(task).bind(draft).bind(intent).bind(preview).bind(source).bind(seed_id).bind(index>=6).execute(&fixture.pool).await.unwrap();
+        if source == "manual" && index >= 6 {
+            expected.insert(task);
+        }
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut cursor = None;
+    loop {
+        let query: ManualTaskQuery = serde_json::from_value(json!({"cursor":cursor,"page_size":13,"search":"分页检索","status":"stopped","without_unit":true,"client_kind":"wecom"})).unwrap();
+        let page = fixture
+            .repo()
+            .manual_tasks(&fixture.actor, query, false)
+            .await
+            .unwrap();
+        for row in page["items"].as_array().unwrap() {
+            assert_eq!(row["authorization_kind"], "manual");
+            let id = serde_json::from_value::<Uuid>(row["id"].clone()).unwrap();
+            assert!(seen.insert(id), "cursor repeated a task");
+        }
+        if page["has_more"] == false {
+            break;
+        }
+        cursor = page["next_cursor"].as_str().map(str::to_owned);
+    }
+    assert_eq!(seen, expected);
+    assert_eq!(seen.len(), 110);
+    let detail = fixture
+        .repo()
+        .task_read(&fixture.actor, Some(seed_id))
+        .await
+        .unwrap();
+    assert_eq!(detail["authorization_kind"], "manual");
+    assert_eq!(detail["authorization"]["message"], "自动调度通知");
+    let drafts = fixture
+        .repo()
+        .manual_tasks(&fixture.actor, ManualTaskQuery::default(), true)
+        .await
+        .unwrap();
+    assert_eq!(drafts["items"], json!([]));
+    let manual_draft = Uuid::now_v7();
+    let automatic_draft = Uuid::now_v7();
+    for draft in [manual_draft, automatic_draft] {
+        sqlx::query("INSERT INTO mobile_v9_task_drafts SELECT (jsonb_populate_record(NULL::mobile_v9_task_drafts,to_jsonb(d)||jsonb_build_object('id',$1::uuid,'intent_id',$2::uuid))).* FROM mobile_v9_task_drafts d WHERE d.id=(SELECT draft_id FROM mobile_v9_tasks WHERE id=$3)").bind(draft).bind(Uuid::now_v7()).bind(seed_id).execute(&fixture.pool).await.unwrap();
+    }
+    sqlx::query("INSERT INTO mobile_v9_previews SELECT (jsonb_populate_record(NULL::mobile_v9_previews,to_jsonb(p)||jsonb_build_object('id',$1::uuid,'draft_id',$2::uuid,'plan',p.plan||jsonb_build_object('authorization_kind','source_route')))).* FROM mobile_v9_previews p WHERE p.id=(SELECT preview_id FROM mobile_v9_tasks WHERE id=$3)").bind(Uuid::now_v7()).bind(automatic_draft).bind(seed_id).execute(&fixture.pool).await.unwrap();
+    let drafts = fixture
+        .repo()
+        .manual_tasks(&fixture.actor, ManualTaskQuery::default(), true)
+        .await
+        .unwrap();
+    assert_eq!(drafts["items"].as_array().unwrap().len(), 1);
+    assert_eq!(drafts["items"][0]["id"], json!(manual_draft));
+    let hidden = ManualTaskQuery {
+        draft_id: Some(automatic_draft),
+        ..Default::default()
+    };
+    assert_eq!(
+        fixture
+            .repo()
+            .manual_tasks(&fixture.actor, hidden, true)
+            .await
+            .unwrap()["items"],
+        json!([])
+    );
+    sqlx::query("UPDATE accounts SET active=false WHERE id=$1")
+        .bind(fixture.actor.id)
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    assert!(
+        fixture
+            .repo()
+            .manual_tasks(&fixture.actor, ManualTaskQuery::default(), false)
+            .await
+            .is_err()
+    );
+    sqlx::query("UPDATE accounts SET active=true,platform_admin=false WHERE id=$1")
+        .bind(fixture.actor.id)
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    assert!(
+        fixture
+            .repo()
+            .manual_tasks(&fixture.actor, ManualTaskQuery::default(), true)
+            .await
+            .is_err()
+    );
+    fixture.close().await;
+}
+
 impl ObjectLimits {
     fn value() -> Value {
         let l = json!({"interval_seconds":60,"window_seconds":3600,"max_calls":10,"daily_max_calls":20});

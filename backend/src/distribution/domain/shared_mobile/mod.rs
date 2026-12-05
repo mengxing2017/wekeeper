@@ -197,6 +197,7 @@ pub mod business_scheme;
 pub mod execution;
 
 pub mod dispatch_records;
+pub mod task_queries;
 
 #[cfg(test)]
 mod mobile_client_tests {
