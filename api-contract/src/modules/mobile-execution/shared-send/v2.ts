@@ -23,7 +23,11 @@ export interface SharedAttempt {evidence?:ChannelObservation|null;invalidated_at
 export interface SharedDispatchAssignment {id:string;old_attempt_id:string;new_attempt_id:string;actor_id:string;source:'manual'|'automatic';reason:string;created_at:string;from_device_name:string|null;to_device_name:string|null}
 export interface SharedDispatchSnapshot {item_id:string;state:'scheduling'|'assigned'|'waiting_resources'|'executing'|'completed'|'needs_review'|'stopped'|'confirmation_expired'|'dispatch_failed';reason:string;revision:number;max_rounds:number;completed_rounds:number;finished_at:string|null;next_retry_at:string|null;updated_at:string;last_failed_attempt_id:string|null;candidates:SharedCandidate[];assignments:SharedDispatchAssignment[]}
 export type SharedTaskStatus = 'dispatching'|'completed'|'stopped'|'dispatch_failed'|'confirmation_expired'|'needs_review'
-export interface SharedTask {client_kind:MobileClient;business_unit_id:string|null;scheme_snapshot:BusinessScheme;status?:SharedTaskStatus;id:string;intent_id:string;revision:number;stopped:boolean;created_at:string;confirmed_until?:string;next_eligible_at?:string;items?:Array<{id:string;target_id:string;position:number;dispatch:SharedDispatchSnapshot;attempts:SharedAttempt[]}>}
+export interface ManualTaskQuery {cursor?:string;page_size?:number;client_kind?:MobileClient;status?:SharedTaskStatus;business_unit_id?:string;without_unit?:boolean;search?:string;from?:string;until?:string;draft_id?:string}
+export interface ManualTaskRow {id:string;authorization_kind:'manual';client_kind:MobileClient;business_unit_id:string|null;message_summary:string;created_at:string;status:SharedTaskStatus;stopped:boolean;target_count:number;completed_count:number;historical_risk:boolean}
+export interface ManualTaskPage<T> {id:string;items:T[];has_more:boolean;next_cursor:string|null;observed_at:string}
+export interface TaskAuthorization {message:string;executed_by:string|null;configuration_id:string|null;receipt_id:string|null;message_id:string|null}
+export interface SharedTask {authorization_kind:'manual'|'source_route';confirmed_by?:string;authorization?:TaskAuthorization;client_kind:MobileClient;business_unit_id:string|null;scheme_snapshot:BusinessScheme;status?:SharedTaskStatus;id:string;intent_id:string;revision:number;stopped:boolean;created_at:string;confirmed_until?:string;next_eligible_at?:string;items?:Array<{id:string;target_id:string;position:number;dispatch:SharedDispatchSnapshot;attempts:SharedAttempt[]}>}
 export interface SharedReadiness {target?:GroupTarget|null;online?:boolean;environment?:DeviceEnvironmentObservation|null;execution_conditions?:Array<{code:string;message:string;owner:string;automatic:boolean;action?:string}>;device_name:string;target_name:string;search_text:string;binding_id:string;device_id:string;target_id:string;state:string;plan_selectable:boolean;confirmable:boolean;execution_ready:boolean;ready:boolean;automatic:boolean;blockers:Array<{code:string;message:string;owner:string;automatic:boolean}>;}
 export interface SharedOverview {sending_status?:SendingStatus;id:string;tasks:SharedTask[];drafts:SharedDraft[];readiness:SharedReadiness[];pool:Array<{id:string;name:string}>}
 export interface SharedLimit {interval_seconds:number;window_seconds:number;max_calls:number;daily_max_calls:number}
@@ -34,11 +38,14 @@ export function createSharedSendV2Client(client:Pick<Client,'requestResource'>) 
  const root=()=>`/api/v1/mobile-execution`
  const one=client.requestResource
  const post=<T>(path:string,input:unknown,key:string,method='POST')=>one<T>(path,method,input,undefined,{'Idempotency-Key':key})
+ const queryString=(query:ManualTaskQuery)=>Object.entries(query).filter(([,value])=>value!==undefined&&value!=='').map(([name,value])=>`${encodeURIComponent(name)}=${encodeURIComponent(String(value))}`).join('&')
  return {
   businessScheme:(unit?:string)=>one<BusinessScheme>(`${root()}/business-schemes/${unit?`units/${encodeURIComponent(unit)}`:'default'}`),
   saveBusinessScheme:(input:BusinessSchemeInput,key:string,unit?:string)=>post<BusinessScheme>(`${root()}/business-schemes/${unit?`units/${encodeURIComponent(unit)}`:'default'}/versions`,input,key),
   inheritBusinessScheme:(unit:string,input:{expected_revision:number;confirmed:boolean;reason:string},key:string)=>post<BusinessScheme>(`${root()}/business-schemes/units/${encodeURIComponent(unit)}/inheritances`,input,key),
   overview:()=>one<SharedOverview>(`${root()}/shared-v2-tasks`),
+  manualTasks:(query:ManualTaskQuery={})=>one<ManualTaskPage<ManualTaskRow>>(`${root()}/shared-v2-task-list?${queryString(query)}`),
+  drafts:(query:ManualTaskQuery={})=>one<ManualTaskPage<SharedDraft>>(`${root()}/shared-v2-draft-list?${queryString(query)}`),
   task:(id:string)=>one<SharedTask>(`${root()}/shared-v2-tasks/${encodeURIComponent(id)}`),
   confirm:(p:SharedPreview,key:string)=>post<SharedTask>(`${root()}/shared-v2-tasks`,{preview_id:p.id,preview_digest:p.digest,confirmed:true},key),
   stop:(id:string,expected_revision:number,reason:string,key:string)=>post<SharedTask>(`${root()}/shared-v2-tasks/${encodeURIComponent(id)}/stops`,{expected_revision,reason},key),
