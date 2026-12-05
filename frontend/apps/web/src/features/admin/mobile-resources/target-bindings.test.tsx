@@ -38,7 +38,8 @@ function Harness() {
 }
 
 function mount(entry = '/admin?view=mobile-target-bindings') {
-  return render(<MemoryRouter initialEntries={[entry]}><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}><Harness /></QueryClientProvider></MemoryRouter>)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+  return { ...render(<MemoryRouter initialEntries={[entry]}><QueryClientProvider client={client}><Harness /></QueryClientProvider></MemoryRouter>), client }
 }
 
 it('uses exact target, device, search and page from the URL and paginates on the server', async () => {
@@ -124,4 +125,45 @@ it('does not show a failed request as an empty binding list', async () => {
   mount()
   expect(await screen.findByText('绑定查询失败')).toBeTruthy()
   expect(screen.queryByText(/暂无候选绑定/)).toBeNull()
+})
+
+it('retries creation with the same key and explicitly edits disabled returned relations without restoring consumption', async () => {
+  const disabled = { ...binding, enabled: false }
+  vi.mocked(api.bind).mockRejectedValueOnce(new Error('响应不明')).mockResolvedValue({ id: 'batch', target_id: target.id, bindings: [disabled] })
+  const { client } = mount('/admin?view=mobile-target-bindings&target_id=target-a')
+  const invalidate = vi.spyOn(client, 'invalidateQueries')
+  fireEvent.click(await screen.findByRole('button', { name: '新增候选绑定' }))
+  const modal = await screen.findByRole('dialog')
+  expect(within(modal).getByText(/新增不会启用已有停用关系/)).toBeTruthy()
+  fireEvent.mouseDown(within(modal).getByLabelText('选择候选手机'))
+  fireEvent.click(await screen.findByText('候选手机A · phone-a', { selector: '.ant-select-item-option-content' }))
+  fireEvent.click(within(modal).getByRole('button', { name: '建立绑定' }))
+  await within(modal).findByText('响应不明')
+  fireEvent.click(within(modal).getByRole('button', { name: '建立绑定' }))
+  await screen.findByText('已有候选绑定仍为停用；新增不会启用')
+  expect(api.updateBinding).not.toHaveBeenCalled()
+  expect(vi.mocked(api.bind).mock.calls[0]).toEqual(vi.mocked(api.bind).mock.calls[1])
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ['mobile-execution'] })
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ['receiving-resources'] })
+  fireEvent.click(screen.getByRole('button', { name: '显式编辑约束：候选手机A' }))
+  const drawer = await screen.findByRole('dialog', { name: '编辑候选绑定' })
+  expect(within(drawer).getByRole('switch').getAttribute('aria-checked')).toBe('false')
+  expect(within(drawer).getByText(/已累计调用：12/)).toBeTruthy()
+  fireEvent.click(within(drawer).getByRole('switch'))
+  fireEvent.click(within(drawer).getByRole('button', { name: '保存约束' }))
+  await waitFor(() => expect(api.updateBinding).toHaveBeenCalledWith('binding-a', { expected_revision: 7, enabled: true, max_calls: 100, valid_until: null }, expect.any(String)))
+})
+
+it('identifies same-name targets by client type and UUID and keeps disabled phones unavailable for new bindings', async () => {
+  vi.mocked(api.targets).mockResolvedValue({ items: [target, { ...target, id: 'target-b' }] })
+  vi.mocked(api.platformDevices).mockResolvedValue({ items: [{ id: 'phone-off', name: '停用手机', enabled: false, last_seen_at: null }] })
+  mount('/admin?view=mobile-target-bindings&target_id=target-a')
+  fireEvent.click(await screen.findByRole('button', { name: '新增候选绑定' }))
+  const modal = await screen.findByRole('dialog')
+  fireEvent.mouseDown(within(modal).getByLabelText('选择目标群'))
+  expect(await screen.findByText('同名群 · 个人微信 · target-b', { selector: '.ant-select-item-option-content' })).toBeTruthy()
+  fireEvent.mouseDown(within(modal).getByLabelText('选择候选手机'))
+  expect(await screen.findByText('停用手机 · phone-off（已停用）', { selector: '.ant-select-item-option-content' })).toBeTruthy()
+  expect(within(modal).getByRole('button', { name: '建立绑定' })).toHaveProperty('disabled', true)
+  expect(api.bind).not.toHaveBeenCalled()
 })

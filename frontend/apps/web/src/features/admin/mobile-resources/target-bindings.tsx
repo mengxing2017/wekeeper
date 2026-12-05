@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Card, Drawer, Form, Input, InputNumber, Modal, Popover, Select, Space, Switch, Table, Tag } from 'antd'
@@ -7,6 +7,7 @@ import { PaginationControls } from '../../../shared/pagination-controls'
 import { TableIdentifier, TableText } from '../../../shared/table-text'
 import { TableRowActions } from '../../../shared/table-row-actions'
 import { createIdempotencyKey } from '../../../shared/idempotency-key'
+import { invalidateMobileResources } from '../../operations/mobile-execution/resource-queries'
 
 function TargetPicker({ value, onChange, enabledOnly = false }: { value?: string; onChange: (value?: string) => void; enabledOnly?: boolean }) {
   const [page, setPage] = useState(1)
@@ -32,7 +33,7 @@ function DevicePicker({ values, onChange, multiple = false }: { values: string[]
   const [page, setPage] = useState(1)
   const [names, setNames] = useState<Record<string, string>>({})
   const devices = useQuery({ queryKey: ['mobile-execution', 'binding-device-options', page], queryFn: () => api.platformDevices(page) })
-  const options = (devices.data?.items ?? []).map(device => ({ value: device.id, label: `${device.name} · ${device.id}`, disabled: multiple && !device.enabled }))
+  const options = (devices.data?.items ?? []).map(device => ({ value: device.id, label: `${device.name} · ${device.id}${!device.enabled ? '（已停用）' : ''}`, disabled: multiple && !device.enabled }))
   for (const value of values) if (!options.some(option => option.value === value)) options.push({ value, label: names[value] ?? value, disabled: false })
   const change = (next: string[]) => {
     setNames(previous => ({ ...previous, ...Object.fromEntries(options.map(option => [option.value, option.label])) }))
@@ -64,13 +65,22 @@ export function TargetBindings() {
   const [creating, setCreating] = useState(false)
   const [newTarget, setNewTarget] = useState<string>()
   const [newDevices, setNewDevices] = useState<string[]>([])
+  const [createKey, setCreateKey] = useState(createIdempotencyKey)
+  const [disabledBindings, setDisabledBindings] = useState<TargetBinding[]>([])
+  const writeKeys = useRef(new Map<string, string>())
+  const keyFor = (input: unknown) => {
+    const identity = JSON.stringify(input)
+    let key = writeKeys.current.get(identity)
+    if (!key) { key = createIdempotencyKey(); writeKeys.current.set(identity, key) }
+    return key
+  }
   const [editing, setEditing] = useState<TargetBinding>()
   const [revoking, setRevoking] = useState<TargetBinding>()
   const [reason, setReason] = useState('')
   const [form] = Form.useForm<{ enabled: boolean; max_calls: number | null; valid_until: string }>()
   const query = useQuery({ queryKey: ['mobile-execution', 'platform-bindings', page, search, deviceId, targetId], queryFn: () => api.platformBindings(page, search, deviceId, targetId) })
   const target = useQuery({ queryKey: ['mobile-execution', 'target', targetId], queryFn: () => api.target(targetId!), enabled: Boolean(targetId) })
-  const invalidate = () => cache.invalidateQueries({ queryKey: ['mobile-execution'] })
+  const invalidate = () => invalidateMobileResources(cache)
   const change = (values: Record<string, string | undefined>) => setParams(previous => {
     const next = new URLSearchParams(previous)
     next.delete('page')
@@ -80,12 +90,13 @@ export function TargetBindings() {
     }
     return next
   }, { replace: true, state: location.state })
-  const create = useMutation({ mutationFn: () => api.bind({ target_id: newTarget!, device_ids: newDevices }, createIdempotencyKey()), onSuccess: () => { setCreating(false); void invalidate() } })
+  const create = useMutation({ mutationFn: () => api.bind({ target_id: newTarget!, device_ids: newDevices }, createKey), onSuccess: result => { setDisabledBindings(result.bindings.filter(row => !row.enabled)); setCreating(false); void invalidate() } })
   const save = useMutation({ mutationFn: async () => {
     const values = await form.validateFields()
-    return api.updateBinding(editing!.id, { expected_revision: editing!.revision, enabled: values.enabled, max_calls: values.max_calls ?? null, valid_until: values.valid_until ? new Date(values.valid_until).toISOString() : null }, createIdempotencyKey())
-  }, onSuccess: () => { setEditing(undefined); void invalidate() } })
-  const revoke = useMutation({ mutationFn: () => api.unbind(revoking!.id, revoking!.revision, reason, createIdempotencyKey()), onSuccess: () => { setRevoking(undefined); void invalidate() } })
+    const input = { expected_revision: editing!.revision, enabled: values.enabled, max_calls: values.max_calls ?? null, valid_until: values.valid_until ? new Date(values.valid_until).toISOString() : null }
+    return api.updateBinding(editing!.id, input, keyFor(['update', editing!.id, input]))
+  }, onSuccess: row => { setDisabledBindings(previous => previous.filter(binding => binding.id !== row.id)); setEditing(undefined); void invalidate() } })
+  const revoke = useMutation({ mutationFn: () => api.unbind(revoking!.id, revoking!.revision, reason, keyFor(['revoke', revoking!.id, revoking!.revision, reason])), onSuccess: () => { setRevoking(undefined); void invalidate() } })
   const startEdit = (row: TargetBinding) => {
     save.reset(); setEditing(row)
     form.resetFields(); form.setFieldsValue({ enabled: row.enabled, max_calls: row.max_calls ?? null, valid_until: localTime(row.valid_until) })
@@ -95,16 +106,18 @@ export function TargetBindings() {
     if (form.isFieldsTouched()) Modal.confirm({ title: '放弃未保存的绑定约束？', onOk: () => setEditing(undefined) })
     else setEditing(undefined)
   }
-  const returnTo = location.state?.mobileResourceReturn
-  const returnPage = typeof returnTo === 'string' && /^\/admin\?view=(mobile-targets|execution-devices)(&|$)/.test(returnTo) ? returnTo : undefined
-  return <Card title="手机候选绑定" extra={<Button type="primary" onClick={() => { create.reset(); setNewTarget(targetId); setNewDevices([]); setCreating(true) }}>新增候选绑定</Button>}>
+  const returnTo = location.state?.mobileResourceReturn ?? params.get('return_to')
+  const returnPage = typeof returnTo === 'string' && /^\/admin\?/.test(returnTo) ? returnTo : undefined
+  const returnLabel = returnPage?.includes('receiving-configurations') ? '返回接收配置' : returnPage?.includes('execution-devices') ? '返回手机设备' : returnPage?.includes('task') || returnPage?.includes('compose') ? '返回任务预览' : '返回目标群'
+  return <Card title="手机候选绑定" extra={<Button type="primary" onClick={() => { create.reset(); setCreateKey(createIdempotencyKey()); setNewTarget(targetId); setNewDevices([]); setCreating(true) }}>新增候选绑定</Button>}>
     <p>维护手机与目标群的候选关系，不替代任务确认和发送授权。累计预算跨业务单位共享，修改或重新启用不清零。</p>
     <Space wrap>
-      <Button onClick={() => returnPage ? navigate(-1) : navigate('/admin?view=mobile-targets')}>{returnPage?.includes('execution-devices') ? '返回手机设备' : '返回目标群'}</Button>
+      <Button onClick={() => returnPage ? location.state?.mobileResourceReturn ? navigate(-1) : navigate(returnPage) : navigate('/admin?view=mobile-targets')}>{returnLabel}</Button>
       {(targetId || deviceId) && <Button onClick={() => change({ target_id: undefined, device_id: undefined })}>清除关联条件</Button>}
     </Space>
     {targetId && <p>当前目标：{target.data?.search_text ?? '目标信息待核对'} · {targetId}</p>}
     {target.error && <Alert type="error" title={target.error.message} />}
+    {disabledBindings.length > 0 && <Alert type="warning" title="已有候选绑定仍为停用；新增不会启用" description={<Space orientation="vertical">{disabledBindings.map(row => <Button key={row.id} onClick={() => startEdit(row)}>显式编辑约束：{row.device_name ?? row.device_id}</Button>)}</Space>} />}
     <Space wrap style={{ marginBlock: 16 }}>
       <Popover trigger="click" title="按目标群精确筛选" content={<div style={{ width: 'min(420px, calc(100vw - 64px))' }}><TargetPicker value={targetId} onChange={value => change({ target_id: value })} /></div>}>
         <Button>目标群：{target.data?.search_text ?? targetId ?? '全部'}</Button>
@@ -137,9 +150,9 @@ export function TargetBindings() {
       else setCreating(false)
     }} onOk={() => create.mutate()}>
       {create.error && <Alert type="error" title={create.error.message} />}
-      <p>一个目标群可选择多台候选手机；已有停用关系将重新启用，累计调用不重置。新增绑定不扩大已确认任务的候选范围。</p>
-      <TargetPicker value={newTarget} onChange={setNewTarget} enabledOnly />
-      <DevicePicker values={newDevices} onChange={setNewDevices} multiple />
+      <p>一个目标群可选择多台候选手机；新增不会启用已有停用关系，请显式编辑原关系约束。累计调用不重置，新增绑定不扩大旧预览或已确认任务的候选范围。</p>
+      <TargetPicker value={newTarget} onChange={value => { setNewTarget(value); setCreateKey(createIdempotencyKey()) }} enabledOnly />
+      <DevicePicker values={newDevices} onChange={values => { setNewDevices(values); setCreateKey(createIdempotencyKey()) }} multiple />
       <p>已选 {newDevices.length} 台手机，一次最多选择 100 台。</p>
       <p>调用上限和期限在创建后逐条编辑，不与建立关系伪装成一次原子写入。</p>
     </Modal>
