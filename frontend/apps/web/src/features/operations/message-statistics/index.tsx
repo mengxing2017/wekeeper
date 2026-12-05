@@ -157,7 +157,7 @@ function Details({
                 </a>
               ) : r.task_id ? (
                 <a
-                  href={`/admin?view=${r.channel === 'mobile' ? 'mobile-execution-tasks' : 'broadcast-tasks'}&task=${encodeURIComponent(r.task_id)}`}
+                  href={`/admin?view=${r.channel === 'mobile' ? 'mobile-task-detail' : 'broadcast-tasks'}&task=${encodeURIComponent(r.task_id)}`}
                 >
                   查看任务
                 </a>

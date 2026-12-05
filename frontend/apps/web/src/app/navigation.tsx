@@ -35,7 +35,7 @@ export const navigationDomains = [
   { key: 'support', label: '系统管理', icon: <SafetyCertificateOutlined /> },
 ] as const
 export type NavigationPage =
-  | {kind: 'statistics-overview' | 'mobile-dispatch-records' | 'groups' | 'broadcast-tasks' | 'execution-devices' | 'mobile-business-schemes' | 'mobile-execution-tasks' | 'mobile-targets' | 'wecom-senders' | 'audit' | 'wecom-assets' | 'wecom-directory' | 'administrators' | 'source-credentials' | 'advertisements' | 'keyword-rules' | 'source-automation-tasks'}
+  | {kind: 'statistics-overview' | 'mobile-dispatch-records' | 'groups' | 'broadcast-tasks' | 'execution-devices' | 'mobile-business-schemes' | 'mobile-manual-tasks' | 'mobile-manual-compose' | 'mobile-task-detail' | 'mobile-targets' | 'wecom-senders' | 'audit' | 'wecom-assets' | 'wecom-directory' | 'administrators' | 'source-credentials' | 'advertisements' | 'keyword-rules' | 'source-automation-tasks'}
   | {kind: 'receiving-configurations'; channel: 'mobile' | 'wecom'}
   | {kind: 'source-routes'; mode: 'receipts' | 'configuration'}
 
@@ -51,7 +51,7 @@ export interface NavigationItem {
 }
 export const navigation: NavigationItem[] = [
   {key:DEFAULT_ADMIN_VIEW,page:{kind:'statistics-overview'},label:'统计概览',description:'接收趋势、周期消息量、业务单位与各通道发送结果。',domain:'overview',topLevel:true,icon:<BarChartOutlined/>},
-  {key:'mobile-dispatch-records',page:{kind:'mobile-dispatch-records'},label:'自动任务下发记录',description:'查询手机分发接入、候选评估、交付及具体失败原因。',domain:'mobile',icon:<HistoryOutlined/>},
+  {key:'mobile-dispatch-records',page:{kind:'mobile-dispatch-records'},label:'自动任务',description:'追踪来源消息的手机目标下发、创建失败与执行结果。',domain:'mobile',icon:<HistoryOutlined/>},
   {
     key: 'groups', page: {kind: 'groups'},
     icon: <TeamOutlined />,
@@ -80,7 +80,9 @@ export const navigation: NavigationItem[] = [
 
   },
   { key: 'mobile-business-schemes', page: {kind: 'mobile-business-schemes'}, icon: <UnlockOutlined />, label: '默认手机群消息业务方案', description: '维护各单位未配置专属方案时使用的默认发送规则。', domain: 'mobile' },
-  { key: 'mobile-execution-tasks', page: {kind: 'mobile-execution-tasks'}, icon: <ScheduleOutlined />, label: '手机任务', description: '独立管理手机发送任务，预览、确认并查看执行记录。', domain: 'mobile' },
+  { key: 'mobile-manual-tasks', page: {kind: 'mobile-manual-tasks'}, icon: <ScheduleOutlined />, label: '手动发送', description: '查看人工发送任务与草稿，从新建入口编写、预览并确认。', domain: 'mobile' },
+  { key: 'mobile-manual-compose', page: {kind: 'mobile-manual-compose'}, icon: <SendOutlined />, label: '新建手动发送', description: '编辑手机群消息并预览确认。', domain: 'mobile', hidden:true },
+  { key: 'mobile-task-detail', page: {kind: 'mobile-task-detail'}, icon: <HistoryOutlined />, label: '发送详情', description: '查看授权、逐群进度、执行尝试与诊断。', domain: 'mobile', hidden:true },
   { key: 'mobile-targets', page: {kind: 'mobile-targets'}, icon: <AimOutlined />, label: '手机目标群', description: '管理独立手机搜索目标和设备绑定，与官方客户群隔离。', domain: 'mobile' },
   { key: 'mobile-receiving-configurations', page: {kind: 'receiving-configurations', channel: 'mobile'}, icon: <ControlOutlined />, label: '手机接收配置', description: '按业务单位维护接收群与候选手机。', domain: 'mobile' },
   { key: 'wecom-receiving-configurations', page: {kind: 'receiving-configurations', channel: 'wecom'}, icon: <WechatOutlined />, label: '企业微信接收配置', description: '按业务单位维护接收群与发送账号。', domain: 'wecom' },

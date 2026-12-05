@@ -18,7 +18,7 @@ export function dispatchLabel(state:string) {
   return ({scheduling:'平台已受理，正在调度',assigned:'已分配可用候选手机',waiting_resources:'本轮暂无可用候选，将在轮次上限内重试',dispatch_failed:'任务下发失败：候选手机已遍历 3 轮，已停止自动下发',executing:'手机正在处理本次尝试',completed:'目标结果已记录',needs_review:'本目标结果待核对，其他目标继续调度',stopped:'已停止调度',confirmation_expired:'业务确认已到期'} as Record<string,string>)[state]??'正在同步调度状态'
 }
 
-export function taskNeedsPolling(task:SharedTask|undefined):boolean {
+export function taskNeedsPolling(task:Pick<SharedTask,'status'|'stopped'|'items'>|undefined):boolean {
   if(task?.status && !task.items?.length)return ['dispatching','needs_review'].includes(task.status)
   if(task?.items?.length && task.items.every(item=>item.dispatch.state==='completed'))return false
   if(task?.stopped)return false
@@ -27,7 +27,7 @@ export function taskNeedsPolling(task:SharedTask|undefined):boolean {
 }
 
 // Automatic dispatch termination is separate from the manual task stop flag.
-export function taskProgressLabel(task:SharedTask):string|undefined {
+export function taskProgressLabel(task:Pick<SharedTask,'status'|'stopped'|'items'>):string|undefined {
   if(task.status)return ({dispatching:'任务正在调度',completed:'任务已完成',stopped:task.stopped?'任务已手动停止':'任务已停止自动下发',dispatch_failed:'任务已停止自动下发：三轮下发失败',confirmation_expired:'任务确认已到期，已停止自动下发',needs_review:'任务结果待核对'})[task.status]
   if(task.items?.length && task.items.every(item=>item.dispatch.state==='completed'))return '任务已完成'
   if(task.stopped)return '任务已手动停止'

@@ -6,6 +6,8 @@ export function canonicalNavigation(params: URLSearchParams): URLSearchParams | 
     next.set('view', DEFAULT_ADMIN_VIEW)
   } else if (params.get('view') === 'advertisement-rotations') {
     next.set('view', 'advertisements')
+  } else if (params.get('view') === 'mobile-execution-tasks') {
+    next.set('view', params.has('task') ? 'mobile-task-detail' : 'mobile-manual-tasks')
   } else {
     return null
   }

@@ -7,6 +7,7 @@ import { AssignedRoutes } from '../../operations/source-access/assigned'
 import { SourceAccess } from '../../operations/source-access'
 import { OfficialSenders } from '../../operations/wecom-senders'
 import { MobileExecutionTasks } from '../../operations/mobile-execution/tasks'
+import { ManualTaskList } from '../../operations/mobile-execution/manual-task-list'
 import { SharedMobileResources } from '../mobile-resources'
 import { MobileTargets } from '../../operations/mobile-execution/targets'
 import { navigation, visibleNavigationKeys, DEFAULT_ADMIN_VIEW, type NavigationPage } from '../../../app/navigation'
@@ -84,7 +85,9 @@ function Admin({ user, logout }: { user: User; logout: () => Promise<void> }) {
       case 'source-routes': return <AssignedRoutes key={page.mode} receiptsOnly={page.mode === 'receipts'} />
       case 'audit': return <AuditEvents />
       case 'receiving-configurations': return <ReceivingConfigurations key={page.channel} channel={page.channel} admin={user.platform_admin} platformAdmin={user.platform_admin}/>
-      case 'mobile-execution-tasks': return <MobileExecutionTasks admin onNavigate={navigate} />
+      case 'mobile-manual-tasks': return <ManualTaskList />
+      case 'mobile-manual-compose': return <MobileExecutionTasks admin mode="compose" />
+      case 'mobile-task-detail': return <MobileExecutionTasks admin mode="detail" />
       case 'mobile-targets': return <MobileTargets admin />
       case 'wecom-senders': return <OfficialSenders />
       case 'broadcast-tasks': return <BroadcastTasks admin platformAdmin />

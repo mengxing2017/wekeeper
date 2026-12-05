@@ -1,0 +1,114 @@
+import { useEffect, useRef, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Alert, Button, Card, Input, InputNumber, Modal, Select, Space, Steps, Table } from 'antd'
+import { api, sharedSend, type SharedDraft, type SharedPreview, type SharedTask, type MobileClient, mobileClientLabels } from './api'
+import { createIdempotencyKey } from '../../../shared/idempotency-key'
+import { PaginationControls } from '../../../shared/pagination-controls'
+import { TableText } from '../../../shared/table-text'
+import { taskError, candidateGroupName } from './task-model'
+import { previewSelections, previewResourcesChanged, currentReadiness } from './shared-preview-model'
+import { SharedReadinessView } from './shared-readiness-view'
+import { receivingUnits } from '../receiving-configurations/api'
+
+export function ManualCompose({admin, initialDraft, copyFrom, onComplete, backHref='/admin?view=mobile-manual-tasks'}: {admin:boolean;initialDraft?:SharedDraft;copyFrom?:SharedTask;onComplete?:(task:SharedTask)=>void;backHref?:string}) {
+  const copyPlan=copyFrom?.items?.[0]?.attempts[0]?.plan
+  const cache = useQueryClient()
+  const [errorModal, errorContext] = Modal.useModal()
+  const requestKeys=useRef(new Map<string,string>())
+  function keyFor(kind:string,input:unknown){const identity=JSON.stringify([kind,input]);let key=requestKeys.current.get(identity);if(!key){key=createIdempotencyKey();requestKeys.current.set(identity,key)}return key}
+  const [businessUnit,setBusinessUnit]=useState(initialDraft?.business_unit_id??copyFrom?.business_unit_id??'')
+  const units=useQuery({queryKey:['receiving-units'],queryFn:receivingUnits})
+  const [editing,setEditing]=useState(true)
+  const [clientKind,setClientKind]=useState<MobileClient|undefined>(initialDraft?.client_kind??copyFrom?.client_kind)
+  const [targetPage,setTargetPage]=useState(1)
+  const [targetSearch,setTargetSearch]=useState('')
+  const [targetNames,setTargetNames]=useState<Record<string,string>>(() => Object.fromEntries(initialDraft?.targets.map(target=>[target.id,target.name])??copyFrom?.items?.map(item=>[item.target_id,item.attempts[0]?.plan.target_name??'目标群'])??[]))
+  const [gap,setGap]=useState(initialDraft?.between_targets_seconds??copyPlan?.between_targets_seconds??30)
+  const [message, setMessage] = useState(initialDraft?.message??copyFrom?.authorization?.message??copyPlan?.message??'')
+  const [targets, setTargets] = useState<string[]>(initialDraft?.target_ids??copyFrom?.items?.slice().sort((first,second)=>first.position-second.position).map(item=>item.target_id)??[])
+  const [draft, setDraft] = useState<SharedDraft|undefined>(initialDraft)
+  const [preview, setPreview] = useState<SharedPreview>()
+  const overview = useQuery({ queryKey: ['mobile-execution', 'shared-tasks'], queryFn: () => sharedSend.overview(), refetchInterval: 20_000 })
+  const options = useQuery({ queryKey: ['mobile-execution', 'shared-targets',targetPage,targetSearch,clientKind], queryFn: () => api.targets(targetPage,targetSearch,undefined,clientKind),enabled:!!clientKind })
+  const refresh = () => cache.invalidateQueries({ queryKey: ['mobile-execution'] })
+  async function generatePreview(selections:Array<{target_id:string;device_id:string}>) {
+    const input={client_kind:clientKind!,business_unit_id:businessUnit||null,draft_id:draft?.id,expected_revision:draft?.revision,target_ids:targets,message,between_targets_seconds:gap,selections}
+    const result=await sharedSend.taskPreview(input,keyFor('preview',input))
+    setDraft(result.draft)
+    setTargetNames(n=>({...n,...Object.fromEntries(result.draft.targets.map(t=>[t.id,t.name]))}))
+    requestKeys.current.delete(JSON.stringify(['preview',input]))
+    return result.preview
+  }
+  const inspect = useMutation({ mutationFn: () => generatePreview([]), onSuccess:p=>{setPreview(p);setEditing(false);void refresh()} })
+  const confirm = useMutation({ mutationFn: () => sharedSend.confirm(preview!, keyFor("confirm",preview!.id)), onError: error => { errorModal.error({ title: '确认发送失败', content: taskError(error), okText: '知道了' }) }, onSuccess: t => { void refresh(); onComplete?.(t) } })
+  const reselect=useMutation({mutationFn:(selections:Array<{target_id:string;device_id:string}>)=>generatePreview(selections),onSuccess:setPreview})
+  const error = overview.error || options.error || inspect.error || confirm.error || reselect.error || units.error
+  const dirty = !!draft && (clientKind!==draft.client_kind || businessUnit!==(draft.business_unit_id??'') || message.replace(/\r\n?/g, '\n') !== draft.message || targets.join() !== draft.target_ids.join() || gap!==draft.between_targets_seconds)
+  const unsaved=Boolean((message||targets.length)&&(!draft||dirty))
+  const heading=useRef<HTMLHeadingElement>(null)
+  useEffect(()=>{heading.current?.focus()},[editing])
+  const synchronized=overview.isSuccess&&!overview.isError
+  const liveOverview=synchronized ? overview.data : undefined
+  const resourcesChanged=preview ? previewResourcesChanged(preview,liveOverview) : false
+  const confirmationIssues = !admin ? ['当前账号没有管理员发送权限'] : preview?.plan.items.flatMap(i => !i.selected ? [`${i.target.name}：请选择已绑定手机`] : i.blocker ? [`${i.target.name}：${i.blocker}`] : []) ?? []
+  useEffect(()=>{
+    if (!unsaved) return
+    const beforeUnload=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue=''}
+    const leaveFromNavigation=(event:MouseEvent)=>{
+      if(event.target instanceof Element&&event.target.closest('.app-navigation li[role="menuitem"]')&&!window.confirm('离开编辑？尚未预览的修改不会保存。')){event.preventDefault();event.stopPropagation()}
+    }
+    window.addEventListener('beforeunload',beforeUnload)
+    document.addEventListener('click',leaveFromNavigation,true)
+    return ()=>{window.removeEventListener('beforeunload',beforeUnload);document.removeEventListener('click',leaveFromNavigation,true)}
+  },[unsaved])
+  return <Card title="新建手动发送" extra={<Button href={backHref} onClick={event=>{if(unsaved&&!window.confirm('离开编辑？尚未预览的修改不会保存。'))event.preventDefault()}}>返回列表</Button>}>
+    {errorContext}
+    <Steps current={editing?0:1} items={[{title:'编辑消息'},{title:'预览确认'}]}/>
+    <h2 ref={heading} tabIndex={-1}>{editing?'编辑消息':'预览确认'}</h2>
+    <Space orientation="vertical" style={{width:'100%'}}>
+      <Alert type="info" showIcon title={editing?"填写发送内容":"核对发送计划与授权范围"} description={editing?"选择一种客户端、业务单位和目标群。预览会自动保存草稿，不会发送消息。":"所选手机为首选，同时授权每群全部有效候选。系统可按原范围自动换机；历史未知结果保留风险，跨手机可能重复发送。"}/>
+      {overview.data?.sending_status&&<Alert type={overview.data.sending_status.can_confirm?'info':'warning'} title={overview.data.sending_status.message}/>}
+      {overview.isError&&<Alert type="warning" title="当前状态同步失败，预览快照不能作为实时状态" description={<Button onClick={()=>void overview.refetch()}>重试</Button>}/>}
+      {error && <Alert type="error" title={taskError(error)} />}
+      {editing && <fieldset disabled={inspect.isPending || confirm.isPending || reselect.isPending} style={{border:0,padding:0,minWidth:0}}>
+      <Select aria-label="任务群类型" placeholder="选择企业微信或个人微信" value={clientKind} onChange={v=>{setClientKind(v);setTargets([]);setDraft(undefined);setPreview(undefined);setTargetPage(1)}} options={Object.entries(mobileClientLabels).map(([value,label])=>({value,label}))}/>
+      <Input.Search aria-label="搜索手机目标群" placeholder="搜索群名称" onSearch={value=>{setTargetSearch(value);setTargetPage(1)}} />
+      <Select aria-label="任务业务单位" value={businessUnit} style={{minWidth:280}} onChange={v=>{setBusinessUnit(v);setPreview(undefined)}} options={[{value:'',label:'无业务单位（使用默认方案）'},...(units.data??[]).map(u=>({value:u.id,label:u.name}))]}/>
+      <Select labelInValue mode="multiple" aria-label="手机目标群" placeholder="选择手机目标群" style={{ width: '100%' }} value={targets.map(value=>({value,label:targetNames[value] ?? draft?.targets.find(t=>t.id===value)?.name ?? '目标信息待核对'}))} onChange={values=>{setTargets(values.map(v=>v.value));setTargetNames(names=>({...names,...Object.fromEntries(values.map(v=>[v.value,String(v.label)]))}))}} options={(options.data?.items ?? []).filter(t => t.enabled && !t.archived_at).map(t => ({ value: t.id, label: t.search_text }))} />
+      <PaginationControls page={targetPage} more={options.data?.page?.has_more} change={setTargetPage} subject="可选手机目标群" />
+      <label>逐群间隔（秒）<InputNumber aria-label="逐群间隔秒数" value={gap} min={1} max={86400} precision={0} onChange={v=>setGap(v??30)}/></label>
+      <p>不同目标独立调度，遵守业务间隔；某手机离线或前群待核对不拖住无关目标。间隔由业务方案与此处设置共同约束。</p>
+      <Space>{targets.map((id,index)=><span key={id}>{index+1}. {targetNames[id]??draft?.targets.find(t=>t.id===id)?.name??'目标群'} <Button disabled={index===0} onClick={()=>setTargets(ids=>{const next=[...ids];[next[index-1],next[index]]=[next[index],next[index-1]];return next})}>前移</Button></span>)}</Space>
+      <Input.TextArea aria-label="发送文字" rows={5} value={message} onChange={e => setMessage(e.target.value)} placeholder="输入实际发送的文字；空格与换行会保留" />
+      </fieldset>}
+      {preview&&<p>任务业务单位：{units.data?.find(u=>u.id===preview.plan.business_unit_id)?.name??preview.plan.business_unit_id??'无业务单位'}；方案来源：{{unit:'单位专属方案',default:'默认方案',builtin:'系统内置默认方案'}[preview.plan.scheme_snapshot.source]}；版本 {preview.plan.scheme_snapshot.id??preview.plan.scheme_snapshot.builtin_version??'内置默认'}。</p>}
+      {editing && <Button type="primary" loading={inspect.isPending} disabled={!message.trim() || !targets.length || reselect.isPending || confirm.isPending} onClick={() => inspect.mutate()}>预览</Button>}
+      {dirty && <Alert type="warning" title="文字或目标群已修改，请重新预览" />}
+      {preview && !dirty && !editing && <>
+        {resourcesChanged&&<Alert type="warning" title="业务资源已变化，请重新预览后确认" description={<Button onClick={()=>inspect.mutate()}>重新预览</Button>}/>}
+        {preview.created_at&&<p>受理预览时间：{new Date(preview.created_at).toLocaleString()}</p>}
+        {liveOverview?.readiness.some(live=>{const old=preview.plan.items.flatMap(i=>i.readiness??[]).find(r=>r.binding_id===live.binding_id);return old && (old.state!==live.state || old.ready!==live.ready)}) && <Alert type="warning" title="状态已更新；当前发送计划保持原快照" description={<Button onClick={()=>inspect.mutate()}>重新预览</Button>}/>}
+        {preview.plan.sending_status&&!preview.plan.sending_status.can_confirm&&<Alert type="warning" title={preview.plan.sending_status.message}/>}
+        <p>当前为固定计划；业务范围变化后请重新点击“预览”，并重新确认。计划有效期：{preview.expires_at}。以下为实际发送文字：</p><pre className="message-preview">{preview.plan.message}</pre>
+        <Table tableLayout="fixed" scroll={{x:900}} rowKey="target_id" pagination={false} dataSource={preview.plan.items} columns={[
+          {title:'群类型',width:120,render:(_,i)=>mobileClientLabels[i.target.client_kind]},
+          { title: '群名称', width:180, render:(_,i)=><TableText value={i.target.search_text}/> }, { title: '首选手机', width:200, render: (_, i) => <Select aria-label={`目标群 ${i.target_id} 的共享手机`} style={{width:'100%',minWidth:150}} disabled={reselect.isPending} value={i.selected?.device_id} placeholder={i.readiness?.length ? '选择已绑定手机（可离线）' : '无绑定设备'} options={(i.readiness ?? []).map(r=>({value:r.device_id,label:r.device_name,disabled:!i.candidates.some(c=>c.device_id===r.device_id) || r.plan_selectable===false}))} onChange={device_id=>reselect.mutate(previewSelections(preview.plan.items,i.target_id,device_id))} /> },
+          { title: '受理检查与手机执行状态', className:'table-text', render: (_, i) => <Space orientation="vertical">
+            <p>{i.blocker ? `受理检查：${i.blocker}` : '可以确认提交；手机执行条件不影响任务入队'}</p>
+            {(i.readiness ?? []).filter(r=>!i.selected||r.device_id===i.selected.device_id).map(snapshot=>{
+              const current=currentReadiness(snapshot,liveOverview,synchronized)
+              return <div key={snapshot.binding_id}>
+                <SharedReadinessView snapshot={snapshot} current={current} blocked={!!i.blocker}/>
+                <p>确认的授权候选：{i.candidates.filter(c=>c.confirmable!==false).map(c=>`${c.device_name}（${candidateGroupName(c)}）`).join('、')}；所选为首选，范围内允许自动换机。</p>
+              </div>
+            })}
+            {i.blocker&&!(i.readiness?.length)&&<p>没有可选绑定，请核对目标群与手机的关联</p>}
+          </Space> },
+        ]} />
+        {confirmationIssues.length > 0 && <Alert type="warning" title={admin ? "提交时需要核对以下问题" : "没有系统管理员发送权限"} description={admin ? `${confirmationIssues.length} 个目标需要处理受理问题，请查看上表。` : confirmationIssues[0]}/>}
+        <Button disabled={confirm.isPending || reselect.isPending} onClick={()=>setEditing(true)}>返回修改</Button>
+        <Button type="primary" loading={confirm.isPending} disabled={!admin || resourcesChanged || reselect.isPending || inspect.isPending} onClick={() => confirm.mutate()}>确认发送</Button>
+      </>}
+    </Space>
+  </Card>
+}

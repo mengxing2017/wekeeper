@@ -38,6 +38,12 @@ const responseLabels: Record<string, string> = {
   server_write_interrupted: '服务端响应流中断',
   response_observation_unknown: '响应观测不完整',
 }
+function localDateInput(value?:string) {
+  if(!value)return ''
+  const date=new Date(value)
+  if(!Number.isFinite(date.getTime()))return ''
+  return new Date(date.getTime()-date.getTimezoneOffset()*60_000).toISOString().slice(0,16)
+}
 const resultLabels: Record<string, string> = {
   started: '处理未完成',
   created: '任务创建成功',
@@ -89,15 +95,22 @@ function CursorButtons({
     </Space>
   )
 }
-function useCursor() {
-  const [cursors, setCursors] = useState<Array<string | undefined>>([undefined])
+function useCursor(persist=false) {
+  const [cursors, setCursors] = useState<Array<string | undefined>>(()=>{
+    if(persist)try{const saved:unknown=JSON.parse(new URLSearchParams(window.location.search).get('dispatch_cursors')??'null');if(Array.isArray(saved)&&saved.length&&saved.every(value=>value===null||typeof value==='string'))return saved.map(value=>value??undefined)}catch{return [undefined]}
+    return [undefined]
+  })
+  function remember(next:Array<string|undefined>){
+    setCursors(next)
+    if(persist){const url=new URL(window.location.href);url.searchParams.set('dispatch_cursors',JSON.stringify(next));window.history.replaceState(null,'',url)}
+  }
   return {
     cursor: cursors.at(-1),
     next: (v: string | null) => {
-      if (v) setCursors((c) => [...c, v])
+      if (v) remember([...cursors, v])
     },
-    previous: cursors.length > 1 ? () => setCursors((c) => c.slice(0, -1)) : undefined,
-    reset: () => setCursors([undefined]),
+    previous: cursors.length > 1 ? () => remember(cursors.slice(0, -1)) : undefined,
+    reset: () => remember([undefined]),
   }
 }
 function Paged<T extends { id: string | number }>({
@@ -273,9 +286,9 @@ function RecordDetail({ id }: { id: string }) {
           <Space>
             {d.task_id && (
               <Button
-                href={`/admin?view=mobile-execution-tasks&task=${encodeURIComponent(d.task_id)}`}
+                href={`/admin?view=mobile-task-detail&task=${encodeURIComponent(d.task_id)}&return_to=${encodeURIComponent(`/admin${window.location.search}`)}`}
               >
-                手机任务
+                查看任务与尝试
               </Button>
             )}
             {d.receipt_id && (
@@ -407,15 +420,25 @@ function RecordDetail({ id }: { id: string }) {
 export function MobileDispatchRecords() {
   const params = new URLSearchParams(window.location.search)
   const [selected, setSelected] = useState<string | undefined>(
-    () => params.get('intake') ?? undefined,
+    () => params.get('intake_id') ?? params.get('intake') ?? undefined,
   )
   const [q, setQ] = useState<DispatchQuery>(() => ({
+    source_kind: params.get('source_kind') === 'manual' ? 'manual' : 'source_route',
+    intake_id: params.get('intake_id') ?? undefined,
     message_id: params.get('message_id') ?? undefined,
     receipt_id: params.get('receipt_id') ?? undefined,
     task_id: params.get('task_id') ?? undefined,
     device_id: params.get('device_id') ?? undefined,
+    configuration_id: params.get('configuration_id') ?? undefined,
+    target: params.get('target') ?? undefined,
+    stage: params.get('stage') ?? undefined,
+    outcome: params.get('outcome') ?? undefined,
+    reason: params.get('reason') ?? undefined,
+    reason_scope: params.get('reason_scope') ?? undefined,
+    from: params.get('from') ?? undefined,
+    until: params.get('until') ?? undefined,
   }))
-  const cursor = useCursor()
+  const cursor = useCursor(true)
   const query = useQuery({
     queryKey: ['mobile-dispatch', 'list', q, cursor.cursor],
     queryFn: () => dispatchRecords.list({ ...q, cursor: cursor.cursor }),
@@ -424,28 +447,29 @@ export function MobileDispatchRecords() {
   function filter(key: keyof DispatchQuery, v: string | undefined) {
     setQ((old) => ({ ...old, [key]: v || undefined }))
     cursor.reset()
+    const url=new URL(window.location.href)
+    if(v)url.searchParams.set(key,v);else url.searchParams.delete(key)
+    window.history.replaceState(null,'',url)
+  }
+  function inspectIntake(id?:string){
+    setSelected(id)
+    if(!id)setQ(previous=>({...previous,intake_id:undefined}))
+    const url=new URL(window.location.href)
+    if(id)url.searchParams.set('intake_id',id);else url.searchParams.delete('intake_id')
+    window.history.replaceState(null,'',url)
   }
   return (
-    <Card title="自动任务下发记录">
+    <Card title={q.source_kind==='manual'?'手动任务执行诊断':'自动任务'}>
       <Space orientation="vertical" style={{ width: '100%' }}>
         <Alert
           type="info"
           title="进入手机分发领域即留记录，任务尚未创建或手机尚未接收也可查询"
-          description="每次候选检查、交付和失败分别记录；读取记录不会补发消息。"
+          description="每行是一条手机目标下发记录，不等于一条来源消息。创建失败也可查询；来源配置已授权自动执行，无需逐条确认。读取记录不会补发消息。"
         />
         <Space wrap>
-          <Select
-            aria-label="记录来源"
-            value={q.source_kind ?? 'source_route'}
-            onChange={(v) => filter('source_kind', v)}
-            options={[
-              { value: 'source_route', label: '自动来源' },
-              { value: 'manual', label: '手工任务' },
-              { value: 'all', label: '全部来源' },
-            ]}
-          />
           <Input.Search
             aria-label="接入记录筛选"
+            defaultValue={q.intake_id}
             placeholder="接入记录 ID"
             onSearch={(v) => filter('intake_id', v)}
           />
@@ -457,6 +481,7 @@ export function MobileDispatchRecords() {
           />
           <Input.Search
             aria-label="目标群筛选"
+            defaultValue={q.target}
             placeholder="目标群名称或 ID"
             onSearch={(v) => filter('target', v)}
           />
@@ -480,9 +505,11 @@ export function MobileDispatchRecords() {
           />
           <Input.Search
             aria-label="原因筛选"
+            defaultValue={q.reason}
             placeholder="具体原因码"
             onSearch={(v) => filter('reason', v)}
           />
+          <Input.Search aria-label="接收配置筛选" placeholder="接收配置 ID" defaultValue={q.configuration_id} onSearch={value=>filter('configuration_id',value)}/>
           <Select
             aria-label="原因范围"
             value={q.reason_scope ?? 'current'}
@@ -520,6 +547,7 @@ export function MobileDispatchRecords() {
             <Input
               type="datetime-local"
               aria-label="开始时间"
+              value={localDateInput(q.from)}
               onChange={(e) =>
                 filter('from', e.target.value ? new Date(e.target.value).toISOString() : undefined)
               }
@@ -530,6 +558,7 @@ export function MobileDispatchRecords() {
             <Input
               type="datetime-local"
               aria-label="结束时间"
+              value={localDateInput(q.until)}
               onChange={(e) =>
                 filter('until', e.target.value ? new Date(e.target.value).toISOString() : undefined)
               }
@@ -590,7 +619,7 @@ export function MobileDispatchRecords() {
             { title: '当前手机', render: (_, r) => r.device_name ?? '尚未选定' },
             {
               title: '操作',
-              render: (_, r) => <Button onClick={() => setSelected(r.id)}>完整下发记录</Button>,
+              render: (_, r) => <Button onClick={() => inspectIntake(r.id)}>完整下发记录</Button>,
             },
           ]}
         />
@@ -599,7 +628,7 @@ export function MobileDispatchRecords() {
           next={() => cursor.next(query.data?.next_cursor ?? null)}
           previous={cursor.previous}
         />
-        <Card title="设备执行包推送记录">
+        <details><summary>执行诊断：设备执行包推送记录</summary><Card title="设备执行包推送记录">
           <Paged<DeliveryExchange>
             key={q.device_id ?? 'all'}
             identity={`device-exchanges-${q.device_id ?? 'all'}`}
@@ -629,21 +658,21 @@ export function MobileDispatchRecords() {
                 title: '目标关联',
                 render: (_, r) =>
                   r.intake_id ? (
-                    <Button onClick={() => setSelected(r.intake_id!)}>目标下发记录</Button>
+                    <Button onClick={() => inspectIntake(r.intake_id!)}>目标下发记录</Button>
                   ) : (
                     '本次没有选中目标'
                   ),
               },
             ]}
           />
-        </Card>
+        </Card></details>
       </Space>
       <Modal
         title="手机分发完整记录"
         open={!!selected}
         footer={null}
         width={1300}
-        onCancel={() => setSelected(undefined)}
+        onCancel={() => inspectIntake(undefined)}
       >
         {selected && <RecordDetail key={selected} id={selected} />}
       </Modal>

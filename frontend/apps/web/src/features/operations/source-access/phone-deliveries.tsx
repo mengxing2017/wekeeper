@@ -26,7 +26,7 @@ export function PhoneDeliveries({receipt}:{receipt:string}){
  {title:'指定手机',render:(_,r)=>r.device_name??'候选内轮询及自动换机'},
  {title:'执行结果',render:(_,r)=>outcomes[r.outcome]??r.outcome},
  {title:'当前阶段与原因',render:(_,r)=><>{r.stage} / {r.reason_code}{r.historical_risk&&'；历史结果未知'}</>},
- {title:'执行记录',render:(_,r)=>r.task_id?<Button type="link" href={`/admin?view=mobile-execution-tasks&task=${encodeURIComponent(r.task_id)}`}>查看任务与逐次反馈</Button>:'尚未创建任务'},
+ {title:'执行记录',render:(_,r)=>r.task_id?<Button type="link" href={`/admin?view=mobile-task-detail&task=${encodeURIComponent(r.task_id)}&return_to=${encodeURIComponent(`/admin${window.location.search}`)}`}>查看任务与逐次反馈</Button>:'尚未创建任务'},
  ]}/>
  <PaginationControls page={page} more={query.data?.has_more} busy={query.isFetching} change={setPage} subject="手机独立投递项"/>
  </Space>

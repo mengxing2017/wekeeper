@@ -43,7 +43,7 @@ function MessageDetail({row,refresh}:{row:BusinessMessage;refresh:()=>void}){
    {title:'目标群',width:150,dataIndex:'target_name'},
    {title:'当前阶段与原因',width:440,render:(_,r)=><Diagnostic value={r.diagnostic} now={q.data?.observed_at??row.progress.observed_at}/>},
    {title:'当前执行身份',width:200,render:(_,r)=><><TableText value={r.device_name??r.sender??'尚未选择执行身份'}/>{r.device_id&&<TableIdentifier value={r.device_id}/>} {r.attempt_no&&<div>第 {r.attempt_no} 次尝试</div>}</>},
-   {title:'执行记录',width:170,render:(_,r)=>r.task_id?<><Button type="link" href={`/admin?view=${r.channel==='mobile'?'mobile-execution-tasks':'broadcast-tasks'}&task=${encodeURIComponent(r.task_id)}`}>查看任务与尝试</Button><TableIdentifier value={r.task_id}/></>:'尚未创建通道任务'},
+   {title:'执行记录',width:170,render:(_,r)=>r.task_id?<><Button type="link" href={`/admin?view=${r.channel==='mobile'?'mobile-task-detail':'broadcast-tasks'}&task=${encodeURIComponent(r.task_id)}&return_to=${encodeURIComponent(`/admin${window.location.search}`)}`}>查看任务与尝试</Button><TableIdentifier value={r.task_id}/></>:'尚未创建通道任务'},
   ]}/>
   {!q.isPending&&!q.error&&q.data?.items.length===0&&<Typography.Text>尚未生成目标投递，请查看上方内部处理阶段。</Typography.Text>}
   <PaginationControls page={page} more={q.data?.has_more} busy={q.isFetching} change={setPage} subject="群投递明细"/>
