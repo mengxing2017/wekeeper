@@ -1,6 +1,6 @@
 import {mobileReceivingConfigurations,wecomReceivingConfigurations,type ReceivingChannel} from '@wekeeper/api-contract/receiving-configurations'
 import {businessDirectory} from '@wekeeper/api-contract/business-directory'
-export type {ReceivingChannel,ReceivingConfiguration,ReceivingConfigurationInput} from '@wekeeper/api-contract/receiving-configurations'
+export type {ReceivingChannel,ReceivingConfiguration,ReceivingConfigurationInput,ReceivingTargetInput,ReceivingTargetResult,ReceivingResources} from '@wekeeper/api-contract/receiving-configurations'
 export const receivingConfigurations=(channel:ReceivingChannel)=>channel==='mobile'?mobileReceivingConfigurations:wecomReceivingConfigurations
 export async function receivingUnits(){
  const units:{id:string;name:string}[]=[]
