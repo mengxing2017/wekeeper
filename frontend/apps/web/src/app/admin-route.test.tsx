@@ -6,6 +6,44 @@ import { AppRoutes } from './routes'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+it('registers a separate execution-package page and does not carry automatic record filters across navigation', async () => {
+  const requests: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    requests.push(url)
+    const reply = (type: string, attributes: unknown) => Response.json({ data: { type, id: 'current', attributes } }, { headers: { 'Content-Type': 'application/vnd.api+json' } })
+    if (url.endsWith('/auth/session')) return reply('sessions', { csrf: 'csrf', user: { id: 'admin', username: 'admin', display_name: '系统管理员', platform_admin: true, wecom_authenticated: false } })
+    if (url.includes('/mobile-dispatch/')) return reply('mobile-dispatch-records', { items: [], has_more: false, next_cursor: null, observed_at: '2026-12-06T00:00:00Z', version: 'v1' })
+    if (url.includes('/business-platforms')) return reply('business-platforms', { items: [], has_more: false })
+    throw new Error(`Unexpected request: ${url}`)
+  }))
+  const router = createMemoryRouter([{ path: '*', element: <AppRoutes /> }], { initialEntries: ['/admin?view=mobile-dispatch-records&stage=sent&reason=sent'] })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>)
+  await screen.findByRole('heading', { name: '自动任务下发记录', level: 1 }, { timeout: 15000 })
+  expect(requests.some(url => url.includes('/delivery-exchanges'))).toBe(false)
+  fireEvent.click(screen.getByRole('menuitem', { name: '手机执行包记录' }))
+  await screen.findByRole('heading', { name: '手机执行包记录', level: 1 }, { timeout: 15000 })
+  await waitFor(() => expect(requests.some(url => url.includes('/delivery-exchanges'))).toBe(true))
+  expect(router.state.location.search).toBe('?view=mobile-delivery-exchanges')
+  expect(screen.getByRole('link', { name: '使用说明' }).getAttribute('href')).toContain('delivery-exchanges')
+  client.clear()
+  router.dispose()
+})
+
+it('does not query execution-package records for a non-administrator', async () => {
+  const requests: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    requests.push(url)
+    if (url.endsWith('/auth/session')) return Response.json({ data: { type: 'sessions', id: 'current', attributes: { csrf: 'csrf', user: { id: 'user', username: 'user', display_name: '用户', platform_admin: false, wecom_authenticated: false } } } }, { headers: { 'Content-Type': 'application/vnd.api+json' } })
+    throw new Error(`Unexpected request: ${url}`)
+  }))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/admin?view=mobile-delivery-exchanges']}><AppRoutes /></MemoryRouter></QueryClientProvider>)
+  await screen.findByText('当前账号没有此功能的访问权限')
+  expect(requests.some(url => url.includes('/mobile-dispatch/'))).toBe(false)
+  client.clear()
+})
+
 it('loads the actual admin entry and displays login when unauthenticated', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({
     errors: [{ status: '401', code: 'unauthorized', detail: '请先登录' }],

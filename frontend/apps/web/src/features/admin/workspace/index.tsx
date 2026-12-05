@@ -1,4 +1,6 @@
 import {MobileDispatchRecords} from '../../operations/mobile-execution/dispatch-records'
+import {MobileDeliveryExchanges} from '../../operations/mobile-execution/delivery-exchanges'
+import {dispatchUrlKeys} from '../../operations/mobile-execution/dispatch-record-query'
 import {SourceAutomationTasks} from '../../operations/source-access/automation'
 import {ReceivingConfigurations} from '../../operations/receiving-configurations'
 import {Advertising} from '../../operations/advertising'
@@ -72,12 +74,13 @@ function Admin({ user, logout }: { user: User; logout: () => Promise<void> }) {
   const allowedKeys = visibleNavigationKeys(user.platform_admin)
   const tab = params.get('view') ?? DEFAULT_ADMIN_VIEW
   const knownPage = navigation.find(n => n.key === tab)
-  const navigate = (view: string) => setParams(previous => { const next = new URLSearchParams(previous); next.set('view',view); next.delete('subview'); for (const key of [...next.keys()]) if (key.startsWith('stats_')) next.delete(key); return next })
+  const navigate = (view: string) => setParams(previous => { const next = new URLSearchParams(previous); if (view !== previous.get('view') && [view, previous.get('view')].some(value => value === 'mobile-dispatch-records' || value === 'mobile-delivery-exchanges')) for (const key of dispatchUrlKeys) next.delete(key); next.set('view',view); next.delete('subview'); for (const key of [...next.keys()]) if (key.startsWith('stats_')) next.delete(key); return next })
   const refresh = async () => { await cache.invalidateQueries({queryKey:['business']}) }
   function renderPage(page: NavigationPage) {
     switch (page.kind) {
       case 'statistics-overview': return <Suspense fallback={<p role="status">正在加载统计…</p>}><StatisticsOverview /></Suspense>
       case 'mobile-dispatch-records': return <MobileDispatchRecords />
+      case 'mobile-delivery-exchanges': return <MobileDeliveryExchanges />
       case 'source-credentials': return <SourceAccess />
       case 'advertisements': return <Advertising />
       case 'keyword-rules': return <KeywordRules />

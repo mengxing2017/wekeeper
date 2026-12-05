@@ -17,6 +17,7 @@ export const pageHelp: Record<string, string> = {
   'wecom-assets': 'platform-admin/directory-and-assets',
   'wecom-directory': 'platform-admin/directory-and-assets',
   'mobile-dispatch-records': 'operator/mobile-execution-tasks#automatic-dispatch-records',
+  'mobile-delivery-exchanges': 'platform-admin/shared-mobile-resources#delivery-exchanges',
   'mobile-manual-tasks': 'operator/mobile-execution-tasks',
   'mobile-manual-compose': 'operator/mobile-execution-tasks',
   'mobile-task-detail': 'operator/mobile-execution-tasks',

@@ -158,6 +158,7 @@ export function ExecutionDevices() {
                 设备 ID：{d.id} · 最近业务接触：{d.last_seen_at ?? '尚未连接'}
               </p>
               <Space wrap>
+                <Button href={`/admin?view=mobile-delivery-exchanges&device_id=${encodeURIComponent(d.id)}`}>查看执行包记录</Button>
                 <Button
                   disabled={actions.busy}
                   onClick={() =>

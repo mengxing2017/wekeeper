@@ -35,7 +35,7 @@ export const navigationDomains = [
   { key: 'support', label: '系统管理', icon: <SafetyCertificateOutlined /> },
 ] as const
 export type NavigationPage =
-  | {kind: 'statistics-overview' | 'mobile-dispatch-records' | 'groups' | 'broadcast-tasks' | 'execution-devices' | 'mobile-business-schemes' | 'mobile-manual-tasks' | 'mobile-manual-compose' | 'mobile-task-detail' | 'mobile-targets' | 'wecom-senders' | 'audit' | 'wecom-assets' | 'wecom-directory' | 'administrators' | 'source-credentials' | 'advertisements' | 'keyword-rules' | 'source-automation-tasks'}
+  | {kind: 'statistics-overview' | 'mobile-dispatch-records' | 'mobile-delivery-exchanges' | 'groups' | 'broadcast-tasks' | 'execution-devices' | 'mobile-business-schemes' | 'mobile-manual-tasks' | 'mobile-manual-compose' | 'mobile-task-detail' | 'mobile-targets' | 'wecom-senders' | 'audit' | 'wecom-assets' | 'wecom-directory' | 'administrators' | 'source-credentials' | 'advertisements' | 'keyword-rules' | 'source-automation-tasks'}
   | {kind: 'receiving-configurations'; channel: 'mobile' | 'wecom'}
   | {kind: 'source-routes'; mode: 'receipts' | 'configuration'}
 
@@ -51,7 +51,7 @@ export interface NavigationItem {
 }
 export const navigation: NavigationItem[] = [
   {key:DEFAULT_ADMIN_VIEW,page:{kind:'statistics-overview'},label:'统计概览',description:'接收趋势、周期消息量、业务单位与各通道发送结果。',domain:'overview',topLevel:true,icon:<BarChartOutlined/>},
-  {key:'mobile-dispatch-records',page:{kind:'mobile-dispatch-records'},label:'自动任务',description:'追踪来源消息的手机目标下发、创建失败与执行结果。',domain:'mobile',icon:<HistoryOutlined/>},
+  {key:'mobile-dispatch-records',page:{kind:'mobile-dispatch-records'},label:'自动任务下发记录',description:'追踪自动来源的目标责任项、创建失败与执行结果。',domain:'mobile',icon:<HistoryOutlined/>},
   {
     key: 'groups', page: {kind: 'groups'},
     icon: <TeamOutlined />,
@@ -79,6 +79,7 @@ export const navigation: NavigationItem[] = [
 
 
   },
+  { key: 'mobile-delivery-exchanges', page: {kind: 'mobile-delivery-exchanges'}, icon: <HistoryOutlined />, label: '手机执行包记录', description: '独立查询 WSS 传输、落盘确认及执行结果事实，不补发消息。', domain: 'mobile' },
   { key: 'mobile-business-schemes', page: {kind: 'mobile-business-schemes'}, icon: <UnlockOutlined />, label: '默认手机群消息业务方案', description: '维护各单位未配置专属方案时使用的默认发送规则。', domain: 'mobile' },
   { key: 'mobile-manual-tasks', page: {kind: 'mobile-manual-tasks'}, icon: <ScheduleOutlined />, label: '手动发送', description: '查看人工发送任务与草稿，从新建入口编写、预览并确认。', domain: 'mobile' },
   { key: 'mobile-manual-compose', page: {kind: 'mobile-manual-compose'}, icon: <SendOutlined />, label: '新建手动发送', description: '编辑手机群消息并预览确认。', domain: 'mobile', hidden:true },
