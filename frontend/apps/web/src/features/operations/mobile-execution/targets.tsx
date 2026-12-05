@@ -7,6 +7,7 @@ import { TableRowActions } from '../../../shared/table-row-actions'
 import { TableIdentifier, TableText } from '../../../shared/table-text'
 import { createIdempotencyKey } from '../../../shared/idempotency-key'
 import { PaginationControls } from '../../../shared/pagination-controls'
+import { invalidateMobileResources } from './resource-queries'
 
 export function MobileTargets({ admin }: { admin: boolean }) {
   const client = useQueryClient()
@@ -33,7 +34,7 @@ export function MobileTargets({ admin }: { admin: boolean }) {
   }, { replace: true })
   const targets = useQuery({ queryKey: ['mobile-execution', 'targets', page, search, clientKind], queryFn: () => api.targets(page, search, undefined, clientKind) })
   const detail = useQuery({ queryKey: ['mobile-execution', 'target', detailId], queryFn: () => api.target(detailId), enabled: Boolean(detailId) })
-  const invalidate = () => client.invalidateQueries({ queryKey: ['mobile-execution'] })
+  const invalidate = () => invalidateMobileResources(client)
   const save = useMutation({ mutationFn: async (input: TargetInput) => {
     if (editing) return api.updateTarget(editing.id, { client_kind: input.client_kind, search_text: input.search_text, remark: input.remark ?? '', enabled: editingEnabled, expected_revision: editing.metadata_revision }, createIdempotencyKey())
     return api.createTarget(input, createIdempotencyKey())

@@ -20,6 +20,7 @@ import {
 import { Editor } from '../workspace/editor'
 import { PaginationControls } from '../../../shared/pagination-controls'
 import { api } from './api'
+import { invalidateMobileResources } from '../../operations/mobile-execution/resource-queries'
 
 
 function useActions(scope: string) {
@@ -35,6 +36,7 @@ function useActions(scope: string) {
     try {
       await action()
       await cache.invalidateQueries({ queryKey: ['mobile', scope] })
+      await invalidateMobileResources(cache)
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -74,6 +76,7 @@ export function ExecutionDevices({ selectedDeviceId, onSelectDevice, onViewBindi
     actions = useActions('platform')
   const refresh = async () => {
     await cache.invalidateQueries({ queryKey: ['mobile', 'platform'] })
+    await invalidateMobileResources(cache)
   }
   return (
     <section className="management-stack">
