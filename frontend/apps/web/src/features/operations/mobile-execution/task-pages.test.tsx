@@ -5,9 +5,9 @@ import {MemoryRouter} from 'react-router-dom'
 import {ManualTaskList} from './manual-task-list'
 import {MobileTaskDetail} from './task-detail'
 import {MobileExecutionTasks} from './tasks'
-import {sharedSend,type ManualTaskRow} from './api'
+import {sharedSend,dispatchRecords,type ManualTaskRow} from './api'
 
-vi.mock('./api',()=>({mobileClientLabels:{wecom:'企业微信',wechat:'个人微信'},executionEvidenceLabels:{},sharedSend:{manualTasks:vi.fn(),drafts:vi.fn(),task:vi.fn(),overview:vi.fn()}}))
+vi.mock('./api',()=>({mobileClientLabels:{wecom:'企业微信',wechat:'个人微信'},executionEvidenceLabels:{},sharedSend:{manualTasks:vi.fn(),drafts:vi.fn(),task:vi.fn(),overview:vi.fn()},dispatchRecords:{list:vi.fn()}}))
 vi.mock('../receiving-configurations/api',()=>({receivingUnits:vi.fn(async()=>[])}))
 const row:ManualTaskRow={id:'manual-1',authorization_kind:'manual',client_kind:'wecom',business_unit_id:null,message_summary:'人工例会通知',created_at:'2026-12-05T00:00:00Z',status:'completed',stopped:false,target_count:2,completed_count:2,historical_risk:true}
 const page={id:'manual-tasks',items:[row],has_more:true,next_cursor:'next-page',observed_at:'2026-12-06T00:00:00Z'}
@@ -71,5 +71,19 @@ it('restores the list scroll position after its filtered page has loaded',async(
  const {client}=mount(<ManualTaskList/>)
  await screen.findByText('人工例会通知')
  await waitFor(()=>expect(scroll).toHaveBeenCalledWith(0,240))
+ client.clear()
+})
+
+it('opens manual task diagnostics on demand inside the task detail without querying automatic records',async()=>{
+ const taskId='10000000-0000-0000-0000-000000000001'
+ vi.mocked(sharedSend.task).mockResolvedValue({id:taskId,authorization_kind:'manual',confirmed_by:'admin',client_kind:'wecom',business_unit_id:null,scheme_snapshot:{} as never,intent_id:'intent',revision:1,created_at:'2026-12-06',stopped:false,status:'completed',items:[]})
+ vi.mocked(dispatchRecords.list).mockResolvedValue({items:[],has_more:false,next_cursor:null,version:'v1',observed_at:'2026-12-06T00:00:00Z'})
+ const {client}=mount(<MobileTaskDetail admin taskId={taskId}/>,`/admin?view=mobile-task-detail&task=${taskId}`)
+ await screen.findByText('手动发送详情')
+ expect(dispatchRecords.list).not.toHaveBeenCalled()
+ fireEvent.click(screen.getByRole('button',{name:'查看下发诊断'}))
+ await screen.findByText('当前任务暂无下发责任记录')
+ expect(dispatchRecords.list).toHaveBeenCalledWith({source_kind:'manual',task_id:taskId,cursor:undefined})
+ expect(screen.queryByRole('link',{name:'执行诊断'})).toBeNull()
  client.clear()
 })

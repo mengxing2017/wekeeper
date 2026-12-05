@@ -7,9 +7,12 @@ import { taskError, attemptFailureReason, candidateGroupName } from './task-mode
 import { dispatchLabel, taskNeedsPolling, taskProgressLabel, attemptDispatchLabel } from './shared-preview-model'
 import { AttemptObservation, observationTime } from './attempt-observation'
 import { receivingUnits } from '../receiving-configurations/api'
+import { useSearchParams } from 'react-router-dom'
+import { TaskDispatchDiagnostics } from './dispatch-records'
 
 const stateLabels:Record<string,string>={queued:'已入队，等待执行',leased:'执行包已签发，等待手机结果',observed_sent:'手机观察到新的已发消息，未证明对方送达',unknown:'结果不确定，保留风险并按授权候选调度',failed_before_call:'本次尝试未发出实际调用',invalidated:'执行依据已失效',cancelled:'未执行部分已取消',verified_not_sent:'人工核对确认未发送',manually_confirmed_sent:'人工核对确认已发送'}
 export function MobileTaskDetail({admin,taskId,backHref}: {admin:boolean;taskId:string;backHref?:string}) {
+  const [params,setParams]=useSearchParams()
   const cache=useQueryClient()
   const requestKeys=useRef(new Map<string,string>())
   function keyFor(kind:string,input:unknown){const identity=JSON.stringify([kind,input]);let key=requestKeys.current.get(identity);if(!key){key=createIdempotencyKey();requestKeys.current.set(identity,key)}return key}
@@ -39,7 +42,8 @@ export function MobileTaskDetail({admin,taskId,backHref}: {admin:boolean;taskId:
           {detail.authorization?.configuration_id&&<div>接收配置：{detail.authorization.configuration_id}</div>}
         </>}/>
         <pre className="message-preview">{detail.authorization?.message??detail.items?.[0]?.attempts[0]?.plan.message}</pre>
-        <Button href={`/admin?view=mobile-dispatch-records&task_id=${encodeURIComponent(detail.id)}&source_kind=${detail.authorization_kind}`}>执行诊断</Button>
+        {automatic ? <Button href={`/admin?view=mobile-dispatch-records&task_id=${encodeURIComponent(detail.id)}&source_kind=source_route`}>执行诊断</Button> : <Button onClick={()=>setParams(previous=>{const next=new URLSearchParams(previous);if(next.get('diagnostic')==='open'){next.delete('diagnostic');next.delete('intake');next.delete('tab');next.delete('cursor')}else next.set('diagnostic','open');return next},{preventScrollReset:true})}>{params.get('diagnostic')==='open'?'收起下发诊断':'查看下发诊断'}</Button>}
+        {!automatic&&params.get('diagnostic')==='open'&&<TaskDispatchDiagnostics key={detail.id} taskId={detail.id}/>}
         {detail.authorization?.receipt_id&&<Button href={`/admin?view=source-automation-tasks&receipt=${encodeURIComponent(detail.authorization.receipt_id)}`}>查看来源消息</Button>}
         {detail.authorization?.configuration_id&&detail.business_unit_id&&<Button href={`/admin?view=mobile-receiving-configurations&unit=${encodeURIComponent(detail.business_unit_id)}&configuration=${encodeURIComponent(detail.authorization.configuration_id)}`}>查看接收配置</Button>}
         {automatic&&<p>此处展示当前任务的责任与尝试，不代表来源消息所有群均已完成。全部手机模式下各指定手机独立负责，请在来源消息中核对逐手机结果。配置变更只影响后续新消息。</p>}
