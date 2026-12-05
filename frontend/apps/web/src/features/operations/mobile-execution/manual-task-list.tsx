@@ -60,7 +60,7 @@ export function ManualTaskList() {
   const statuses:SharedTaskStatus[]=['dispatching','completed','stopped','dispatch_failed','confirmation_expired','needs_review']
   return <Card title="手动发送" extra={<Button type="primary" href={`/admin?view=mobile-manual-compose${returnTo}`}>新建发送</Button>}>
     <Space orientation="vertical" style={{width:'100%'}}>
-      <p>人工创建并逐任务确认的手机群消息。来源消息请到「自动任务」查看，不在此办理确认。</p>
+      <p>人工创建并逐任务确认的手机群消息。来源消息请到「自动任务下发记录」查看，不在此办理确认。</p>
       <Tabs activeKey={drafts?'drafts':'tasks'} onChange={value=>filter('manual_tab',value)} items={[{key:'tasks',label:'发送任务'},{key:'drafts',label:'草稿'}]}/>
       <Space wrap>
         <Select aria-label="手动任务客户端" allowClear placeholder="全部客户端" style={{minWidth:150}} value={query.client_kind} onChange={value=>filter('manual_client',value)} options={Object.entries(mobileClientLabels).map(([value,label])=>({value,label}))}/>
