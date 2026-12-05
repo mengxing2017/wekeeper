@@ -1,14 +1,14 @@
 // @vitest-environment node
 import {expect,it} from 'vitest'
-import {previewSelections,previewResourcesChanged,currentReadiness,dispatchLabel,taskNeedsPolling,taskProgressLabel,attemptDispatchLabel} from './shared-preview-model'
+import {previewSelections,previewResourcesChanged,previewHasNewCandidates,currentReadiness,dispatchLabel,taskNeedsPolling,taskProgressLabel,attemptDispatchLabel} from './shared-preview-model'
 import type {SharedPreview} from './api'
 it('没有旧选中项的目标也会加入本次设备选择',()=>{
  const items=[{target_id:'target',selected:null},{target_id:'other',selected:{device_id:'other-phone'}}] as SharedPreview['plan']['items']
  expect(previewSelections(items,'target','new-phone')).toEqual([{target_id:'other',device_id:'other-phone'},{target_id:'target',device_id:'new-phone'}])
 })
 it('业务资源变化要求重新预览，手机状态不影响平台确认',()=>{
- const snapshot={binding_id:'binding',search_text:'群名',plan_selectable:true}
- const preview={plan:{items:[{readiness:[snapshot]}]}} as unknown as SharedPreview
+ const snapshot={binding_id:'binding',target_id:'target',device_id:'phone',search_text:'群名',plan_selectable:true}
+ const preview={plan:{items:[{target_id:'target',target:{search_text:'群名'},candidates:[snapshot],readiness:[snapshot]}]}} as unknown as SharedPreview
  const overview=(row:unknown)=>({readiness:[row]}) as Parameters<typeof previewResourcesChanged>[1]
  expect(previewResourcesChanged(preview,overview({...snapshot,online:false}))).toBe(false)
  expect(previewResourcesChanged(preview,overview({...snapshot,search_text:'新群名'}))).toBe(true)
@@ -20,6 +20,36 @@ it('查询失败或绑定缺失时不把预览快照标为当前',()=>{
  expect(currentReadiness(snapshot,overview,false)).toBeUndefined()
  expect(currentReadiness(snapshot,{readiness:[]} as unknown as Parameters<typeof currentReadiness>[1],true)).toBeUndefined()
  expect(currentReadiness(snapshot,overview,true)).toBe(snapshot)
+})
+
+it('空集合新增和停用变启用只提示重新预览，不阻断原有效范围或扩张快照',()=>{
+ const snapshot={binding_id:'old',target_id:'target',device_id:'phone',search_text:'群名',plan_selectable:true}
+ const preview={plan:{items:[{target_id:'target',target:{search_text:'群名'},candidates:[],readiness:[]}]}} as unknown as SharedPreview
+ const current={readiness:[snapshot]} as Parameters<typeof previewResourcesChanged>[1]
+ expect(previewHasNewCandidates(preview,current)).toBe(true)
+ expect(previewResourcesChanged(preview,current)).toBe(false)
+ expect(preview.plan.items[0].readiness).toEqual([])
+ preview.plan.items[0].readiness=[{...snapshot,plan_selectable:false}] as SharedPreview['plan']['items'][number]['readiness']
+ expect(previewHasNewCandidates(preview,current)).toBe(true)
+ expect(previewResourcesChanged(preview,current)).toBe(false)
+ preview.plan.items[0].readiness=[snapshot] as SharedPreview['plan']['items'][number]['readiness']
+ preview.plan.items[0].candidates=[snapshot] as unknown as SharedPreview['plan']['items'][number]['candidates']
+ expect(previewHasNewCandidates(preview,current)).toBe(false)
+ expect(previewResourcesChanged(preview,{readiness:[]} as unknown as typeof current)).toBe(true)
+ expect(previewResourcesChanged(preview,undefined)).toBe(false)
+})
+
+it('忽略排序、无关目标、离线变化；只对原依赖失效要求更新',()=>{
+ const rows=['a','b'].map(binding_id=>({binding_id,target_id:'target',device_id:binding_id,search_text:'群名',plan_selectable:true}))
+ const preview={plan:{items:[{target_id:'target',target:{search_text:'群名'},candidates:rows,readiness:[...rows]}]}} as unknown as SharedPreview
+ const overview={readiness:[...rows].reverse().map(row=>({...row,online:false}))} as Parameters<typeof previewResourcesChanged>[1]
+ expect(previewResourcesChanged(preview,overview)).toBe(false)
+ expect(previewHasNewCandidates(preview,overview)).toBe(false)
+ expect(previewHasNewCandidates(preview,{readiness:[{...rows[0],binding_id:'unrelated',target_id:'other'}]} as unknown as typeof overview)).toBe(false)
+ expect(previewResourcesChanged(preview,{readiness:[{...rows[0],plan_selectable:false},rows[1]]} as unknown as typeof overview)).toBe(true)
+ const disabled={...rows[0],binding_id:'disabled',plan_selectable:false}
+ preview.plan.items[0].readiness!.push(disabled as unknown as NonNullable<SharedPreview['plan']['items'][number]['readiness']>[number])
+ expect(previewResourcesChanged(preview,overview)).toBe(false)
 })
 
 it('三轮耗尽报告下发失败，资源等待说明轮次上限',()=>{

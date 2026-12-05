@@ -5,10 +5,24 @@ export function previewSelections(items: SharedPreview['plan']['items'], target:
 }
 
 export function previewResourcesChanged(preview:SharedPreview, overview:SharedOverview|undefined) {
-  return preview.plan.items.some(item=>(item.readiness??[]).some(snapshot=>{
-    const current=overview?.readiness.find(r=>r.binding_id===snapshot.binding_id)
-    return current && (current.search_text!==snapshot.search_text || current.plan_selectable!==snapshot.plan_selectable)
-  }))
+  if (!overview) return false
+  return preview.plan.items.some(item => {
+    if (overview.readiness.some(current => current.target_id === item.target_id && current.search_text !== item.target.search_text)) return true
+    return item.candidates.some(candidate => {
+      const current = overview.readiness.find(row => row.binding_id === candidate.binding_id && row.target_id === candidate.target_id && row.device_id === candidate.device_id)
+      return !current || !current.plan_selectable
+    })
+  })
+}
+export function previewHasNewCandidates(preview: SharedPreview, overview: SharedOverview | undefined) {
+  if (!overview) return false
+  return preview.plan.items.some(item => overview.readiness.some(current =>
+    current.target_id === item.target_id && current.plan_selectable &&
+    !item.candidates.some(candidate => candidate.binding_id === current.binding_id)))
+}
+
+export function readinessReason(code: string, message?: string) {
+  return ({ binding_disabled: '此候选绑定已停用', device_disabled: '此手机已停用', target_disabled: '此目标群已停用', target_archived: '此目标群已归档' } as Record<string, string>)[code] ?? message ?? code
 }
 export function currentReadiness(snapshot:SharedReadiness,overview:SharedOverview|undefined,synchronized:boolean) {
   return synchronized ? overview?.readiness.find(r=>r.binding_id===snapshot.binding_id) : undefined

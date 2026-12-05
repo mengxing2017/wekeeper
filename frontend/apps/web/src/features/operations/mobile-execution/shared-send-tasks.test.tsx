@@ -8,8 +8,11 @@ import { MobileTaskDetail } from './task-detail'
 import { ManualTaskList } from './manual-task-list'
 import { MemoryRouter } from 'react-router-dom'
 vi.mock('./api', () => ({ mobileClientLabels:{wecom:'企业微信',wechat:'个人微信'}, api: { targets: vi.fn(), bindings: vi.fn() }, sharedSend: { overview: vi.fn(), manualTasks: vi.fn(), drafts: vi.fn(), taskPreview: vi.fn(), confirm: vi.fn(), task: vi.fn() } }))
-afterEach(() => {cleanup();vi.useRealTimers()})
-const response=(p:SharedPreview)=>({id:p.id,draft:{client_kind:'wecom' as const,business_unit_id:null,id:'draft',targets:[{id:'target',name:'实际搜索文字'}],intent_id:'intent',target_ids:['target'],message,content_type:'text/plain' as const,between_targets_seconds:30,revision:1,content_digest:'hash'},preview:p})
+afterEach(() => {cleanup();sessionStorage.clear();vi.useRealTimers()})
+const response=(p:SharedPreview)=>{
+ vi.mocked(sharedSend.overview).mockResolvedValue({id:'global',tasks:[],drafts:[],pool:[],readiness:p.plan.items.flatMap(item=>item.readiness??[])})
+ return {id:p.id,draft:{client_kind:'wecom' as const,business_unit_id:null,id:'draft',targets:[{id:'target',name:'实际搜索文字'}],intent_id:'intent',target_ids:['target'],message,content_type:'text/plain' as const,between_targets_seconds:30,revision:1,content_digest:'hash'},preview:p}
+}
 const message = '  第一行\n第二行🙂  '
 const scheme={id:null,revision:0,scope_revision:0,source:'builtin' as const,business_unit_id:null,mode:'enabled' as const,expected_revision:0,confirmation_seconds:86400,timezone:'Asia/Shanghai',allowed_windows:[],limits:{total:{interval_seconds:30,window_seconds:3600,max_calls:30,daily_max_calls:150},device:{interval_seconds:30,window_seconds:3600,max_calls:30,daily_max_calls:150},target:{interval_seconds:30,window_seconds:3600,max_calls:30,daily_max_calls:150}},reason:''}
 const preview: SharedPreview = { id: 'preview', digest: 'digest', expires_at: '2099-01-01T00:00:00Z', plan: { client_kind:'wecom', business_unit_id:null,scheme_snapshot:scheme,schema: 'shared_mobile_send/3', draft_id: 'draft', draft_revision: 1, intent_id: 'intent', message, content_digest: 'hash', policy_id: null, items: [{ position: 0, target_id: 'target', target:{client_kind:'wecom',id:'target',name:'实际搜索文字',search_text:'实际搜索文字',locator_revision:1},selected: null, candidates: [], blocker: '请选择已绑定手机' }] } }
@@ -26,19 +29,21 @@ function previewMessage(){
  fireEvent.click(screen.getByRole('button',{name:/^预\s*览$/}))
 }
 async function compose(admin = true) {
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ManualCompose admin={admin} /></QueryClientProvider>)
+  const client=new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}><ManualCompose admin={admin} /></QueryClientProvider>)
   fireEvent.mouseDown(screen.getByLabelText('任务群类型'))
   fireEvent.click(await screen.findByText('企业微信'))
   fireEvent.mouseDown(screen.getByLabelText('手机目标群'))
-  fireEvent.click(await screen.findByText('实际搜索文字'))
+  fireEvent.click(await screen.findByText('企业微信 · 实际搜索文字 · target'))
   fireEvent.change(screen.getByLabelText('发送文字'), { target: { value: message } })
+  return client
 }
 it('管理员可点击确认，预览检查问题由提交接口明确反馈', async () => {
   vi.mocked(sharedSend.confirm).mockRejectedValue(new Error('请选择已绑定手机'))
   await compose()
   expect(screen.queryByRole('button',{name:'保存草稿'})).toBeNull();expect(screen.queryByLabelText('发送阶段')).toBeNull()
   previewMessage()
-  await screen.findByText('没有可选绑定，请核对目标群与手机的关联')
+  await screen.findByText('此目标尚未绑定候选手机')
   const button=screen.getByRole('button', { name: '确认发送' }) as HTMLButtonElement
   expect(button.disabled).toBe(false)
   fireEvent.click(button)
@@ -71,9 +76,8 @@ it('手机连接离线不阻止确认，平台继续受理并调度候选',async
 it('无手机候选仍显示群名和搜索文字，重新预览生成新操作并清除确认',async()=>{
  await compose()
  previewMessage()
- await screen.findByText('没有可选绑定，请核对目标群与手机的关联')
- expect(screen.getAllByText('实际搜索文字').length).toBe(1)
- expect(screen.getByRole('cell',{name:'实际搜索文字'})).toBeTruthy()
+ await screen.findByText('此目标尚未绑定候选手机')
+ expect(screen.getByRole('cell',{name:'实际搜索文字 · target'})).toBeTruthy()
  expect(screen.queryByRole('cell',{name:'target'})).toBeNull()
  const phone:NonNullable<SharedPreview['plan']['items'][number]['selected']>={client_kind:'wecom',execution:{contract:'device_owned/2',client_kind:'wecom',capability:'wecom.group_text'},target_id:'target',target_name:'实际搜索文字',device_name:'新就绪手机',device_id:'phone',binding_id:'binding',binding_locator_revision:1,target_locator_revision:1,target:{kind:'group' as const,search_query:'实际搜索文字',match_policy:'exact_unique' as const,identity_constraints:[] as []},credential_generation:1}
  const next=structuredClone(preview);next.id='new-preview';next.expires_at='2099-02-01T00:00:00Z'
@@ -92,7 +96,7 @@ it('预览响应不明保持原键，成功后的主动预览使用新键',async
  previewMessage()
  await screen.findByText('预览响应不明')
  previewMessage()
- await screen.findByText('没有可选绑定，请核对目标群与手机的关联')
+ await screen.findByText('此目标尚未绑定候选手机')
  const calls=vi.mocked(sharedSend.taskPreview).mock.calls
  expect(calls[0][1]).toBe(calls[1][1])
  previewMessage()
@@ -140,7 +144,63 @@ it('缺少管理员角色时明确说明权限原因，而不是无说明置灰'
  expect(screen.getByText('当前账号没有管理员发送权限')).toBeTruthy()
  expect((screen.getByRole('button',{name:'确认发送'}) as HTMLButtonElement).disabled).toBe(true)
  expect(sharedSend.confirm).not.toHaveBeenCalled()
+ expect(screen.queryByRole('link',{name:'维护候选绑定'})).toBeNull()
 },60000)
+
+it('无绑定预览新增候选只提示重新预览，不把当前全部手机加入旧授权',async()=>{
+ const client=await compose();previewMessage()
+ await screen.findByText('此目标尚未绑定候选手机')
+ const current={binding_id:'new-binding',target_id:'target',device_id:'new-phone',device_name:'新增手机',target_name:'实际搜索文字',search_text:'实际搜索文字',state:'waiting_connection',ready:false,plan_selectable:true,confirmable:true,execution_ready:false,automatic:true,blockers:[]}
+ act(()=>{client.setQueryData(['mobile-execution','shared-tasks'],{id:'global',tasks:[],drafts:[],pool:[],readiness:[current]})})
+ expect(await screen.findByText('有新增候选，可重新预览；原有效授权范围仍可确认')).toBeTruthy()
+ expect(screen.getByRole('button',{name:'确认发送'})).toHaveProperty('disabled',false)
+ fireEvent.mouseDown(screen.getByLabelText('目标群 target 的共享手机'))
+ expect(screen.queryByText('新增手机')).toBeNull()
+ expect(sharedSend.taskPreview).toHaveBeenCalledTimes(1)
+ expect(sharedSend.confirm).not.toHaveBeenCalled()
+})
+
+it('已有首选时仍显示其他灰色候选的停用原因，移除灰色行不阻断原授权',async()=>{
+ const current=structuredClone(preview)
+ const selected:SharedCandidate={client_kind:'wecom',execution:{contract:'device_owned/2',client_kind:'wecom',capability:'wecom.group_text'},target_id:'target',target_name:'实际搜索文字',device_name:'已授权手机',device_id:'phone',binding_id:'binding',binding_locator_revision:1,target_locator_revision:1,target:{kind:'group',search_query:'实际搜索文字',match_policy:'exact_unique',identity_constraints:[]},credential_generation:1}
+ const active={binding_id:'binding',device_id:'phone',target_id:'target',device_name:'已授权手机',target_name:'实际搜索文字',search_text:'实际搜索文字',state:'waiting_connection',ready:false,plan_selectable:true,confirmable:true,execution_ready:false,automatic:true,blockers:[]}
+ const disabled={...active,binding_id:'disabled',device_id:'disabled-phone',device_name:'未授权手机',plan_selectable:false,confirmable:false,blockers:[{code:'binding_disabled',message:'候选绑定已停用',owner:'system',automatic:false},{code:'device_disabled',message:'手机已停用',owner:'system',automatic:false}]}
+ current.plan.items[0]={...current.plan.items[0],selected,candidates:[selected],blocker:null,readiness:[active,disabled]}
+ vi.mocked(sharedSend.taskPreview).mockResolvedValue(response(current))
+ const client=await compose();previewMessage()
+ expect(await screen.findByText('此候选绑定已停用')).toBeTruthy()
+ expect(screen.getByText('此手机已停用')).toBeTruthy()
+ expect(screen.getByText('此候选绑定已停用；诊断代码：binding_disabled')).toBeTruthy()
+ act(()=>{client.setQueryData(['mobile-execution','shared-tasks'],{id:'global',tasks:[],drafts:[],pool:[],readiness:[active]})})
+ expect(screen.getByRole('button',{name:'确认发送'})).toHaveProperty('disabled',false)
+ expect(screen.queryByText('业务资源已变化，请重新预览后确认')).toBeNull()
+ act(()=>{client.setQueryData(['mobile-execution','shared-tasks'],{id:'global',tasks:[],drafts:[],pool:[],readiness:[]})})
+ expect(await screen.findByText('业务资源已变化，请重新预览后确认')).toBeTruthy()
+ expect(screen.getByRole('button',{name:'确认发送'})).toHaveProperty('disabled',true)
+})
+
+it('预览跳转同一绑定页，返回恢复原正文、顺序、间隔和快照，重新预览失败也不丢输入',async()=>{
+ await compose();previewMessage()
+ await screen.findByText('此目标尚未绑定候选手机')
+ const link=screen.getByRole('link',{name:'维护候选绑定'})
+ const href=new URL(link.getAttribute('href')!,window.location.origin)
+ expect(href.searchParams.get('target_id')).toBe('target')
+ expect(href.searchParams.get('view')).toBe('mobile-target-bindings')
+ expect(href.searchParams.get('return_to')).toBe(window.location.pathname+window.location.search)
+ link.addEventListener('click',event=>event.preventDefault())
+ fireEvent.click(link)
+ cleanup()
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><ManualCompose admin /></QueryClientProvider>)
+ expect(await screen.findByText('此目标尚未绑定候选手机')).toBeTruthy()
+ expect(screen.getByText(message,{selector:'pre',normalizer:value=>value})).toBeTruthy()
+ vi.mocked(sharedSend.taskPreview).mockRejectedValueOnce(new Error('刷新失败'))
+ fireEvent.click(screen.getByRole('button',{name:'重新预览'}))
+ expect(await screen.findByText('刷新失败')).toBeTruthy()
+ expect(screen.getByText(message,{selector:'pre',normalizer:value=>value})).toBeTruthy()
+ fireEvent.click(screen.getByRole('button',{name:'返回修改'}))
+ expect(screen.getByLabelText('发送文字')).toHaveProperty('value',message)
+ expect(screen.getByLabelText('逐群间隔秒数')).toHaveProperty('value','30')
+})
 
 
 it('打开详情持续轮询，失败保留快照与输入，关闭停止旧任务查询',async()=>{
