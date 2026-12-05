@@ -76,6 +76,88 @@ impl Fixture {
 }
 
 struct ObjectLimits;
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn c2_readiness_distinguishes_disabled_resources_without_offline_gates() {
+    let fixture = Fixture::new().await;
+    let resources = wekeeper_api::distribution::north::local::shared_mobile_resources::Service(
+        wekeeper_api::distribution::south::adapter::postgres::shared_mobile_resources::Repository(
+            fixture.pool.clone(),
+        ),
+    );
+    let original: Value = sqlx::query_scalar(
+        "SELECT to_jsonb(b) FROM mobile_device_target_bindings b WHERE target_id=$1",
+    )
+    .bind(fixture.targets[0])
+    .fetch_one(&fixture.pool)
+    .await
+    .unwrap();
+    for key in ["repeat-enabled-1", "repeat-enabled-2"] {
+        let result = resources
+            .write(
+                &fixture.actor,
+                "bind",
+                None,
+                key,
+                json!({"target_id":fixture.targets[0],"device_ids":[fixture.device]}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result["bindings"][0], original);
+    }
+    for (binding_enabled, device_enabled, target_enabled, archived, code) in [
+        (false, true, true, false, "binding_disabled"),
+        (true, false, true, false, "device_disabled"),
+        (true, true, false, false, "target_disabled"),
+        (true, true, false, true, "target_archived"),
+        (true, true, true, false, ""),
+    ] {
+        sqlx::query("UPDATE mobile_device_target_bindings SET enabled=$2 WHERE target_id=$1")
+            .bind(fixture.targets[0])
+            .bind(binding_enabled)
+            .execute(&fixture.pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE execution_devices SET enabled=$2 WHERE id=$1")
+            .bind(fixture.device)
+            .bind(device_enabled)
+            .execute(&fixture.pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE mobile_targets SET enabled=$2,archived_at=CASE WHEN $3 THEN clock_timestamp() ELSE NULL END WHERE id=$1").bind(fixture.targets[0]).bind(target_enabled).bind(archived).execute(&fixture.pool).await.unwrap();
+        let status = fixture
+            .repo()
+            .task_read(&fixture.actor, None)
+            .await
+            .unwrap();
+        let row = status["readiness"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["target_id"] == json!(fixture.targets[0]))
+            .unwrap();
+        if code.is_empty() {
+            assert_eq!(row["plan_selectable"], true);
+            assert_eq!(row["confirmable"], true);
+            assert_eq!(row["blockers"], json!([]));
+            assert_eq!(row["online"], false);
+        } else {
+            assert_eq!(row["plan_selectable"], false);
+            assert_eq!(row["state"], code);
+            assert_eq!(row["blockers"][0]["code"], code);
+            assert!(
+                !row["blockers"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|blocker| blocker["code"] == "resource_unavailable")
+            );
+        }
+    }
+    fixture.close().await;
+}
+
 #[tokio::test]
 #[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
 async fn target_binding_queries_isolate_same_names_before_pagination_and_serialize_actual_rows() {
@@ -202,7 +284,21 @@ async fn target_binding_queries_isolate_same_names_before_pagination_and_seriali
     assert_eq!(refreshed[0]["budget_root"], original["budget_root"]);
     assert_eq!(refreshed[0]["max_calls"], 40);
     assert_eq!(refreshed[0]["used_calls"], original["used_calls"]);
-    assert_eq!(refreshed[0]["enabled"], true);
+    assert_eq!(refreshed[0]["enabled"], false);
+    for field in [
+        "revision",
+        "locator_revision",
+        "updated_at",
+        "updated_by",
+        "valid_until",
+    ] {
+        assert_eq!(refreshed[0][field], updated[field]);
+    }
+    let restored = service.write(&fixture.actor, "update-binding", Some(binding_id), "explicitly-enable-relation", json!({
+        "expected_revision":updated["revision"],"enabled":true,"max_calls":40,"valid_until":null
+    })).await.unwrap();
+    assert_eq!(restored["enabled"], true);
+    assert_eq!(restored["budget_root"], original["budget_root"]);
     assert!(
         service
             .list(
@@ -597,7 +693,7 @@ async fn task_preview_and_resources_need_no_ui_configuration() {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|b| b["code"] == "resource_unavailable")
+                .any(|blocker| blocker["code"] == "device_disabled")
         );
         assert!(
             !row["blockers"]

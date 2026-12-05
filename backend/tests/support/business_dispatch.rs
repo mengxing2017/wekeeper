@@ -82,6 +82,7 @@ impl Fixture {
         }
     }
     pub async fn configure(&self, targets: Vec<Uuid>) -> Uuid {
+        self.bind(&targets, &[self.device]).await;
         let id = Uuid::new_v4();
         Service(Repository(self.pool.clone()))
             .save(
@@ -108,6 +109,26 @@ impl Fixture {
             .await
             .unwrap();
         id
+    }
+    pub async fn bind(&self, targets: &[Uuid], devices: &[Uuid]) {
+        if devices.is_empty() {
+            return;
+        }
+        let service = wekeeper_api::distribution::north::local::shared_mobile_resources::Service(
+            wekeeper_api::distribution::south::adapter::postgres::shared_mobile_resources::Repository(self.pool.clone()),
+        );
+        for target in targets {
+            service
+                .write(
+                    &self.actor,
+                    "bind",
+                    None,
+                    &Uuid::new_v4().to_string(),
+                    json!({"target_id":target,"device_ids":devices}),
+                )
+                .await
+                .unwrap();
+        }
     }
     pub async fn message(&self) -> (Uuid, Uuid) {
         self.message_with_content("原消息").await

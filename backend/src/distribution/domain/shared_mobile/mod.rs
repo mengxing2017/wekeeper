@@ -34,6 +34,13 @@ pub struct TargetInput {
     #[serde(default)]
     pub duplicate_confirmation: Option<String>,
 }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DuplicateConfirmation {
+    pub id: Uuid,
+    pub confirmation_required: bool,
+    pub duplicate_confirmation: String,
+}
 impl TargetInput {
     pub fn validate(&self) -> Result<()> {
         validate_text(&self.search_text, 1, 256, 1024)?;

@@ -1,7 +1,7 @@
 use crate::{
     business::{Actor, Page, Result},
     distribution::domain::receiving::{
-        Channel, Configuration, ConfigurationInput, TargetInput, TargetResource,
+        Channel, Configuration, ConfigurationInput, TargetInput, TargetResult,
     },
 };
 use uuid::Uuid;
@@ -26,7 +26,7 @@ pub trait Store: Clone + Send + Sync + 'static {
         unit: Uuid,
         id: Uuid,
         input: TargetInput,
-    ) -> impl std::future::Future<Output = Result<TargetResource>> + Send;
+    ) -> impl std::future::Future<Output = Result<TargetResult>> + Send;
     fn resources(
         &self,
         actor: &Actor,

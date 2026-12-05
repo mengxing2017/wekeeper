@@ -3,8 +3,8 @@ use crate::{
     business::{Actor, Error, Page, Result},
     distribution::{
         domain::receiving::{
-            Channel, Configuration, ConfigurationInput, SelectionMode, TargetInput, TargetResource,
-            reconcile_cursor, rotate, successor,
+            Channel, Configuration, ConfigurationInput, ReceivingResources, SelectionMode,
+            TargetInput, TargetResult, reconcile_cursor, rotate, successor,
         },
         south::port::receiving::Store,
     },
@@ -107,20 +107,33 @@ impl Store for Repository {
         unit: Uuid,
         id: Uuid,
         input: TargetInput,
-    ) -> Result<TargetResource> {
+    ) -> Result<TargetResult> {
         let mut tx = self.0.begin().await?;
         authorize(&mut tx, actor.id, unit, true).await?;
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,181))")
-            .bind(format!("{unit}:{}", channel.as_str()))
-            .execute(&mut *tx)
-            .await?;
+        super::shared_mobile_resources::lock_resources(&mut tx).await?;
         let resource: serde_json::Value = match channel {
             Channel::Mobile => {
                 let kind = input
                     .client_kind
                     .ok_or(Error::Policy("receiving_client_required"))?;
-                sqlx::query("INSERT INTO mobile_targets(id,search_text,created_by,updated_by,client_kind) VALUES($1,$2,$3,$3,$4) ON CONFLICT(id) DO NOTHING").bind(id).bind(&input.name).bind(actor.id).bind(kind.as_str()).execute(&mut *tx).await?;
-                sqlx::query_scalar("SELECT jsonb_build_object('id',id,'name',search_text,'client_kind',client_kind) FROM mobile_targets WHERE id=$1 AND search_text=$2 AND client_kind=$3 AND archived_at IS NULL").bind(id).bind(&input.name).bind(kind.as_str()).fetch_optional(&mut *tx).await?.ok_or(Error::Conflict)?
+                let result = super::shared_mobile_resources::create_target(
+                    &mut tx,
+                    actor.id,
+                    id,
+                    &crate::distribution::domain::shared_mobile::TargetInput {
+                        client_kind: kind,
+                        search_text: input.name.clone(),
+                        remark: String::new(),
+                        duplicate_confirmation: input.duplicate_confirmation.clone(),
+                    },
+                    true,
+                )
+                .await?;
+                if result["confirmation_required"] == true {
+                    tx.commit().await?;
+                    return serde_json::from_value(result).map_err(|_| Error::Unavailable);
+                }
+                json!({"id":result["id"],"name":result["search_text"],"client_kind":result["client_kind"]})
             }
             Channel::Wecom => {
                 sqlx::query("INSERT INTO wecom_groups(id,corp_id,chat_id,name,directory_group_id) SELECT $1,o.corp_id,o.key,$2,o.id  FROM wecom_asset_objects o JOIN wecom_directory_state ds ON ds.singleton WHERE o.id=$3 AND o.kind='groups' AND o.corp_id=ds.corp_id AND o.credential_generation=ds.credential_generation AND o.verification='verified' AND o.visibility='visible' ON CONFLICT DO NOTHING").bind(id).bind(&input.name).bind(input.directory_group_id).execute(&mut *tx).await?;
@@ -140,24 +153,31 @@ impl Store for Repository {
     }
     async fn resources(&self, actor: &Actor, channel: Channel, unit: Uuid) -> Result<Value> {
         let mut tx = self.0.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            .execute(&mut *tx)
+            .await?;
         authorize(&mut tx, actor.id, unit, true).await?;
         let (targets, devices, senders): (Vec<Value>, Vec<Value>, Vec<Value>) = match channel {
             Channel::Mobile => (
-                sqlx::query_scalar("SELECT jsonb_build_object('id',id,'name',search_text,'client_kind',client_kind) FROM mobile_targets WHERE archived_at IS NULL ORDER BY id").fetch_all(&mut *tx).await?,
-                sqlx::query_scalar("SELECT jsonb_build_object('id',id,'name',name) FROM execution_devices ORDER BY id").fetch_all(&mut *tx).await?, vec![]),
+                sqlx::query_scalar("SELECT jsonb_build_object('id',id,'name',search_text,'client_kind',client_kind,'enabled',enabled,'archived_at',archived_at) FROM mobile_targets ORDER BY id").fetch_all(&mut *tx).await?,
+                sqlx::query_scalar("SELECT jsonb_build_object('id',id,'name',name,'enabled',enabled) FROM execution_devices ORDER BY id").fetch_all(&mut *tx).await?, vec![]),
             Channel::Wecom => (
-                sqlx::query_scalar("SELECT jsonb_build_object('id',id,'name',name) FROM wecom_groups WHERE active ORDER BY id").fetch_all(&mut *tx).await?, vec![],
+                sqlx::query_scalar("SELECT jsonb_build_object('id',id,'name',name,'enabled',active,'archived_at',NULL) FROM wecom_groups WHERE active ORDER BY id").fetch_all(&mut *tx).await?, vec![],
                 sqlx::query_scalar("SELECT jsonb_build_object('id',a.id,'name',a.username) FROM accounts a JOIN wecom_members m ON m.id=a.wecom_member_id WHERE a.active ORDER BY a.id").fetch_all(&mut *tx).await?),
         };
-        tx.commit().await?;
-        let directory: Vec<Value> = if channel == Channel::Wecom {
-            sqlx::query_scalar("SELECT jsonb_build_object('id',o.id,'name',COALESCE(o.data->>'name',o.key)) FROM wecom_asset_objects o JOIN wecom_directory_state ds ON ds.singleton WHERE o.kind='groups' AND o.corp_id=ds.corp_id AND o.credential_generation=ds.credential_generation AND o.verification='verified' AND o.visibility='visible' ORDER BY o.id").fetch_all(&self.0).await?
+        let bindings: Vec<Value> = if channel == Channel::Mobile {
+            sqlx::query_scalar("SELECT jsonb_build_object('id',id,'target_id',target_id,'device_id',device_id,'enabled',enabled) FROM mobile_device_target_bindings ORDER BY id").fetch_all(&mut *tx).await?
         } else {
             vec![]
         };
-        Ok(
-            json!({"targets":targets,"devices":devices,"senders":senders,"directory_groups":directory}),
-        )
+        let directory: Vec<Value> = if channel == Channel::Wecom {
+            sqlx::query_scalar("SELECT jsonb_build_object('id',o.id,'name',COALESCE(o.data->>'name',o.key)) FROM wecom_asset_objects o JOIN wecom_directory_state ds ON ds.singleton WHERE o.kind='groups' AND o.corp_id=ds.corp_id AND o.credential_generation=ds.credential_generation AND o.verification='verified' AND o.visibility='visible' ORDER BY o.id").fetch_all(&mut *tx).await?
+        } else {
+            vec![]
+        };
+        let resources: ReceivingResources = serde_json::from_value(json!({"targets":targets,"devices":devices,"senders":senders,"directory_groups":directory,"bindings":bindings})).map_err(|_| Error::Unavailable)?;
+        tx.commit().await?;
+        serde_json::to_value(resources).map_err(|_| Error::Unavailable)
     }
     async fn save(
         &self,
@@ -225,10 +245,6 @@ impl Store for Repository {
                 .await?;
         if count != ids.len() as i64 {
             return Err(Error::NotFound);
-        }
-        if channel == Channel::Mobile && input.enabled {
-            sqlx::query("INSERT INTO mobile_device_target_bindings(id,device_id,target_id,created_by,updated_by) SELECT gen_random_uuid(),d.id,t.id,$3,$3 FROM unnest($1::uuid[]) d(id) CROSS JOIN unnest($2::uuid[]) t(id) ON CONFLICT(device_id,target_id) DO NOTHING")
-                .bind(&input.device_ids).bind(&input.target_ids).bind(actor.id).execute(&mut *tx).await?;
         }
         let result = Configuration {
             client_kind: input.client_kind,

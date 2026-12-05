@@ -3,7 +3,7 @@ use crate::{
     business::{Actor, Page, Result, require},
     distribution::{
         domain::receiving::{
-            Channel, Configuration, ConfigurationInput, TargetInput, TargetResource,
+            Channel, Configuration, ConfigurationInput, TargetInput, TargetResult,
         },
         south::{adapter::postgres::receiving::Repository, port::receiving::Store},
     },
@@ -38,9 +38,9 @@ impl<S: Store> Service<S> {
         channel: Channel,
         unit: Uuid,
         id: Uuid,
-        mut input: TargetInput,
-    ) -> Result<TargetResource> {
-        input.name = crate::business::text(&input.name, 1, 256)?;
+        input: TargetInput,
+    ) -> Result<TargetResult> {
+        crate::distribution::domain::shared_mobile::validate_text(&input.name, 1, 256, 1024)?;
         require(!id.is_nil() && !unit.is_nil(), "接收群标识无效")?;
         require(
             match channel {

@@ -130,6 +130,14 @@ pub struct TargetInput {
     pub client_kind: Option<super::shared_mobile::MobileClient>,
     pub name: String,
     pub directory_group_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duplicate_confirmation: Option<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum TargetResult {
+    Created(TargetResource),
+    Duplicate(super::shared_mobile::DuplicateConfirmation),
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TargetResource {
@@ -139,9 +147,72 @@ pub struct TargetResource {
     pub name: String,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReceivingResources {
+    pub targets: Vec<ReceivingTarget>,
+    pub devices: Vec<ReceivingDevice>,
+    pub bindings: Vec<ReceivingBinding>,
+    pub senders: Vec<NamedResource>,
+    pub directory_groups: Vec<NamedResource>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NamedResource {
+    pub id: Uuid,
+    pub name: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReceivingTarget {
+    pub id: Uuid,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_kind: Option<super::shared_mobile::MobileClient>,
+    pub enabled: bool,
+    pub archived_at: Option<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReceivingDevice {
+    pub id: Uuid,
+    pub name: String,
+    pub enabled: bool,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReceivingBinding {
+    pub id: Uuid,
+    pub target_id: Uuid,
+    pub device_id: Uuid,
+    pub enabled: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn candidate_resources_and_duplicate_results_match_shared_fixtures() {
+        let resources: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../api-contract/fixtures/mobile-candidate-resources.json"
+        ))
+        .unwrap();
+        let typed: ReceivingResources = serde_json::from_value(resources.clone()).unwrap();
+        assert!(!typed.bindings[0].enabled);
+        assert_eq!(serde_json::to_value(typed).unwrap(), resources);
+        let duplicate: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../api-contract/fixtures/receiving-target-duplicate.json"
+        ))
+        .unwrap();
+        let typed: TargetResult = serde_json::from_value(duplicate.clone()).unwrap();
+        assert!(matches!(typed, TargetResult::Duplicate(_)));
+        assert_eq!(serde_json::to_value(typed).unwrap(), duplicate);
+        let target: serde_json::Value = serde_json::json!({"id":Uuid::nil(),"name":"企业微信群"});
+        let typed: TargetResult = serde_json::from_value(target.clone()).unwrap();
+        assert!(matches!(typed, TargetResult::Created(_)));
+        assert_eq!(serde_json::to_value(typed).unwrap(), target);
+    }
 
     #[test]
     fn configurations_reject_cross_channel_and_routing_facts() {

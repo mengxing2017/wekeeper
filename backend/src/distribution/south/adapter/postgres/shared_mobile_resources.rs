@@ -12,6 +12,64 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub struct Repository(pub PgPool);
 type Tx<'a> = Transaction<'a, Postgres>;
+pub(super) async fn lock_resources(tx: &mut Tx<'_>) -> Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(78234610243)")
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+pub(super) async fn create_target(
+    tx: &mut Tx<'_>,
+    actor: Uuid,
+    id: Uuid,
+    input: &TargetInput,
+    replay: bool,
+) -> Result<Value> {
+    input.validate()?;
+    lock_resources(tx).await?;
+    let existing: Option<Value> =
+        sqlx::query_scalar("SELECT to_jsonb(t) FROM mobile_targets t WHERE id=$1")
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await?;
+    if let Some(existing) = existing {
+        return if replay
+            && existing["search_text"] == input.search_text
+            && existing["client_kind"] == input.client_kind.as_str()
+            && existing["archived_at"].is_null()
+        {
+            Ok(existing)
+        } else {
+            Err(Error::Conflict)
+        };
+    }
+    let candidates: Vec<(Uuid, i64, i64)> = sqlx::query_as("SELECT id,metadata_revision,locator_revision FROM mobile_targets WHERE search_text=$1 AND client_kind=$2 AND archived_at IS NULL ORDER BY id")
+        .bind(&input.search_text).bind(input.client_kind.as_str()).fetch_all(&mut **tx).await?;
+    if !candidates.is_empty() {
+        let confirmation = hash(
+            &json!([
+                replay.then_some(id),
+                input.client_kind,
+                input.search_text,
+                input.remark,
+                candidates
+            ])
+            .to_string(),
+        );
+        if input.duplicate_confirmation.as_deref() != Some(&confirmation) {
+            return serde_json::to_value(DuplicateConfirmation {
+                id,
+                confirmation_required: true,
+                duplicate_confirmation: confirmation,
+            })
+            .map_err(|_| Error::Unavailable);
+        }
+    }
+    sqlx::query("INSERT INTO mobile_targets(id,search_text,remark,created_by,updated_by,client_kind) VALUES($1,$2,$3,$4,$4,$5)")
+        .bind(id).bind(&input.search_text).bind(&input.remark).bind(actor).bind(input.client_kind.as_str()).execute(&mut **tx).await?;
+    object(tx, "mobile_targets", id).await
+}
 async fn authorize(tx: &mut Tx<'_>, actor: Uuid, _admin: bool) -> Result<()> {
     crate::distribution::south::adapter::postgres::authorization::authorize(tx, actor).await
 }
@@ -81,10 +139,7 @@ impl Store for Repository {
         input: Value,
     ) -> Result<Value> {
         let mut tx = self.0.begin().await?;
-        // All current resource changes share one channel-local guard, including idempotency.
-        sqlx::query("SELECT pg_advisory_xact_lock(78234610243)")
-            .execute(&mut *tx)
-            .await?;
+        lock_resources(&mut tx).await?;
         authorize(&mut tx, actor.id, true).await?;
         let scope = format!("{action}:{}", id.map(|s| s.to_string()).unwrap_or_default());
         let digest = hash(&input.to_string());
@@ -102,24 +157,7 @@ impl Store for Repository {
             "target" => {
                 let v: TargetInput = serde_json::from_value(input.clone())
                     .map_err(|_| Error::Invalid("目标字段无效".into()))?;
-                v.validate()?;
-                let candidates:Vec<(Uuid,i64,i64)>=sqlx::query_as("SELECT id,metadata_revision,locator_revision FROM mobile_targets WHERE search_text=$1 AND client_kind=$2 AND archived_at IS NULL ORDER BY id").bind(&v.search_text).bind(v.client_kind.as_str()).fetch_all(&mut *tx).await?;
-                if !candidates.is_empty() {
-                    // Confirmation binds exact input and duplicate candidates, never inferred identity.
-                    let confirmation = hash(
-                        &json!([v.client_kind, v.search_text, v.remark, candidates]).to_string(),
-                    );
-                    if v.duplicate_confirmation.as_deref() != Some(&confirmation) {
-                        let response = json!({"id":resource,"confirmation_required":true,"duplicate_confirmation":confirmation});
-                        sqlx::query("INSERT INTO shared_mobile_resource_operations(actor_id,scope,idempotency_key,payload_hash,result) VALUES($1,$2,$3,$4,$5)")
-                            .bind(actor.id).bind(&scope).bind(key).bind(&digest).bind(&response).execute(&mut *tx).await?;
-                        tx.commit().await?;
-                        return Ok(response);
-                    }
-                }
-                sqlx::query("INSERT INTO mobile_targets(id,search_text,remark,created_by,updated_by,client_kind) VALUES($1,$2,$3,$4,$4,$5)")
-                    .bind(resource).bind(&v.search_text).bind(&v.remark).bind(actor.id).bind(v.client_kind.as_str()).execute(&mut *tx).await?;
-                object(&mut tx, "mobile_targets", resource).await?
+                create_target(&mut tx, actor.id, resource, &v, false).await?
             }
             "update-target" => {
                 let v: TargetUpdate = serde_json::from_value(input.clone())
@@ -161,8 +199,10 @@ impl Store for Repository {
                     .fetch_optional(&mut *tx)
                     .await?
                     .ok_or(Error::NotFound)?;
-                    let binding: Uuid = sqlx::query_scalar("INSERT INTO mobile_device_target_bindings(id,device_id,target_id,created_by,updated_by) VALUES($1,$2,$3,$4,$4) ON CONFLICT(device_id,target_id) DO UPDATE SET enabled=true,revision=mobile_device_target_bindings.revision+CASE WHEN NOT mobile_device_target_bindings.enabled THEN 1 ELSE 0 END,locator_revision=mobile_device_target_bindings.locator_revision+CASE WHEN NOT mobile_device_target_bindings.enabled THEN 1 ELSE 0 END,updated_by=$4,updated_at=clock_timestamp() RETURNING id")
-                        .bind(Uuid::now_v7()).bind(device).bind(v.target_id).bind(actor.id).fetch_one(&mut *tx).await?;
+                    sqlx::query("INSERT INTO mobile_device_target_bindings(id,device_id,target_id,created_by,updated_by) VALUES($1,$2,$3,$4,$4) ON CONFLICT(device_id,target_id) DO NOTHING")
+                        .bind(Uuid::now_v7()).bind(device).bind(v.target_id).bind(actor.id).execute(&mut *tx).await?;
+                    let binding: Uuid = sqlx::query_scalar("SELECT id FROM mobile_device_target_bindings WHERE device_id=$1 AND target_id=$2")
+                        .bind(device).bind(v.target_id).fetch_one(&mut *tx).await?;
                     bindings.push(object(&mut tx, "mobile_device_target_bindings", binding).await?);
                 }
                 json!({"id":resource,"target_id":v.target_id,"bindings":bindings})
@@ -194,9 +234,11 @@ impl Store for Repository {
             }
             _ => return Err(Error::NotFound),
         };
-        sqlx::query("INSERT INTO shared_mobile_resource_events(id,resource_id,actor_id,action,detail) VALUES($1,$2,$3,$4,$5)")
+        if result["confirmation_required"] != true {
+            sqlx::query("INSERT INTO shared_mobile_resource_events(id,resource_id,actor_id,action,detail) VALUES($1,$2,$3,$4,$5)")
             .bind(Uuid::now_v7())
             .bind(result["id"].as_str().and_then(|s|s.parse::<Uuid>().ok()).unwrap_or(resource)).bind(actor.id).bind(action).bind(json!({"input":input,"result":result})).execute(&mut *tx).await?;
+        }
         sqlx::query("INSERT INTO shared_mobile_resource_operations(actor_id,scope,idempotency_key,payload_hash,result) VALUES($1,$2,$3,$4,$5)")
             .bind(actor.id).bind(scope).bind(key).bind(digest).bind(&result).execute(&mut *tx).await?;
         tx.commit().await?;

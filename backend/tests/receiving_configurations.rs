@@ -76,7 +76,7 @@ async fn unit_configuration_has_no_workspace_version_or_target_exclusivity() {
 
 #[tokio::test]
 #[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
-async fn unit_creates_target_and_binds_phone_without_workspace_setup() {
+async fn unit_creates_target_and_explicitly_binds_phone_without_workspace_setup() {
     use wekeeper_api::distribution::domain::receiving::TargetInput;
     let f = Fixture::new().await;
     let service = Service(Repository(f.pool.clone()));
@@ -93,10 +93,15 @@ async fn unit_creates_target_and_binds_phone_without_workspace_setup() {
                 ),
                 name: "只填写一个群名".into(),
                 directory_group_id: None,
+                duplicate_confirmation: None,
             },
         )
         .await
         .unwrap();
+    let wekeeper_api::distribution::domain::receiving::TargetResult::Created(target) = target
+    else {
+        panic!("expected created target")
+    };
     assert_eq!(target.id, id);
     let replay = service
         .target(
@@ -110,10 +115,15 @@ async fn unit_creates_target_and_binds_phone_without_workspace_setup() {
                 ),
                 name: "只填写一个群名".into(),
                 directory_group_id: None,
+                duplicate_confirmation: None,
             },
         )
         .await
         .unwrap();
+    let wekeeper_api::distribution::domain::receiving::TargetResult::Created(replay) = replay
+    else {
+        panic!("expected replayed target")
+    };
     assert_eq!(replay.id, id);
     f.configure(vec![target.id]).await;
     let (message, _) = f.message().await;
@@ -131,6 +141,403 @@ async fn unit_creates_target_and_binds_phone_without_workspace_setup() {
 
 use serde_json::Value;
 use wekeeper_api::distribution::domain::receiving::SelectionMode;
+use wekeeper_api::distribution::{
+    domain::{
+        receiving::{TargetInput, TargetResult},
+        shared_mobile::{
+            MobileClient, business_scheme::TaskPreviewInput, shared_send_v2::Confirmation,
+        },
+    },
+    north::local::shared_mobile_resources::Service as ResourceService,
+    south::{
+        adapter::postgres::{
+            shared_mobile_resources::Repository as ResourceRepository,
+            shared_send_v2::Repository as TaskRepository,
+        },
+        port::shared_send_v2::{Store as TaskStore, TaskCommand},
+    },
+};
+
+fn target_input(name: &str, kind: MobileClient) -> TargetInput {
+    TargetInput {
+        name: name.into(),
+        client_kind: Some(kind),
+        directory_group_id: None,
+        duplicate_confirmation: None,
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn s1_receiving_save_never_binds_and_explicit_binding_enables_offline_manual_confirmation() {
+    let fixture = Fixture::new().await;
+    let service = Service(Repository(fixture.pool.clone()));
+    let target = Uuid::new_v4();
+    service
+        .target(
+            &fixture.actor,
+            Channel::Mobile,
+            fixture.unit,
+            target,
+            target_input("手动个人微信群", MobileClient::Wechat),
+        )
+        .await
+        .unwrap();
+    let config = Uuid::new_v4();
+    for enabled in [false, true, false] {
+        let input: ConfigurationInput = serde_json::from_value(serde_json::json!({
+            "name":"自动发送配置", "client_kind":"wechat", "enabled":enabled,
+            "target_ids":[target], "device_ids":[fixture.device], "sender_ids":[],
+            "target_selection_mode":"all", "device_dispatch_mode":"all"
+        }))
+        .unwrap();
+        service
+            .save(&fixture.actor, Channel::Mobile, fixture.unit, config, input)
+            .await
+            .unwrap();
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM mobile_device_target_bindings WHERE target_id=$1",
+        )
+        .bind(target)
+        .fetch_one(&fixture.pool)
+        .await
+        .unwrap();
+        assert_eq!(count, 0);
+    }
+    let request = || TaskPreviewInput {
+        client_kind: MobileClient::Wechat,
+        business_unit_id: None,
+        draft_id: None,
+        expected_revision: None,
+        target_ids: vec![target],
+        message: "不开启自动发送也可手动确认".into(),
+        between_targets_seconds: 30,
+        selections: vec![],
+    };
+    let tasks = TaskRepository(fixture.pool.clone());
+    let before = tasks
+        .preview_task(&fixture.actor, "unbound-preview", request())
+        .await
+        .unwrap();
+    assert_eq!(
+        before["preview"]["plan"]["items"][0]["candidates"],
+        serde_json::json!([])
+    );
+    fixture.bind(&[target], &[fixture.device]).await;
+    assert!(
+        tasks
+            .task_write(
+                &fixture.actor,
+                "old-unbound-confirm",
+                TaskCommand::Confirm(Confirmation {
+                    preview_id: serde_json::from_value(before["preview"]["id"].clone()).unwrap(),
+                    preview_digest: before["preview"]["digest"].as_str().unwrap().into(),
+                    confirmed: true,
+                })
+            )
+            .await
+            .is_err()
+    );
+    let preview = tasks
+        .preview_task(&fixture.actor, "bound-preview", request())
+        .await
+        .unwrap();
+    let item = &preview["preview"]["plan"]["items"][0];
+    assert_eq!(
+        item["candidates"][0]["device_id"],
+        serde_json::json!(fixture.device)
+    );
+    assert!(item["blocker"].is_null());
+    let task = tasks
+        .task_write(
+            &fixture.actor,
+            "manual-confirm",
+            TaskCommand::Confirm(Confirmation {
+                preview_id: serde_json::from_value(preview["preview"]["id"].clone()).unwrap(),
+                preview_digest: preview["preview"]["digest"].as_str().unwrap().into(),
+                confirmed: true,
+            }),
+        )
+        .await
+        .unwrap();
+    assert!(task["id"].is_string());
+    let saved = service
+        .get(&fixture.actor, Channel::Mobile, fixture.unit, config)
+        .await
+        .unwrap();
+    assert!(!saved.enabled);
+    fixture.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn c1_target_entries_share_validation_duplicate_confirmation_and_uuid_replay() {
+    let fixture = Fixture::new().await;
+    let receiving = Service(Repository(fixture.pool.clone()));
+    let resources = ResourceService(ResourceRepository(fixture.pool.clone()));
+    for name in ["", " 群名", "群名 ", "群\n名"] {
+        assert!(
+            receiving
+                .target(
+                    &fixture.actor,
+                    Channel::Mobile,
+                    fixture.unit,
+                    Uuid::new_v4(),
+                    target_input(name, MobileClient::Wechat)
+                )
+                .await
+                .is_err()
+        );
+        assert!(
+            resources
+                .write(
+                    &fixture.actor,
+                    "target",
+                    None,
+                    &Uuid::new_v4().to_string(),
+                    serde_json::json!({"client_kind":"wechat","search_text":name})
+                )
+                .await
+                .is_err()
+        );
+    }
+    let first_id = Uuid::new_v4();
+    let first = receiving
+        .target(
+            &fixture.actor,
+            Channel::Mobile,
+            fixture.unit,
+            first_id,
+            target_input("同名群", MobileClient::Wechat),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(first, TargetResult::Created(_)));
+    let second_id = Uuid::new_v4();
+    let TargetResult::Duplicate(duplicate) = receiving
+        .target(
+            &fixture.actor,
+            Channel::Mobile,
+            fixture.unit,
+            second_id,
+            target_input("同名群", MobileClient::Wechat),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("confirmation required")
+    };
+    let mut confirmed = target_input("同名群", MobileClient::Wechat);
+    confirmed.duplicate_confirmation = Some(duplicate.duplicate_confirmation.clone());
+    assert!(matches!(
+        receiving
+            .target(
+                &fixture.actor,
+                Channel::Mobile,
+                fixture.unit,
+                Uuid::new_v4(),
+                confirmed.clone()
+            )
+            .await
+            .unwrap(),
+        TargetResult::Duplicate(_)
+    ));
+    sqlx::query("UPDATE mobile_targets SET metadata_revision=metadata_revision+1 WHERE id=$1")
+        .bind(first_id)
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    let TargetResult::Duplicate(refreshed) = receiving
+        .target(
+            &fixture.actor,
+            Channel::Mobile,
+            fixture.unit,
+            second_id,
+            confirmed.clone(),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("stale confirmation accepted")
+    };
+    assert_ne!(
+        refreshed.duplicate_confirmation,
+        duplicate.duplicate_confirmation
+    );
+    confirmed.duplicate_confirmation = Some(refreshed.duplicate_confirmation);
+    for _ in 0..2 {
+        let TargetResult::Created(created) = receiving
+            .target(
+                &fixture.actor,
+                Channel::Mobile,
+                fixture.unit,
+                second_id,
+                confirmed.clone(),
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("creation or replay failed")
+        };
+        assert_eq!(created.id, second_id);
+    }
+    assert!(
+        receiving
+            .target(
+                &fixture.actor,
+                Channel::Mobile,
+                fixture.unit,
+                second_id,
+                target_input("修改输入", MobileClient::Wechat)
+            )
+            .await
+            .is_err()
+    );
+    let shared_input =
+        serde_json::json!({"client_kind":"wechat","search_text":"同名群","remark":"独立新增"});
+    let duplicate = resources
+        .write(
+            &fixture.actor,
+            "target",
+            None,
+            "shared-duplicate",
+            shared_input.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(duplicate["confirmation_required"], true);
+    let mut confirmed_input = shared_input;
+    confirmed_input["duplicate_confirmation"] = duplicate["duplicate_confirmation"].clone();
+    let mut changed = confirmed_input.clone();
+    changed["remark"] = serde_json::json!("更改备注");
+    assert_eq!(
+        resources
+            .write(&fixture.actor, "target", None, "shared-changed", changed)
+            .await
+            .unwrap()["confirmation_required"],
+        true
+    );
+    let created = resources
+        .write(
+            &fixture.actor,
+            "target",
+            None,
+            "shared-confirmed",
+            confirmed_input.clone(),
+        )
+        .await
+        .unwrap();
+    assert!(created["confirmation_required"].is_null());
+    let replay = resources
+        .write(
+            &fixture.actor,
+            "target",
+            None,
+            "shared-confirmed",
+            confirmed_input,
+        )
+        .await
+        .unwrap();
+    assert_eq!(created, replay);
+    assert!(matches!(
+        receiving
+            .target(
+                &fixture.actor,
+                Channel::Mobile,
+                fixture.unit,
+                Uuid::new_v4(),
+                target_input("同名群", MobileClient::Wecom)
+            )
+            .await
+            .unwrap(),
+        TargetResult::Created(_)
+    ));
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM mobile_targets WHERE client_kind='wechat' AND search_text='同名群'",
+    )
+    .fetch_one(&fixture.pool)
+    .await
+    .unwrap();
+    assert_eq!(count, 3);
+    fixture.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn c1_concurrent_target_entries_cannot_bypass_duplicate_confirmation() {
+    let fixture = Fixture::new().await;
+    let receiving = Service(Repository(fixture.pool.clone()));
+    let resources = ResourceService(ResourceRepository(fixture.pool.clone()));
+    let (receiving_result, shared_result) = tokio::join!(
+        receiving.target(
+            &fixture.actor,
+            Channel::Mobile,
+            fixture.unit,
+            Uuid::new_v4(),
+            target_input("并发同名群", MobileClient::Wechat)
+        ),
+        resources.write(
+            &fixture.actor,
+            "target",
+            None,
+            "concurrent-shared",
+            serde_json::json!({"client_kind":"wechat","search_text":"并发同名群"})
+        )
+    );
+    let receiving_duplicate = matches!(receiving_result.unwrap(), TargetResult::Duplicate(_));
+    assert_ne!(
+        receiving_duplicate,
+        shared_result.unwrap()["confirmation_required"] == true
+    );
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM mobile_targets WHERE client_kind='wechat' AND search_text='并发同名群'").fetch_one(&fixture.pool).await.unwrap();
+    assert_eq!(count, 1);
+    fixture.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn c2_resources_expose_disabled_and_archived_facts_and_wecom_empty_bindings() {
+    let fixture = Fixture::new().await;
+    sqlx::query("UPDATE mobile_device_target_bindings SET enabled=false WHERE target_id=$1")
+        .bind(fixture.target)
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE execution_devices SET enabled=false WHERE id=$1")
+        .bind(fixture.device)
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE mobile_targets SET enabled=false,archived_at=clock_timestamp() WHERE id=$1",
+    )
+    .bind(fixture.target)
+    .execute(&fixture.pool)
+    .await
+    .unwrap();
+    let service = Service(Repository(fixture.pool.clone()));
+    let resources = service
+        .resources(&fixture.actor, Channel::Mobile, fixture.unit)
+        .await
+        .unwrap();
+    assert_eq!(resources["targets"][0]["enabled"], false);
+    assert!(resources["targets"][0]["archived_at"].is_string());
+    assert_eq!(resources["devices"][0]["enabled"], false);
+    assert_eq!(resources["bindings"][0]["enabled"], false);
+    assert_eq!(
+        resources["bindings"][0]["target_id"],
+        serde_json::json!(fixture.target)
+    );
+    sqlx::query("INSERT INTO wecom_groups(id,corp_id,chat_id,name) VALUES($1,'test-corp','resource-chat','企业微信群')").bind(Uuid::new_v4()).execute(&fixture.pool).await.unwrap();
+    let resources = service
+        .resources(&fixture.actor, Channel::Wecom, fixture.unit)
+        .await
+        .unwrap();
+    assert_eq!(resources["bindings"], serde_json::json!([]));
+    assert_eq!(resources["targets"][0]["enabled"], true);
+    assert_eq!(resources["targets"][0]["archived_at"], Value::Null);
+    fixture.close().await;
+}
 async fn devices_and_targets(f: &Fixture, n: usize) -> (Vec<Uuid>, Vec<Uuid>) {
     let mut devices = vec![f.device];
     let mut targets = vec![f.target];
@@ -160,6 +567,7 @@ async fn policy(
     group_mode: SelectionMode,
     phone_mode: SelectionMode,
 ) {
+    f.bind(&targets, &devices).await;
     Service(Repository(f.pool.clone()))
         .save(
             &f.actor,
