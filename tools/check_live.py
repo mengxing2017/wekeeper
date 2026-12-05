@@ -30,16 +30,16 @@ with tempfile.TemporaryDirectory(prefix='wekeeper-live-') as directory:
     root=Path(directory);apiport,webport=port(),port();origin=f'http://127.0.0.1:{webport}';password=secrets.token_urlsafe(24);children=[]
     with (root/'api.log').open('w+') as alog,(root/'web.log').open('w+') as wlog:
         try:
-            env={**os.environ,'WEKEEPER_BIND_ADDR':f'127.0.0.1:{apiport}','WEKEEPER_PUBLIC_ORIGIN':origin,'WEKEEPER_INSECURE_LOCAL_AUTH':'true','WEKEEPER_DEV_ADMIN_PASSWORD':password}
+            env={**os.environ,'WEKEEPER_BIND_ADDR':f'127.0.0.1:{apiport}','WEKEEPER_PUBLIC_ORIGIN':origin,'WEKEEPER_INSECURE_LOCAL_AUTH':'true','WEKEEPER_DEV_ADMIN_PASSWORD':password,'WEKEEPER_SHARED_SEND_KEY':secrets.token_hex(32)}
             api=subprocess.Popen([str(repo/'backend/target/debug/examples/embedded_postgres')],env=env,cwd=repo,stdout=alog,stderr=subprocess.STDOUT);children.append(api)
             ready(f'http://127.0.0.1:{apiport}/readyz',api)
             web=subprocess.Popen(['pnpm','--dir','frontend','dev','--host','127.0.0.1','--port',str(webport),'--strictPort'],env={**os.environ,'WEKEEPER_API_ORIGIN':f'http://127.0.0.1:{apiport}'},cwd=repo,stdout=wlog,stderr=subprocess.STDOUT,start_new_session=True);children.append(web)
             ready(origin+'/readyz',web)
             jar=http.cookiejar.CookieJar();client=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-            def request(path,method='GET',body=None,csrf=None,expected=200):
+            def request(path,method='GET',body=None,csrf=None,expected=200,resource_type=None):
                 headers={'Origin':origin,'Content-Type':'application/vnd.api+json','Idempotency-Key':str(uuid.uuid4())}
                 if csrf:headers['X-CSRF-Token']=csrf
-                req=urllib.request.Request(origin+path,data=json.dumps({'data':{'type':('sessions' if '/auth/' in path else 'mobile-targets'),'attributes':body}}).encode() if body is not None else None,headers=headers,method=method)
+                req=urllib.request.Request(origin+path,data=json.dumps({'data':{'type':resource_type or ('sessions' if '/auth/' in path else 'mobile-targets'),'attributes':body}}).encode() if body is not None else None,headers=headers,method=method)
                 try:r=client.open(req,timeout=10)
                 except urllib.error.HTTPError as e:r=e
                 with r:
@@ -51,6 +51,28 @@ with tempfile.TemporaryDirectory(prefix='wekeeper-live-') as directory:
             request(targets,'POST',{'search_text':'Denied'},expected=403)
             created=request(targets,'POST',{'client_kind':'wechat','search_text':'Live smoke'},csrf)['data']
             assert created['attributes']['search_text']=='Live smoke'
+            device=request('/api/v1/platform/execution-devices','POST',{'name':'Offline preview candidate'},csrf,expected=201,resource_type='execution-devices')['data']
+            preview_path='/api/v1/mobile-execution/shared-v2-task-previews'
+            preview_input={'client_kind':'wechat','business_unit_id':None,'target_ids':[created['id']],'message':'Live candidate authorization check','between_targets_seconds':30,'selections':[]}
+            empty=request(preview_path,'POST',preview_input,csrf,resource_type='mobile-task-previews')['data']['attributes']['preview']['plan']['items'][0]
+            assert empty['readiness']==[] and empty['candidates']==[]
+            binding_path='/api/v1/platform/mobile-execution/target-bindings'
+            binding_input={'target_id':created['id'],'device_ids':[device['id']]}
+            bound=request(binding_path,'POST',binding_input,csrf,resource_type='mobile-target-bindings')['data']['attributes']['bindings'][0]
+            preview=request(preview_path,'POST',preview_input,csrf,resource_type='mobile-task-previews')['data']['attributes']['preview']
+            item=preview['plan']['items'][0]
+            assert item['selected']['device_id']==device['id']
+            assert item['selected']['execution']['capability']=='wechat.group_text'
+            assert item['readiness'][0]['online'] is False
+            task=request('/api/v1/mobile-execution/shared-v2-tasks','POST',{'preview_id':preview['id'],'preview_digest':preview['digest'],'confirmed':True},csrf,resource_type='mobile-shared-tasks')['data']
+            assert task['attributes']['client_kind']=='wechat'
+            assert task['attributes']['authorization_kind']=='manual'
+            paused=request(f"{binding_path}/{bound['id']}",'PATCH',{'expected_revision':bound['revision'],'enabled':False,'max_calls':None,'valid_until':None},csrf,resource_type='mobile-target-bindings')['data']
+            unchanged=request(binding_path,'POST',binding_input,csrf,resource_type='mobile-target-bindings')['data']['attributes']['bindings'][0]
+            assert unchanged['enabled'] is False
+            assert unchanged['revision']==paused['attributes']['revision']
+            blocked=request(preview_path,'POST',preview_input,csrf,resource_type='mobile-task-previews')['data']['attributes']['preview']['plan']['items'][0]
+            assert blocked['candidates']==[] and blocked['readiness'][0]['plan_selectable'] is False
             request('/api/v1/wecom-distribution/groups')
             request(targets)
             request('/api/v1/accounts',expected=404)
@@ -58,7 +80,7 @@ with tempfile.TemporaryDirectory(prefix='wekeeper-live-') as directory:
                 with client.open(origin+path) as response:assert '<div id="root"></div>' in response.read().decode()
             request('/api/v1/auth/session','DELETE',csrf=csrf)
             request('/api/v1/wecom-distribution/groups',expected=401)
-            print('Live API + Vite proxy, administrator bootstrap, Cookie/CSRF, global distribution resources, retired management routes, SPA routes and logout passed.')
+            print('Live API + Vite proxy, Cookie/CSRF, offline Wechat manual preview/confirmation without automatic configuration, explicit binding identity and disabled-binding preservation, retired routes, SPA and logout passed.')
         except Exception:
             for log in (alog,wlog):log.flush();log.seek(0);print(log.read())
             raise
