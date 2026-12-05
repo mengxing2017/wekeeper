@@ -25,6 +25,7 @@ export interface SharedBindingInput {
   target_id: string; device_ids: string[];
 }
 export interface TargetBinding {
+  client_kind?: MobileClient;
   max_calls?:number|null;valid_until?:string|null;used_calls?:number;
   id: string; device_id: string; target_id: string;
   locator_revision: number;
@@ -49,7 +50,7 @@ export const mobileExecutionApi = {
   updateTarget: (id: string, input: Pick<MobileTarget, 'client_kind' | 'search_text' | 'remark' | 'enabled'> & { expected_revision: number }, key: string) => write<MobileTarget>(`${base()}/targets/${encodeURIComponent(id)}`, 'PATCH', input, key),
   archiveTarget: (id: string, expected_revision: number, reason: string, key: string) => write<MobileTarget>(`${base()}/targets/${encodeURIComponent(id)}`, 'DELETE', { expected_revision, reason }, key),
   platformTargets: (page?: number, search?: string) => list<PlatformTarget>('/api/v1/platform/mobile-execution/targets', page, search),
-  platformBindings: (page?: number, search?: string, deviceId?: string) => list<TargetBinding>('/api/v1/platform/mobile-execution/target-bindings', page, search, deviceId),
+  platformBindings: (page = 1, search = '', deviceId?: string, targetId?: string) => requestCollection<TargetBinding>(`/api/v1/platform/mobile-execution/target-bindings?page[number]=${page}&page[size]=30&search=${encodeURIComponent(search)}${deviceId ? `&device_id=${encodeURIComponent(deviceId)}` : ''}${targetId ? `&target_id=${encodeURIComponent(targetId)}` : ''}`),
   bind: (input: SharedBindingInput, key: string) => write<{ id: string; target_id: string; bindings: TargetBinding[] }>('/api/v1/platform/mobile-execution/target-bindings', 'POST', input, key),
   updateBinding: (id: string, input: { expected_revision: number; enabled: boolean;max_calls:number|null;valid_until:string|null }, key: string) => write<TargetBinding>(`/api/v1/platform/mobile-execution/target-bindings/${encodeURIComponent(id)}`, 'PATCH', input, key),
   unbind: (id: string, expected_revision: number, reason: string, key: string) => write<TargetBinding>(`/api/v1/platform/mobile-execution/target-bindings/${encodeURIComponent(id)}/revocations`, 'POST', { expected_revision, reason }, key),

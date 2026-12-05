@@ -2,6 +2,21 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { mobileExecutionApi } from '../src/modules/mobile-execution'
 import { setCsrf } from '../src/http'
 afterEach(() => { vi.unstubAllGlobals(); setCsrf('') })
+test('binding filters encode exact target identity independently of search and device', async () => {
+  const attributes = { target_id: 'target-one', device_id: 'phone-one', client_kind: 'wechat', enabled: true, revision: 4, used_calls: 12, max_calls: null, valid_until: null }
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ data: [{ type: 'mobile-target-bindings', id: 'binding', attributes }], meta: { page: { number: 2, size: 30, has_more: true } } }, { headers: { 'Content-Type': 'application/vnd.api+json' } }))
+  vi.stubGlobal('fetch', fetcher)
+  const result = await mobileExecutionApi.platformBindings(2, '同名 & 群', 'phone/one', 'target/one')
+  const query = new URL(String(fetcher.mock.calls[0][0]), 'https://example.test').searchParams
+  expect(query.get('target_id')).toBe('target/one')
+  expect(query.get('device_id')).toBe('phone/one')
+  expect(query.get('search')).toBe('同名 & 群')
+  expect(query.get('page[number]')).toBe('2')
+  expect(result.items[0]).toMatchObject({ id: 'binding', ...attributes })
+  expect(result.page?.has_more).toBe(true)
+  await mobileExecutionApi.platformBindings()
+  expect(String(fetcher.mock.calls[1][0])).not.toContain('target_id=')
+})
 test.each(['wecom','wechat'] as const)('independent %s targets preserve exact search text and explicit type', async client_kind => {
   const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ data: { type: 'mobile-targets', id: 'target', attributes: { client_kind, search_text: '备注  群🦦' } } }), { headers: { 'Content-Type': 'application/vnd.api+json' } }))
   vi.stubGlobal('fetch', fetcher)
