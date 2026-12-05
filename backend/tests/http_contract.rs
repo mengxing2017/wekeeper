@@ -16,6 +16,41 @@ fn app() -> axum::Router {
 }
 
 #[tokio::test]
+async fn target_binding_management_routes_require_identity() {
+    for (method, path) in [
+        (
+            "GET",
+            "/api/v1/platform/mobile-execution/target-bindings?target_id=00000000-0000-4000-8000-000000000001",
+        ),
+        ("POST", "/api/v1/platform/mobile-execution/target-bindings"),
+        (
+            "PATCH",
+            "/api/v1/platform/mobile-execution/target-bindings/00000000-0000-4000-8000-000000000001",
+        ),
+        (
+            "POST",
+            "/api/v1/platform/mobile-execution/target-bindings/00000000-0000-4000-8000-000000000001/revocations",
+        ),
+    ] {
+        let response = app()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::UNAUTHORIZED,
+            "{method} {path}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn receiving_configuration_routes_require_identity_and_serialize_channel_resources() {
     use axum::response::IntoResponse;
     use wekeeper_api::distribution::domain::receiving::{Channel, Configuration};

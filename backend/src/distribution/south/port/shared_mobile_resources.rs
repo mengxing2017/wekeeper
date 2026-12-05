@@ -11,6 +11,12 @@ pub enum Resource {
     PlatformBindings,
     PlatformTargets,
 }
+#[derive(Default)]
+pub struct ResourceFilter {
+    pub search: String,
+    pub device_id: Option<Uuid>,
+    pub target_id: Option<Uuid>,
+}
 pub trait Store: Clone + Send + Sync + 'static {
     fn target(
         &self,
@@ -22,8 +28,7 @@ pub trait Store: Clone + Send + Sync + 'static {
         actor: &Actor,
         resource: Resource,
         page: Page,
-        search: String,
-        device: Option<Uuid>,
+        filter: ResourceFilter,
     ) -> impl std::future::Future<Output = Result<Vec<Value>>> + Send;
     fn write(
         &self,

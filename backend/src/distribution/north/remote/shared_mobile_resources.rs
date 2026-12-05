@@ -1,7 +1,7 @@
 use crate::{
     bootstrap::Application,
     business::{Actor, Page, Result},
-    distribution::south::port::shared_mobile_resources::Resource,
+    distribution::south::port::shared_mobile_resources::{Resource, ResourceFilter},
     http::jsonapi::{ApiResponse, Input, collection, resource},
 };
 use axum::{
@@ -25,11 +25,19 @@ struct Filter {
     #[serde(default)]
     search: String,
     device_id: Option<Uuid>,
+    target_id: Option<Uuid>,
     status: Option<String>,
     mine: Option<bool>,
     client_kind: Option<crate::distribution::domain::shared_mobile::MobileClient>,
 }
 impl Filter {
+    fn resources(&self) -> ResourceFilter {
+        ResourceFilter {
+            search: self.search.clone(),
+            device_id: self.device_id,
+            target_id: self.target_id,
+        }
+    }
     fn page(&self) -> Page {
         Page {
             page: self.page_number,
@@ -54,13 +62,7 @@ async fn platform_devices(
     Ok(collection(
         "mobile-devices",
         a.shared_mobile_resources()
-            .list(
-                &actor,
-                Resource::PlatformDevices,
-                f.page(),
-                f.search.clone(),
-                f.device_id,
-            )
+            .list(&actor, Resource::PlatformDevices, f.page(), f.resources())
             .await?,
         &f.page(),
     ))
@@ -73,13 +75,7 @@ async fn targets(
     Ok(collection(
         "mobile-targets",
         a.shared_mobile_resources()
-            .list(
-                &actor,
-                Resource::Targets,
-                f.page(),
-                f.search.clone(),
-                f.device_id,
-            )
+            .list(&actor, Resource::Targets, f.page(), f.resources())
             .await?,
         &f.page(),
     ))
@@ -92,13 +88,7 @@ async fn devices(
     Ok(collection(
         "mobile-devices",
         a.shared_mobile_resources()
-            .list(
-                &actor,
-                Resource::Devices,
-                f.page(),
-                f.search.clone(),
-                f.device_id,
-            )
+            .list(&actor, Resource::Devices, f.page(), f.resources())
             .await?,
         &f.page(),
     ))
@@ -111,13 +101,7 @@ async fn bindings(
     Ok(collection(
         "mobile-target-bindings",
         a.shared_mobile_resources()
-            .list(
-                &actor,
-                Resource::Bindings,
-                f.page(),
-                f.search.clone(),
-                f.device_id,
-            )
+            .list(&actor, Resource::Bindings, f.page(), f.resources())
             .await?,
         &f.page(),
     ))
@@ -238,13 +222,7 @@ async fn platform_bindings(
     Ok(collection(
         "mobile-target-bindings",
         a.shared_mobile_resources()
-            .list(
-                &actor,
-                Resource::PlatformBindings,
-                f.page(),
-                f.search.clone(),
-                f.device_id,
-            )
+            .list(&actor, Resource::PlatformBindings, f.page(), f.resources())
             .await?,
         &f.page(),
     ))
@@ -261,8 +239,10 @@ async fn platform_targets(
                 &actor,
                 Resource::PlatformTargets,
                 f.page(),
-                f.search.clone(),
-                None,
+                ResourceFilter {
+                    device_id: None,
+                    ..f.resources()
+                },
             )
             .await?,
         &f.page(),
@@ -341,14 +321,16 @@ mod query_tests {
             assert_eq!(filter.page().bounds().unwrap(), (30, 0), "{resource}");
             assert!(filter.search.is_empty(), "{resource}");
             assert!(filter.device_id.is_none(), "{resource}");
+            assert!(filter.target_id.is_none(), "{resource}");
         }
     }
 
     #[test]
     fn encoded_pagination_search_and_device_filter_parse() {
         let device = Uuid::from_u128(1);
+        let target = Uuid::from_u128(2);
         let uri: Uri = format!(
-            "/api/query?page%5Bnumber%5D=2&page%5Bsize%5D=10&search=%E7%BE%A4&device_id={device}"
+            "/api/query?page%5Bnumber%5D=2&page%5Bsize%5D=10&search=%E7%BE%A4&device_id={device}&target_id={target}"
         )
         .parse()
         .unwrap();
@@ -356,6 +338,7 @@ mod query_tests {
         assert_eq!(filter.page().bounds().unwrap(), (10, 10));
         assert_eq!(filter.search, "群");
         assert_eq!(filter.device_id, Some(device));
+        assert_eq!(filter.resources().target_id, Some(target));
     }
 
     #[test]
@@ -365,6 +348,7 @@ mod query_tests {
         for query in [
             "page[number]=abc",
             "device_id=invalid",
+            "target_id=invalid",
             "page_size=10",
             "page=1",
         ] {

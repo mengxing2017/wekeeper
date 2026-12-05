@@ -2,7 +2,7 @@ use crate::{
     business::{Actor, Page, Result, text},
     distribution::south::{
         adapter::postgres::shared_mobile_resources::Repository,
-        port::shared_mobile_resources::{Resource, Store},
+        port::shared_mobile_resources::{Resource, ResourceFilter, Store},
     },
 };
 use serde_json::Value;
@@ -19,12 +19,11 @@ impl<R: Store> Service<R> {
         actor: &Actor,
         resource: Resource,
         page: Page,
-        search: String,
-        device: Option<Uuid>,
+        filter: ResourceFilter,
     ) -> Result<Vec<Value>> {
         actor.platform()?;
         page.fetch_bounds()?;
-        self.0.list(actor, resource, page, search, device).await
+        self.0.list(actor, resource, page, filter).await
     }
     pub async fn write(
         &self,

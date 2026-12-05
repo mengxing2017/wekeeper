@@ -3,7 +3,7 @@ use crate::{
     business::{Actor, Error, Page, Result, hash},
     distribution::{
         domain::shared_mobile::*,
-        south::port::shared_mobile_resources::{Resource, Store},
+        south::port::shared_mobile_resources::{Resource, ResourceFilter, Store},
     },
 };
 use serde_json::{Value, json};
@@ -43,8 +43,7 @@ impl Store for Repository {
         actor: &Actor,
         resource: Resource,
         page: Page,
-        search: String,
-        device: Option<Uuid>,
+        filter: ResourceFilter,
     ) -> Result<Vec<Value>> {
         let mut tx = self.0.begin().await?;
         authorize(&mut tx, actor.id, false).await?;
@@ -57,17 +56,19 @@ impl Store for Repository {
                 "SELECT jsonb_build_object('id',d.id,'name',d.name,'enabled',d.enabled,'last_seen_at',d.last_seen_at) FROM execution_devices d WHERE ($5::text IS NULL OR $5 IN ('wecom','wechat')) AND strpos(lower(d.name),lower($1))>0 AND ($2::uuid IS NULL OR d.id=$2) ORDER BY d.created_at,d.id LIMIT $3 OFFSET $4"
             }
             Resource::Bindings | Resource::PlatformBindings => {
-                "SELECT to_jsonb(b)||jsonb_build_object('client_kind',t.client_kind,'device_name',d.name,'search_text',t.search_text,'target_locator_revision',t.locator_revision,'used_calls',(SELECT count(*) FROM mobile_execution_resource_charges rc JOIN mobile_execution_grants rg ON rg.id=rc.execution_id WHERE rc.budget_root=b.budget_root AND coalesce(rg.result_body->>'outcome','pending') NOT IN ('not_called','failed')),'available',b.enabled AND d.enabled AND t.enabled AND t.archived_at IS NULL) FROM mobile_device_target_bindings b JOIN execution_devices d ON d.id=b.device_id JOIN mobile_targets t ON t.id=b.target_id WHERE ($5::text IS NULL OR t.client_kind=$5) AND (strpos(lower(t.search_text),lower($1))>0 OR strpos(lower(d.name),lower($1))>0) AND ($2::uuid IS NULL OR b.device_id=$2) ORDER BY b.created_at,b.id LIMIT $3 OFFSET $4"
+                "SELECT to_jsonb(b)||jsonb_build_object('client_kind',t.client_kind,'device_name',d.name,'search_text',t.search_text,'target_locator_revision',t.locator_revision,'used_calls',(SELECT count(*) FROM mobile_execution_resource_charges rc JOIN mobile_execution_grants rg ON rg.id=rc.execution_id WHERE rc.budget_root=b.budget_root AND coalesce(rg.result_body->>'outcome','pending') NOT IN ('not_called','failed')),'available',b.enabled AND d.enabled AND t.enabled AND t.archived_at IS NULL) FROM mobile_device_target_bindings b JOIN execution_devices d ON d.id=b.device_id JOIN mobile_targets t ON t.id=b.target_id WHERE ($5::text IS NULL OR t.client_kind=$5) AND (strpos(lower(t.search_text),lower($1))>0 OR strpos(lower(d.name),lower($1))>0) AND ($2::uuid IS NULL OR b.device_id=$2) AND ($6::uuid IS NULL OR b.target_id=$6) ORDER BY b.created_at,b.id LIMIT $3 OFFSET $4"
             }
         };
-        let rows = sqlx::query_scalar(sql)
-            .bind(search)
-            .bind(device)
+        let mut query = sqlx::query_scalar(sql)
+            .bind(filter.search)
+            .bind(filter.device_id)
             .bind(limit)
             .bind(offset)
-            .bind(page.kind)
-            .fetch_all(&mut *tx)
-            .await?;
+            .bind(page.kind);
+        if matches!(resource, Resource::Bindings | Resource::PlatformBindings) {
+            query = query.bind(filter.target_id);
+        }
+        let rows = query.fetch_all(&mut *tx).await?;
         tx.commit().await?;
         Ok(rows)
     }

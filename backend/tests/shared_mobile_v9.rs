@@ -78,6 +78,180 @@ impl Fixture {
 struct ObjectLimits;
 #[tokio::test]
 #[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn target_binding_queries_isolate_same_names_before_pagination_and_serialize_actual_rows() {
+    use axum::{body::to_bytes, response::IntoResponse};
+    use wekeeper_api::{
+        business::{Error, Page},
+        distribution::{
+            north::local::shared_mobile_resources::Service,
+            south::{
+                adapter::postgres::shared_mobile_resources::Repository as Resources,
+                port::shared_mobile_resources::{Resource, ResourceFilter},
+            },
+        },
+        http::jsonapi::collection,
+    };
+    let fixture = Fixture::new().await;
+    let service = Service(Resources(fixture.pool.clone()));
+    for index in 0..64 {
+        let device = Uuid::new_v4();
+        sqlx::query("INSERT INTO execution_devices(id,name,enabled) VALUES($1,$2,true)")
+            .bind(device)
+            .bind(format!("Candidate {index}"))
+            .execute(&fixture.pool)
+            .await
+            .unwrap();
+        service
+            .write(
+                &fixture.actor,
+                "bind",
+                None,
+                &format!("binding-{index}"),
+                json!({"target_id":fixture.targets[index % 2],"device_ids":[device]}),
+            )
+            .await
+            .unwrap();
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for number in [1, 2] {
+        let page = Page {
+            page: Some(number),
+            ..Page::default()
+        };
+        let rows = service
+            .list(
+                &fixture.actor,
+                Resource::PlatformBindings,
+                page.clone(),
+                ResourceFilter {
+                    search: "测试群".into(),
+                    target_id: Some(fixture.targets[0]),
+                    ..ResourceFilter::default()
+                },
+            )
+            .await
+            .unwrap();
+        let response = collection("mobile-target-bindings", rows, &page).into_response();
+        let document: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        assert_eq!(document["meta"]["page"]["has_more"], number == 1);
+        let items = document["data"].as_array().unwrap();
+        assert_eq!(items.len(), if number == 1 { 30 } else { 3 });
+        for row in items {
+            assert_eq!(row["type"], "mobile-target-bindings");
+            assert!(seen.insert(row["id"].as_str().unwrap().to_owned()));
+            let attributes = &row["attributes"];
+            assert_eq!(attributes["target_id"], json!(fixture.targets[0]));
+            assert_eq!(attributes["client_kind"], "wecom");
+            assert_eq!(attributes["used_calls"], 0);
+            assert!(attributes["max_calls"].is_null());
+            assert!(attributes["valid_until"].is_null());
+            assert!(attributes["revision"].is_i64());
+            assert!(attributes["device_name"].is_string());
+            assert!(attributes["available"].is_boolean());
+        }
+    }
+    let rows = service
+        .list(
+            &fixture.actor,
+            Resource::PlatformBindings,
+            Page::default(),
+            ResourceFilter {
+                target_id: Some(fixture.targets[0]),
+                device_id: Some(fixture.device),
+                search: "Offline".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    let original = rows[0].clone();
+    let binding_id = serde_json::from_value(original["id"].clone()).unwrap();
+    let updated = service.write(&fixture.actor, "update-binding", Some(binding_id), "edit-constraints", json!({
+        "expected_revision":original["revision"],"enabled":false,"max_calls":40,"valid_until":null
+    })).await.unwrap();
+    assert_eq!(updated["max_calls"], 40);
+    assert_eq!(updated["budget_root"], original["budget_root"]);
+    assert!(updated.get("client_kind").is_none());
+    assert!(updated.get("used_calls").is_none());
+    service
+        .write(
+            &fixture.actor,
+            "bind",
+            None,
+            "reenable-relation",
+            json!({"target_id":fixture.targets[0],"device_ids":[fixture.device]}),
+        )
+        .await
+        .unwrap();
+    let refreshed = service
+        .list(
+            &fixture.actor,
+            Resource::PlatformBindings,
+            Page::default(),
+            ResourceFilter {
+                target_id: Some(fixture.targets[0]),
+                device_id: Some(fixture.device),
+                ..ResourceFilter::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(refreshed[0]["id"], original["id"]);
+    assert_eq!(refreshed[0]["budget_root"], original["budget_root"]);
+    assert_eq!(refreshed[0]["max_calls"], 40);
+    assert_eq!(refreshed[0]["used_calls"], original["used_calls"]);
+    assert_eq!(refreshed[0]["enabled"], true);
+    assert!(
+        service
+            .list(
+                &fixture.actor,
+                Resource::PlatformBindings,
+                Page::default(),
+                ResourceFilter {
+                    target_id: Some(Uuid::new_v4()),
+                    ..ResourceFilter::default()
+                }
+            )
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let mut operator = fixture.actor.clone();
+    operator.platform_admin = false;
+    assert!(matches!(
+        service
+            .list(
+                &operator,
+                Resource::PlatformBindings,
+                Page::default(),
+                ResourceFilter::default()
+            )
+            .await,
+        Err(Error::Forbidden)
+    ));
+    sqlx::query("UPDATE accounts SET active=false WHERE id=$1")
+        .bind(fixture.actor.id)
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    assert!(matches!(
+        service
+            .list(
+                &fixture.actor,
+                Resource::PlatformBindings,
+                Page::default(),
+                ResourceFilter::default()
+            )
+            .await,
+        Err(Error::Forbidden)
+    ));
+    fixture.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
 async fn manual_task_pages_filter_before_pagination_and_preserve_source_identity() {
     use wekeeper_api::distribution::domain::shared_mobile::task_queries::ManualTaskQuery;
     let fixture = Fixture::new().await;
