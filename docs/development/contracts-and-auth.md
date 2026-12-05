@@ -22,9 +22,23 @@ Web 分发业务统一检查全局系统管理员权限及账号启用状态。�
 
 ## 发送接口
 
-创建、确认、领取和结果上报必须保持当前幂等及 fencing 语义。人工确认、单次调用领取、unknown 人工核对不因新增通道而放宽。不接入千寻、Hook 或 Binlog 发送。
+创建、确认、调度签发、认证 WSS 直接交付和结果上报必须保持当前幂等及 fencing 语义。人工确认、单次调用授权、unknown 人工核对不因新增通道或页面拆分而放宽。不接入千寻、Hook 或 Binlog 发送。
 
-设备 v1—v5 的恢复与在途记录保持原协议，不能强行升级旧请求。当前手机流程见[手机共享发送使用手册](../guide/operator/mobile-execution-tasks.md)，历史解释见[参考资料](../references/index.md)。
+手机仅保留当前直接交付链路，不增加领取、申请执行许可或兼容回退。当前手机流程见[手机手动发送与自动任务](../guide/operator/mobile-execution-tasks.md)，历史解释不得覆盖现行架构约束。
+
+### 手机人工任务分页查询
+
+- `GET /api/v1/mobile-execution/shared-v2-task-list`：固定读取 `authorization_kind=manual`，不会混入来源自动任务。
+- `GET /api/v1/mobile-execution/shared-v2-draft-list`：读取尚未确认、可恢复的人工草稿；自动来源执行中间对象不可作为人工草稿恢复。
+- 两者返回 JSON:API resource，类型分别为 `mobile-manual-task-pages`、`mobile-manual-draft-pages`；attributes 包含 `id`、`items`、`has_more`、`next_cursor|null`、`observed_at`。
+
+查询参数：`page_size`（默认 30，范围 1–100）、`cursor`（上次返回的不透明游标）、`client_kind`（`wecom|wechat`）、`business_unit_id`、`without_unit=true`、`search`（正文或 ID 子串，最多 200 字符）、`from` / `until`（包含边界的 ISO 时间）。任务查询另支持 `status`；草稿查询可用 `draft_id` 精确定位。单位与无单位筛选不能同时指定，起点不得晚于终点。未知字段、无效枚举、游标或时间拒绝，不静默忽略。
+
+任务状态沿用现有领域投影：`dispatching|completed|stopped|dispatch_failed|confirmation_expired|needs_review`。筛选在服务端完成后再形成页面，按 `created_at DESC, id DESC` 稳定遍历，可查超过 100 条。页面是实时观察，不承诺跨多次翻页的数据库快照；任务状态变化后应刷新列表。
+
+人工行包括真实来源、客户端、单位、正文摘要、创建时间、任务状态、目标数量、已完成数量及历史未知风险。正文摘要最多 80 字符，不能用来替代最终确认的完整正文。共享序列化夹具是 `api-contract/fixtures/manual-mobile-task.json`。任务详情另返回 `authorization`（完整正文、真实服务执行身份及配置/消息/回执关联）与原有 `authorization_kind`、`confirmed_by`，客户端不得通过有无单位猜来源。
+
+以上均是读模型变化，不修改手机执行包、控制协议或候选调度；读取继续核验身份、账号启用和全局系统管理员权限，不引入工作空间或单位权限分区。
 
 ## 业务预览、发布及范围办理
 
