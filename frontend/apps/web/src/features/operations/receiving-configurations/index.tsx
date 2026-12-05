@@ -7,7 +7,8 @@ import {PaginationControls} from '../../../shared/pagination-controls'
 import {receivingConfigurations,receivingUnits,type ReceivingChannel,type ReceivingConfiguration,type ReceivingConfigurationInput} from './api'
 export function ReceivingConfigurations({channel,scope,admin,platformAdmin}:{channel:ReceivingChannel;scope?:string;admin:boolean;platformAdmin:boolean}){
  const cache=useQueryClient(),client=receivingConfigurations(channel)
- const [selected,setSelected]=useState(''),[page,setPage]=useState(1),[editor,setEditor]=useState<string>()
+ const params=new URLSearchParams(window.location.search)
+ const [selected,setSelected]=useState(()=>params.get('unit')??''),[page,setPage]=useState(1),[editor,setEditor]=useState<string>()
  const unit=scope||selected
  const units=useQuery({queryKey:['receiving-business-units'],queryFn:receivingUnits,enabled:!scope&&platformAdmin})
  const [form]=Form.useForm<ReceivingConfigurationInput>()
@@ -15,6 +16,8 @@ export function ReceivingConfigurations({channel,scope,admin,platformAdmin}:{cha
  const targetKind=Form.useWatch('client_kind',form)
  const key=['receiving-configurations',channel,unit]
  const query=useQuery({queryKey:[...key,page],queryFn:()=>client.list(unit,page),enabled:!!unit})
+ const focusedId=params.get('configuration')
+ const focused=useQuery({queryKey:[...key,'focused',focusedId],queryFn:()=>client.get(unit,focusedId!),enabled:!!unit&&!!focusedId&&unit===params.get('unit')})
  const resources=useQuery({queryKey:['receiving-resources',channel,unit],queryFn:()=>client.resources(unit),enabled:!!unit&&admin})
  const save=useMutation({mutationFn:(v:ReceivingConfigurationInput)=>client.save(unit,editor!,{...v,client_kind:channel==='mobile'?v.client_kind:undefined,device_ids:channel==='mobile'?v.device_ids:[],sender_ids:channel==='wecom'?v.sender_ids:[],device_dispatch_mode:channel==='mobile'?v.device_dispatch_mode:null}),onSuccess:async()=>{setEditor(undefined);await cache.invalidateQueries({queryKey:key})}})
  const target=useMutation({mutationFn:()=>client.target(unit,crypto.randomUUID(),{...(channel==='mobile'?{client_kind:targetKind}:{}),name:targetName,directory_group_id:channel==='wecom'?directory??null:null}),onSuccess:async row=>{await cache.invalidateQueries({queryKey:['receiving-resources',channel,unit]});form.setFieldValue('target_ids',[...(form.getFieldValue('target_ids')??[]),row.id]);setTargetName('');setDirectory(undefined)}})
@@ -23,6 +26,8 @@ export function ReceivingConfigurations({channel,scope,admin,platformAdmin}:{cha
  <Space orientation="vertical" style={{width:'100%'}}>
  {!scope&&<Select aria-label="业务单位" placeholder="选择业务单位" style={{minWidth:280}} value={selected||undefined} onChange={v=>{setSelected(v);setPage(1)}} options={units.data?.map(u=>({value:u.id,label:u.name}))}/>}
  <Alert type="info" title="按业务单位维护接收群与发送资源" description="启用即授权系统自动处理该单位之后的新消息。同一个群可供多个配置使用；每条消息按配置选择群；全部手机模式由每台手机分别发送，可能向同一群发送多次。配置变更不追溯已有消息。"/>
+ {focused.isError&&<Alert type="warning" title="定位的接收配置读取失败，可能已删除或不可访问" description={focused.error.message}/>}
+ {focused.data&&unit===params.get('unit')&&<Card title={`定位的接收配置：${focused.data.name}`} extra={admin&&<Button onClick={()=>edit(focused.data)}>编辑此配置</Button>}><p>配置 ID：{focused.data.id}；状态：{focused.data.enabled?'启用':'停用'}。此配置单独定位读取，不受列表分页限制。修改仅影响后续新消息。</p></Card>}
  {(query.error||resources.error||units.error)&&<Alert type="error" title={query.error?.message||resources.error?.message||units.error?.message}/>}
  {channel==='mobile'&&unit&&admin&&<BusinessSchemePage key={unit} unit={unit} unitName={units.data?.find(u=>u.id===unit)?.name??unit}/>}
  <Table<ReceivingConfiguration> tableLayout="fixed" scroll={{x:480}} rowKey="id" dataSource={query.data?.items??[]} loading={!!unit&&query.isFetching} pagination={false} columns={[{title:'名称',dataIndex:'name', render:value=><TableText value={value}/>},{title:'状态', width:80,render:(_,r)=><Tag>{r.enabled?'启用':'停用'}</Tag>},{title:'群接收方式',render:(_,r)=>r.target_selection_mode==='round_robin'?'轮询一个群':'全部群'},{title:'手机下发方式',render:(_,r)=>channel==='mobile'?(r.device_dispatch_mode==='all'?'全部手机分别执行':'轮询首选并自动换机'):'—'},{title:'群数量', width:96,render:(_,r)=>r.target_ids.length},...(admin?[{title:'操作', width:88,render:(_:unknown,r:ReceivingConfiguration)=><Button type="link" onClick={()=>edit(r)}>编辑</Button>}]:[])]}/>
