@@ -1,6 +1,6 @@
 use crate::business::{Actor, Error, Result, hash, secret};
 use serde_json::{Value, json};
-use sqlx::{PgPool, Row};
+use sqlx::{Connection, PgPool, Row};
 use uuid::Uuid;
 #[derive(Clone)]
 pub struct Repository(pub PgPool);
@@ -47,7 +47,32 @@ impl Repository {
     }
     pub async fn authenticate(&self, token: &str, kind: &str) -> Result<Actor> {
         let h = hash(token);
-        let row=sqlx::query("UPDATE sessions s SET last_seen_at=now() FROM accounts a WHERE s.account_id=a.id AND s.token_hash=$1 AND s.kind=$2 AND s.expires_at>now() AND s.last_seen_at>now()-interval '30 minutes' AND a.active AND (NOT s.wecom_authenticated OR (s.wecom_binding_revision=a.wecom_binding_revision AND s.credential_generation=(SELECT credential_generation FROM wecom_directory_state) AND EXISTS(SELECT 1 FROM wecom_members m WHERE m.id=a.wecom_member_id AND m.verification='verified' AND m.status=1))) RETURNING a.id,a.username,a.display_name,a.platform_admin,s.csrf,s.wecom_authenticated,a.wecom_binding_revision").bind(&h).bind(kind).fetch_optional(&self.0).await?.ok_or(Error::Unauthorized)?;
+        let query=sqlx::query("UPDATE sessions s SET last_seen_at=now() FROM accounts a WHERE s.account_id=a.id AND s.token_hash=$1 AND s.kind=$2 AND s.expires_at>now() AND s.last_seen_at>now()-interval '30 minutes' AND a.active AND (NOT s.wecom_authenticated OR (s.wecom_binding_revision=a.wecom_binding_revision AND s.credential_generation=(SELECT credential_generation FROM wecom_directory_state) AND EXISTS(SELECT 1 FROM wecom_members m WHERE m.id=a.wecom_member_id AND m.verification='verified' AND m.status=1))) RETURNING a.id,a.username,a.display_name,a.platform_admin,s.csrf,s.wecom_authenticated,a.wecom_binding_revision").bind(&h).bind(kind);
+        let row = if crate::message_statistics::execution::Context::current().is_some() {
+            use crate::message_statistics::south::adapter::postgres::{
+                connection::ManagedConnection,
+                diagnostics::{StatisticsQuery, configure_limits},
+            };
+            let mut connection = ManagedConnection::acquire(&self.0).await?;
+            let mut transaction = connection
+                .begin()
+                .statistics_stage("authenticate_transaction_begin")
+                .await?;
+            configure_limits(&mut transaction, "authenticate_limits").await?;
+            let row = query
+                .fetch_optional(&mut *transaction)
+                .statistics_stage("authenticate")
+                .await?;
+            transaction
+                .commit()
+                .statistics_stage("authenticate_commit")
+                .await?;
+            connection.release();
+            row
+        } else {
+            query.fetch_optional(&self.0).await?
+        }
+        .ok_or(Error::Unauthorized)?;
         let id: Uuid = row.get("id");
         Ok(Actor {
             id,

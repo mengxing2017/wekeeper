@@ -3,69 +3,57 @@ use crate::{
     message_statistics::{domain::*, south::port::StatisticsStore},
 };
 use chrono::{DateTime, Duration, Utc};
-use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use sqlx::{PgPool, Postgres, Row, Transaction};
+use sqlx::{Connection, PgConnection, PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
+
+pub(crate) mod connection;
+pub(crate) mod diagnostics;
+mod prepare;
+use connection::ManagedConnection;
+use diagnostics::{StatisticsQuery, decode};
+use prepare::prepare;
 
 pub struct Repository(pub PgPool);
 // Bound analytics concurrency independently from delivery processing.
 static QUERIES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
-type Tx<'a> = Transaction<'a, Postgres>;
-fn decode<T: DeserializeOwned>(value: Value) -> Result<T> {
-    serde_json::from_value(value).map_err(|e| Error::Database(e.to_string()))
+async fn permit() -> Result<tokio::sync::SemaphorePermit<'static>> {
+    let context = crate::message_statistics::execution::Context::current().unwrap_or_else(|| {
+        crate::message_statistics::execution::Context::new(
+            crate::message_statistics::execution::REQUEST_BUDGET,
+        )
+    });
+    context
+        .run("permit", async {
+            QUERIES.try_acquire().map_err(|_| Error::Unavailable)
+        })
+        .await
 }
-async fn begin(pool: &PgPool, actor: &Actor) -> Result<Tx<'static>> {
-    let mut tx = pool.begin().await?;
+type Tx<'a> = Transaction<'a, Postgres>;
+async fn begin<'connection>(
+    connection: &'connection mut PgConnection,
+    actor: &Actor,
+) -> Result<Tx<'connection>> {
+    let mut tx = connection
+        .begin()
+        .statistics_stage("transaction_begin")
+        .await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         .execute(&mut *tx)
+        .statistics_stage("set_isolation")
         .await?;
-    sqlx::query("SET LOCAL statement_timeout='10s'")
-        .execute(&mut *tx)
-        .await?;
+    diagnostics::configure_limits(&mut tx, "set_limits").await?;
     let authorized: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM accounts WHERE id=$1 AND active AND platform_admin)",
     )
     .bind(actor.id)
     .fetch_one(&mut *tx)
+    .statistics_stage("authorize")
     .await?;
     if !authorized {
         return Err(Error::Forbidden);
     }
     Ok(tx)
-}
-async fn prepare(tx: &mut Tx<'_>, f: &Filter, now: DateTime<Utc>) -> Result<String> {
-    let filter = json!(f);
-    sqlx::query(r#"CREATE TEMP TABLE stats_m ON COMMIT DROP AS SELECT m.* FROM statistics_messages m
- WHERE ($1::jsonb->>'platform_id' IS NULL OR m.platform_id=($1::jsonb->>'platform_id')::uuid)
- AND ($1::jsonb->>'business_unit_id' IS NULL OR m.business_unit_id=($1::jsonb->>'business_unit_id')::uuid)
- AND ($1::jsonb->>'route_id' IS NULL OR m.route_id=$1::jsonb->>'route_id') AND $1::jsonb->>'source_kind'<>'manual' AND m.cohort_at<$2"#).bind(&filter).bind(now).execute(&mut **tx).await?;
-    sqlx::query(r#"CREATE TEMP TABLE stats_t ON COMMIT DROP AS SELECT t.* FROM statistics_targets t
- WHERE ($1::jsonb->>'platform_id' IS NULL OR t.platform_id=($1::jsonb->>'platform_id')::uuid)
- AND ($1::jsonb->>'business_unit_id' IS NULL OR t.business_unit_id=($1::jsonb->>'business_unit_id')::uuid)
- AND ($1::jsonb->>'route_id' IS NULL OR t.route_id=$1::jsonb->>'route_id')
- AND ($1::jsonb->>'source_kind'='all' OR t.source_kind=$1::jsonb->>'source_kind')
- AND ($1::jsonb->>'channel' IS NULL OR t.channel=$1::jsonb->>'channel')
- AND ($1::jsonb->>'client_kind' IS NULL OR t.client_kind=$1::jsonb->>'client_kind') AND t.cohort_at<$2"#).bind(&filter).bind(now).execute(&mut **tx).await?;
-    sqlx::query("CREATE INDEX ON stats_t(receipt_id)")
-        .execute(&mut **tx)
-        .await?;
-    sqlx::query(r#"CREATE TEMP TABLE stats_r ON COMMIT DROP AS
- SELECT t.id||':'||p.n id,t.receipt_id,coalesce(d.task_id,t.task_id) task_id,t.target_name,t.unit_name,t.channel,t.client_kind,t.cohort_at,
- CASE WHEN t.dispatch_target_id IS NULL THEN t.outcome ELSE coalesce(d.outcome,CASE WHEN rt.stopped THEN 'failed' ELSE 'pending' END) END outcome,
- coalesce(d.reason_code,t.reason_code) reason_code,
- coalesce(d.device_id,CASE WHEN rt.plan->>'device_dispatch_mode'='all' THEN (rt.plan->'device_ids'->>p.n)::uuid END) device_id,
- coalesce(d.historical_risk,t.historical_risk) historical_risk,t.business_unit_id
- FROM stats_t t CROSS JOIN LATERAL generate_series(0,t.expected::integer-1) p(n)
- LEFT JOIN receiving_dispatch_targets rt ON rt.id=t.dispatch_target_id
- LEFT JOIN receiving_delivery_progress d ON d.dispatch_target_id=t.dispatch_target_id AND d.position=p.n"#).execute(&mut **tx).await?;
-    // Commutative, fixed-memory multiset digest, with both halves of each row hash.
-    let digest:String=sqlx::query_scalar(r#"WITH hashes AS (
- SELECT md5(to_jsonb(m)::text) h FROM stats_m m UNION ALL SELECT md5(to_jsonb(t)::text) FROM stats_t t UNION ALL SELECT md5(to_jsonb(r)::text) FROM stats_r r
- ), sums AS (SELECT count(*) n,sum(('x'||substr(h,1,16))::bit(64)::bigint::numeric) a,
- sum(('x'||substr(h,17,16))::bit(64)::bigint::numeric) b FROM hashes)
- SELECT md5(concat_ws(':',n,a,b)) FROM sums"#).fetch_one(&mut **tx).await?;
-    Ok(digest)
 }
 fn counts() -> String {
     "jsonb_build_object('total',count(*)::text,'sent',count(*) FILTER(WHERE outcome='sent')::text,'failed',count(*) FILTER(WHERE outcome='failed')::text,'unknown',count(*) FILTER(WHERE outcome='unknown')::text,'pending',count(*) FILTER(WHERE outcome='pending')::text)".into()
@@ -78,17 +66,17 @@ async fn overview(tx: &mut Tx<'_>, f: Filter, now: DateTime<Utc>, id: Uuid) -> R
     let summary:Summary=decode(sqlx::query_scalar::<_,Value>(&format!(r#"SELECT jsonb_build_object(
  'received',(SELECT count(*)::text FROM stats_m WHERE cohort_at >= $1 AND cohort_at<$2),
  'dispatched',(SELECT count(*)::text FROM stats_m m WHERE m.cohort_at >= $1 AND m.cohort_at<$2 AND EXISTS(SELECT 1 FROM stats_t t WHERE t.receipt_id=m.id)),
- 'not_dispatched',(SELECT count(*)::text FROM stats_m m WHERE m.cohort_at >= $1 AND m.cohort_at<$2 AND m.processing_terminal AND NOT EXISTS(SELECT 1 FROM statistics_targets t WHERE t.receipt_id=m.id)),
+ 'not_dispatched',(SELECT count(*)::text FROM stats_m m WHERE m.cohort_at >= $1 AND m.cohort_at<$2 AND m.processing_terminal AND NOT EXISTS(SELECT 1 FROM stats_target_presence t WHERE t.receipt_id=m.id)),
  'partial_channel_failure',(SELECT count(*)::text FROM stats_m m WHERE m.cohort_at >= $1 AND m.cohort_at<$2 AND m.channel_failure AND EXISTS(SELECT 1 FROM stats_t t WHERE t.receipt_id=m.id)),
  'processing',(SELECT count(*)::text FROM stats_m m WHERE m.cohort_at >= $1 AND m.cohort_at<$2 AND (NOT m.scope_complete OR EXISTS(SELECT 1 FROM stats_t t WHERE t.receipt_id=m.id AND t.outcome='pending'))),
  'incomplete',(SELECT count(*)::text FROM stats_m WHERE cohort_at >= $1 AND cohort_at<$2 AND NOT scope_complete),
  'historical_risk',count(*) FILTER(WHERE historical_risk)::text,
  'targets',{},'responsibilities',{},'attention',(SELECT {} FROM stats_t WHERE outcome IN ('pending','unknown')))
- FROM stats_t WHERE cohort_at >= $1 AND cohort_at<$2"#,counts(),responsibilities(),counts())).bind(start).bind(end).fetch_one(&mut **tx).await?)?;
+ FROM stats_t WHERE cohort_at >= $1 AND cohort_at<$2"#,counts(),responsibilities(),counts())).bind(start).bind(end).fetch_one(&mut **tx).statistics_stage("summary").await?)?;
     let mut cards = vec![];
     for p in periods(now) {
-        let (count,previous):(String,String)=sqlx::query_as("SELECT count(*) FILTER(WHERE cohort_at >= $1 AND cohort_at<$2)::text,count(*) FILTER(WHERE cohort_at >= $3 AND cohort_at<$4)::text FROM stats_m")
- .bind(p.start).bind(p.end).bind(p.comparison_start).bind(p.comparison_end).fetch_one(&mut **tx).await?;
+        let (count,previous):(String,String)=sqlx::query_as("SELECT count(*) FILTER(WHERE cohort_at >= $1 AND cohort_at<$2)::text,count(*) FILTER(WHERE cohort_at >= $3 AND cohort_at<$4)::text FROM stats_card_m")
+ .bind(p.start).bind(p.end).bind(p.comparison_start).bind(p.comparison_end).fetch_one(&mut **tx).statistics_stage(match p.key.as_str() { "day" => "cards_day", "week" => "cards_week", "month" => "cards_month", _ => "cards_year" }).await?;
         cards.push(Card {
             key: p.key,
             start: p.start,
@@ -106,7 +94,7 @@ async fn overview(tx: &mut Tx<'_>, f: Filter, now: DateTime<Utc>, id: Uuid) -> R
  t AS (SELECT date_trunc($3,cohort_at AT TIME ZONE 'Asia/Shanghai') bucket,{} counts FROM stats_t WHERE cohort_at >= $1 AND cohort_at<$2 GROUP BY 1)
  SELECT jsonb_build_object('start',b.bucket AT TIME ZONE 'Asia/Shanghai','received',coalesce(r.received,'0'),
  'targets',coalesce(t.counts,'{{"total":"0","sent":"0","failed":"0","unknown":"0","pending":"0"}}'::jsonb))
- FROM buckets b LEFT JOIN r USING(bucket) LEFT JOIN t USING(bucket) ORDER BY b.bucket"#,counts())).bind(start).bind(end).bind(&f.grain).fetch_all(&mut **tx).await?.into_iter().map(decode).collect::<Result<_>>()?;
+ FROM buckets b LEFT JOIN r USING(bucket) LEFT JOIN t USING(bucket) ORDER BY b.bucket"#,counts())).bind(start).bind(end).bind(&f.grain).fetch_all(&mut **tx).statistics_stage("trend").await?.into_iter().map(decode).collect::<Result<_>>()?;
     let mut channels = breakdowns(tx, start, end, false).await?;
     for (channel, client) in [
         ("wecom", "wecom"),
@@ -137,9 +125,9 @@ async fn overview(tx: &mut Tx<'_>, f: Filter, now: DateTime<Utc>, id: Uuid) -> R
     let failures=sqlx::query_scalar::<_,Value>(r#"SELECT jsonb_build_object('object','target','reason_code',coalesce(reason_code,'unclassified'),'count',count(*)::text)
  FROM stats_t WHERE cohort_at >= $1 AND cohort_at<$2 AND outcome IN ('failed','unknown') GROUP BY reason_code
  UNION ALL SELECT jsonb_build_object('object','message','reason_code',coalesce(m.reason_code,'unclassified'),'count',count(*)::text)
- FROM stats_m m WHERE cohort_at >= $1 AND cohort_at<$2 AND processing_terminal AND NOT EXISTS(SELECT 1 FROM statistics_targets t WHERE t.receipt_id=m.id) GROUP BY reason_code"#)
- .bind(start).bind(end).fetch_all(&mut **tx).await?.into_iter().map(decode).collect::<Result<_>>()?;
-    let unclassified:String=sqlx::query_scalar("SELECT count(*)::text FROM stats_t WHERE cohort_at >= $1 AND cohort_at<$2 AND client_kind='unclassified'").bind(start).bind(end).fetch_one(&mut **tx).await?;
+ FROM stats_m m WHERE cohort_at >= $1 AND cohort_at<$2 AND processing_terminal AND NOT EXISTS(SELECT 1 FROM stats_target_presence t WHERE t.receipt_id=m.id) GROUP BY reason_code"#)
+ .bind(start).bind(end).fetch_all(&mut **tx).statistics_stage("failures").await?.into_iter().map(decode).collect::<Result<_>>()?;
+    let unclassified:String=sqlx::query_scalar("SELECT count(*)::text FROM stats_t WHERE cohort_at >= $1 AND cohort_at<$2 AND client_kind='unclassified'").bind(start).bind(end).fetch_one(&mut **tx).statistics_stage("unclassified").await?;
     Ok(Overview {
         id,
         metric_version: METRIC_VERSION.into(),
@@ -195,15 +183,22 @@ async fn breakdowns(
         .bind(start)
         .bind(end)
         .fetch_all(&mut **tx)
+        .statistics_stage(if units { "units" } else { "channels" })
         .await?
         .into_iter()
         .map(decode)
         .collect()
 }
 async fn load(tx: &mut Tx<'_>, actor: &Actor, id: Uuid) -> Result<Overview> {
-    let row=sqlx::query("SELECT payload,fingerprint,expires_at FROM statistics_query_snapshots WHERE id=$1 AND actor_id=$2").bind(id).bind(actor.id).fetch_optional(&mut **tx).await?.ok_or(Error::NotFound)?;
+    let row=sqlx::query("SELECT payload,fingerprint,expires_at FROM statistics_query_snapshots WHERE id=$1 AND actor_id=$2").bind(id).bind(actor.id).fetch_optional(&mut **tx).statistics_stage("snapshot_load").await?.ok_or(Error::NotFound)?;
     if row.get::<DateTime<Utc>, _>("expires_at") <= Utc::now() {
         return Err(Error::Policy("statistics_snapshot_expired"));
+    }
+    if !row
+        .get::<String, _>("fingerprint")
+        .starts_with(prepare::FINGERPRINT_VERSION)
+    {
+        return Err(Error::Policy("statistics_snapshot_changed"));
     }
     let data: Overview = decode(row.get("payload"))?;
     let hash = prepare(tx, &data.filter, data.generated_at).await?;
@@ -214,36 +209,42 @@ async fn load(tx: &mut Tx<'_>, actor: &Actor, id: Uuid) -> Result<Overview> {
 }
 impl StatisticsStore for Repository {
     async fn create(&self, actor: &Actor, filter: Filter) -> Result<Overview> {
-        let _permit = QUERIES.try_acquire().map_err(|_| Error::Unavailable)?;
-        let mut tx = begin(&self.0, actor).await?;
+        let _permit = permit().await?;
+        let mut connection = ManagedConnection::acquire(&self.0).await?;
+        let mut tx = begin(&mut connection, actor).await?;
         let now = Utc::now();
         let id = Uuid::now_v7();
         let fingerprint = prepare(&mut tx, &filter, now).await?;
         let result = overview(&mut tx, filter, now, id).await?;
         sqlx::query("DELETE FROM statistics_query_snapshots WHERE id IN (SELECT id FROM statistics_query_snapshots WHERE expires_at<now() ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED)")
             .execute(&mut *tx)
+            .statistics_stage("snapshot_cleanup")
             .await?;
         sqlx::query("INSERT INTO statistics_query_snapshots(id,actor_id,filter,fingerprint,payload,generated_at,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7)")
- .bind(id).bind(actor.id).bind(json!(result.filter)).bind(fingerprint).bind(json!(result)).bind(now).bind(result.expires_at).execute(&mut *tx).await?;
-        tx.commit().await?;
+ .bind(id).bind(actor.id).bind(json!(result.filter)).bind(fingerprint).bind(json!(result)).bind(now).bind(result.expires_at).execute(&mut *tx).statistics_stage("snapshot_save").await?;
+        tx.commit().statistics_stage("commit").await?;
+        connection.release();
         Ok(result)
     }
     async fn overview(&self, actor: &Actor, id: Uuid) -> Result<Overview> {
-        let _permit = QUERIES.try_acquire().map_err(|_| Error::Unavailable)?;
-        let mut tx = begin(&self.0, actor).await?;
+        let _permit = permit().await?;
+        let mut connection = ManagedConnection::acquire(&self.0).await?;
+        let mut tx = begin(&mut connection, actor).await?;
         let data = load(&mut tx, actor, id).await?;
-        tx.commit().await?;
+        tx.commit().statistics_stage("commit").await?;
+        connection.release();
         Ok(data)
     }
     async fn details(&self, actor: &Actor, id: Uuid, f: DetailFilter) -> Result<DetailPage> {
-        let _permit = QUERIES.try_acquire().map_err(|_| Error::Unavailable)?;
-        let mut tx = begin(&self.0, actor).await?;
+        let _permit = permit().await?;
+        let mut connection = ManagedConnection::acquire(&self.0).await?;
+        let mut tx = begin(&mut connection, actor).await?;
         let data = load(&mut tx, actor, id).await?;
         let (start, end) = data.filter.bounds();
         let source = match f.object.as_str() {
             "message" => {
                 r#"SELECT m.id::text,m.id receipt_id,NULL::uuid task_id,NULL::text target_name,m.unit_name,NULL::text channel,NULL::text client_kind,m.cohort_at,
- CASE WHEN m.processing_terminal AND NOT EXISTS(SELECT 1 FROM statistics_targets t WHERE t.receipt_id=m.id) THEN 'not_dispatched'
+ CASE WHEN m.processing_terminal AND NOT EXISTS(SELECT 1 FROM stats_target_presence t WHERE t.receipt_id=m.id) THEN 'not_dispatched'
  WHEN NOT m.scope_complete THEN 'pending'
  WHEN EXISTS(SELECT 1 FROM stats_t t WHERE t.receipt_id=m.id AND t.outcome='pending') THEN 'pending'
  WHEN EXISTS(SELECT 1 FROM stats_t t WHERE t.receipt_id=m.id AND t.outcome='unknown') THEN 'unknown'
@@ -277,13 +278,15 @@ impl StatisticsStore for Repository {
             .bind(&data.filter.grain)
             .bind(f.issues)
             .fetch_all(&mut *tx)
+            .statistics_stage("details")
             .await?
             .into_iter()
             .map(decode)
             .collect::<Result<_>>()?;
         let has_more = items.len() > 30;
         items.truncate(30);
-        tx.commit().await?;
+        tx.commit().statistics_stage("commit").await?;
+        connection.release();
         Ok(DetailPage {
             items,
             has_more,
@@ -291,8 +294,9 @@ impl StatisticsStore for Repository {
         })
     }
     async fn export(&self, actor: &Actor, id: Uuid) -> Result<Export> {
-        let _permit = QUERIES.try_acquire().map_err(|_| Error::Unavailable)?;
-        let mut tx = begin(&self.0, actor).await?;
+        let _permit = permit().await?;
+        let mut connection = ManagedConnection::acquire(&self.0).await?;
+        let mut tx = begin(&mut connection, actor).await?;
         let data = load(&mut tx, actor, id).await?;
         let mut content = String::from("\u{feff}");
         let mut rows = 0;
@@ -401,15 +405,17 @@ impl StatisticsStore for Repository {
                 b.targets.pending.clone(),
             ]);
         }
-        crate::audit::south::adapter::postgres::record(
+        crate::audit::south::adapter::postgres::record_raw(
             &mut tx,
             actor,
             "message_statistics.export",
             id,
             json!({"filter":data.filter,"row_count":rows,"metric_version":METRIC_VERSION}),
         )
+        .statistics_stage("audit")
         .await?;
-        tx.commit().await?;
+        tx.commit().statistics_stage("commit").await?;
+        connection.release();
         Ok(Export {
             filename: format!(
                 "message-statistics-{}.csv",

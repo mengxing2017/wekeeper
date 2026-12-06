@@ -9,6 +9,16 @@ pub async fn record(
     object: Uuid,
     detail: Value,
 ) -> Result<()> {
+    record_raw(tx, a, action, object, detail).await?;
+    Ok(())
+}
+pub(crate) async fn record_raw(
+    tx: &mut PgConnection,
+    a: &Actor,
+    action: &str,
+    object: Uuid,
+    detail: Value,
+) -> std::result::Result<(), sqlx::Error> {
     sqlx::query("INSERT INTO audit_events(id,actor_id,action,object_id,detail,request_id) VALUES($1,$2,$3,$4,$5,$6)").bind(Uuid::now_v7()).bind(a.id).bind(action).bind(object).bind(detail).bind(&a.request_id).execute(tx).await?;
     Ok(())
 }

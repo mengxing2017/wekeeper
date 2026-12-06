@@ -141,6 +141,11 @@ impl IntoResponse for Error {
                 "unavailable",
                 "平台能力暂不可用或尚未配置".into(),
             ),
+            Self::StatisticsTimeout => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "statistics_timeout",
+                "统计查询超时，请稍后重试".into(),
+            ),
             Self::Database(e) => {
                 tracing::error!(error=%e,"database operation failed");
                 (

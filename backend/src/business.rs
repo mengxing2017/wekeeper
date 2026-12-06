@@ -11,6 +11,7 @@ pub enum Error {
     Policy(&'static str),
     Invalid(String),
     Unavailable,
+    StatisticsTimeout,
     Upstream(i64),
     Database(String),
 }

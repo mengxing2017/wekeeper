@@ -3,14 +3,45 @@ use crate::{
     integrations::{domain::directory::*, south::port::DirectoryStore},
 };
 use serde_json::{Value, json};
-use sqlx::{PgPool, Row};
+use sqlx::{Connection, PgPool, Row};
 use uuid::Uuid;
 #[derive(Clone)]
 pub struct Repository(pub PgPool);
 impl DirectoryStore for Repository {
     async fn configure(&self, corp: &str, scope: &str) -> Result<i64> {
-        sqlx::query("INSERT INTO wecom_directory_state(singleton,corp_id,credential_scope) VALUES(TRUE,$1,$2) ON CONFLICT DO NOTHING").bind(corp).bind(scope).execute(&self.0).await?;
-        let row = sqlx::query("SELECT corp_id,credential_scope,credential_generation FROM wecom_directory_state WHERE singleton").fetch_one(&self.0).await?;
+        let initialize = sqlx::query("INSERT INTO wecom_directory_state(singleton,corp_id,credential_scope) VALUES(TRUE,$1,$2) ON CONFLICT DO NOTHING").bind(corp).bind(scope);
+        let read = sqlx::query(
+            "SELECT corp_id,credential_scope,credential_generation FROM wecom_directory_state WHERE singleton",
+        );
+        let row = if crate::message_statistics::execution::Context::current().is_some() {
+            use crate::message_statistics::south::adapter::postgres::{
+                connection::ManagedConnection,
+                diagnostics::{StatisticsQuery, configure_limits},
+            };
+            let mut connection = ManagedConnection::acquire(&self.0).await?;
+            let mut transaction = connection
+                .begin()
+                .statistics_stage("authenticate_directory_begin")
+                .await?;
+            configure_limits(&mut transaction, "authenticate_directory_limits").await?;
+            initialize
+                .execute(&mut *transaction)
+                .statistics_stage("authenticate_directory_initialize")
+                .await?;
+            let row = read
+                .fetch_one(&mut *transaction)
+                .statistics_stage("authenticate_directory_read")
+                .await?;
+            transaction
+                .commit()
+                .statistics_stage("authenticate_directory_commit")
+                .await?;
+            connection.release();
+            row
+        } else {
+            initialize.execute(&self.0).await?;
+            read.fetch_one(&self.0).await?
+        };
         if row.get::<String, _>("corp_id") != corp {
             return Err(Error::Invalid(
                 "企业配置与已有通讯录不一致，禁止混用身份".into(),

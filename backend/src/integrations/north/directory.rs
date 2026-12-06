@@ -266,5 +266,6 @@ pub(crate) fn error_code(error: &Error) -> &'static str {
         Error::Invalid(_) => "invalid_configuration_or_input",
         Error::Unavailable | Error::Upstream(_) => "upstream_unavailable",
         Error::Database(_) => "database_error",
+        Error::StatisticsTimeout => "statistics_timeout",
     }
 }
