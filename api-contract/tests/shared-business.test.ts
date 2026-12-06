@@ -60,6 +60,15 @@ it('dispatch feedback exposes the authorized pool and automatic assignment histo
  expect(snapshot.assignments[0].to_device_name).toBe('手机 B')
 })
 
+it('final failure snapshots preserve early termination through the client',async()=>{
+ const {default:fixture}=await import('../fixtures/shared-dispatch-final-failures.json')
+ const client=createClient(async()=>({status:200,headers:{'content-type':'application/vnd.api+json'},body:{data:{type:'mobile-tasks',id:'task',attributes:{items:[{dispatch:fixture}]}}}}))
+ const task=await createSharedSendV2Client(client).task('task')
+ expect(task.items![0].dispatch).toEqual(fixture)
+ expect(task.items![0].dispatch.completed_rounds).toBe(0)
+ expect(task.items![0].dispatch.next_retry_at).toBeNull()
+})
+
 it('task lists expose canonical outcomes without loading individual task details',async()=>{
  const {default:cases}=await import('../fixtures/shared-task-status.json')
  const tasks=cases.map(c=>({id:c.name,intent_id:'intent',revision:1,stopped:c.stopped,created_at:'2026-11-08',status:c.status}))
