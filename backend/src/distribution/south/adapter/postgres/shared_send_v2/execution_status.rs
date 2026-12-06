@@ -84,10 +84,19 @@ pub(super) async fn assess(
             .as_ref()
             .is_some_and(|d| d["state"] == "dispatch_failed")
         {
+            let code = dispatch
+                .as_ref()
+                .and_then(|dispatch| dispatch["reason"].as_str())
+                .unwrap_or("dispatch_round_limit_exceeded");
             add(
                 &mut conditions,
-                "dispatch_round_limit_exceeded",
-                "任务下发失败：候选手机已遍历3轮，已停止自动下发；历史未知结果仍可补报",
+                code,
+                &format!(
+                    "任务下发失败：{}；历史结果仍可补报",
+                    crate::distribution::domain::shared_mobile::dispatch_records::reason_label(
+                        code
+                    )
+                ),
                 "admin",
                 false,
                 device,

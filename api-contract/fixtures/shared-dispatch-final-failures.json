@@ -1,0 +1,14 @@
+{
+  "item_id": "00000000-0000-4000-8000-000000000001",
+  "state": "dispatch_failed",
+  "reason": "authorized_candidates_failed",
+  "revision": 3,
+  "next_retry_at": null,
+  "updated_at": "2026-12-06T10:00:00Z",
+  "last_failed_attempt_id": "00000000-0000-4000-8000-000000000002",
+  "candidates": [],
+  "assignments": [],
+  "max_rounds": 3,
+  "completed_rounds": 0,
+  "finished_at": "2026-12-06T10:00:00Z"
+}

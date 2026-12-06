@@ -261,11 +261,21 @@ pub(super) async fn write(tx: &mut Tx<'_>, a: &Actor, command: TaskCommand) -> R
                     !crate::distribution::domain::shared_mobile::execution::dispatch_terminal(
                         budget["state"].as_str().unwrap_or(""),
                     ),
-                    "dispatch_round_limit_exceeded",
+                    if budget["reason"] == "authorized_candidates_failed" {
+                        "authorized_candidates_failed"
+                    } else {
+                        "dispatch_round_limit_exceeded"
+                    },
                 )?;
             }
             validate_risk(tx, &old["plan"]).await?;
             let target = uid(&old, "target_id")?;
+            require(
+                !candidate_results::failures(tx, uid(&old, "item_id")?)
+                    .await?
+                    .contains_key(&input.device_id),
+                "candidate_execution_finished",
+            )?;
             let mut plan = candidates(tx, target)
                 .await?
                 .into_iter()

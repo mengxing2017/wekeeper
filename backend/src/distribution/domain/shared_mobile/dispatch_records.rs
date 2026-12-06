@@ -87,6 +87,8 @@ pub fn reason_label(code: &str) -> &str {
         "channel_content_invalid" => "正文不符合手机通道限制",
         "plan_dependency_changed" => "冻结的目标或手机绑定依据已变化",
         "dispatch_round_limit_exceeded" => "已耗尽三轮自动调度预算",
+        "authorized_candidates_failed" => "授权候选均已回报最终失败，已停止自动下发",
+        "candidate_execution_finished" => "该手机已回报本目标最终失败，不再自动下发",
         "business_scheme_wait" => "等待当前业务单位方案、时段或总量额度",
         "quota_wait" => "等待当前单位候选手机额度",
         "resource_budget_unavailable" => "候选绑定累计额度不足或有效期已结束",

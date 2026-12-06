@@ -108,6 +108,7 @@ pub(super) async fn grant(tx: &mut Tx<'_>, c: &Credential, v: GrantRequest) -> R
     let allowed_attempts = &v.eligible_attempt_ids;
     let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(a)||jsonb_build_object('plan',p.plan,'plan_digest',p.digest,'content_digest',p.content_digest,'task_id',t.id,'target_id',i.target_id,'confirmed_until',t.confirmed_until,'authorization_kind',t.authorization_kind) FROM mobile_v9_attempts a JOIN mobile_v9_plans p ON p.id=a.plan_id JOIN mobile_v9_task_items i ON i.id=a.item_id JOIN mobile_v9_tasks t ON t.id=i.task_id WHERE NOT EXISTS(SELECT 1 FROM mobile_v9_dispatch_state ds WHERE ds.item_id=a.item_id AND ds.state IN ('waiting_resources','completed','stopped','confirmation_expired','dispatch_failed')) AND p.device_id=$1 AND a.id=ANY($2) AND a.current AND a.state='queued' AND a.not_before<=clock_timestamp() AND NOT t.stopped AND t.confirmed_until>clock_timestamp() AND t.next_eligible_at<=clock_timestamp() ORDER BY t.created_at,i.position FOR UPDATE OF a,t").bind(c.device_id).bind(allowed_attempts).fetch_all(&mut **tx).await?;
     let mut rejected = false;
+    let mut rejection_reason = "plan_dependency_changed";
     for row in rows {
         // Completion facts are authoritative even before the next projection scan.
         let already_sent:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mobile_v9_attempts a LEFT JOIN mobile_execution_grants g ON g.attempt_id=a.id WHERE a.item_id=$1 AND (a.state IN ('observed_sent','manually_confirmed_sent') OR g.result_body->>'outcome'='observed_sent'))").bind(uid(&row,"item_id")?).fetch_one(&mut **tx).await?;
@@ -115,6 +116,16 @@ pub(super) async fn grant(tx: &mut Tx<'_>, c: &Credential, v: GrantRequest) -> R
             continue;
         }
         let aid = uid(&row, "id")?;
+        if let Some(failure) = candidate_results::failures(tx, uid(&row, "item_id")?)
+            .await?
+            .get(&c.device_id)
+        {
+            candidate_results::record(tx, uid(&row, "item_id")?, failure).await?;
+            reject_attempt(tx, aid, "candidate_execution_finished").await?;
+            rejected = true;
+            rejection_reason = "candidate_execution_finished";
+            continue;
+        }
         sqlx::query("UPDATE mobile_delivery_exchanges SET intake_id=(SELECT id FROM mobile_dispatch_intakes WHERE item_id=$1),attempt_id=$2 WHERE id=nullif(current_setting('wekeeper.mobile_exchange',true),'')::uuid").bind(uid(&row,"item_id")?).bind(aid).execute(&mut **tx).await?;
 
         let authorization = if row["authorization_kind"] == "source_route" {
@@ -197,7 +208,7 @@ pub(super) async fn grant(tx: &mut Tx<'_>, c: &Credential, v: GrantRequest) -> R
         return Ok(envelope);
     }
     Ok(
-        json!({"id":c.device_id,"state":if rejected {"rejected"} else {"idle"},"reason":if rejected {json!("plan_dependency_changed")} else {Value::Null}}),
+        json!({"id":c.device_id,"state":if rejected {"rejected"} else {"idle"},"reason":if rejected {json!(rejection_reason)} else {Value::Null}}),
     )
 }
 fn dependency_rejection(device: Uuid) -> Value {

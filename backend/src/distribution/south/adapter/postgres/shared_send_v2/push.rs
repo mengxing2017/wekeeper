@@ -49,6 +49,7 @@ pub(super) async fn prepare(tx: &mut Tx<'_>, attempt: Uuid) -> Result<Option<&'s
         return Ok(Some(match value["reason"].as_str() {
             Some("device_busy") => "device_busy",
             Some("plan_dependency_changed") => "plan_dependency_changed",
+            Some("candidate_execution_finished") => "candidate_execution_finished",
             _ => "delivery_conditions_unmet",
         }));
     }

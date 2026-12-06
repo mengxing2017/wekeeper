@@ -132,6 +132,21 @@ pub fn replacement_reason(
 mod tests {
     use super::*;
     #[test]
+    fn only_explicit_final_failures_close_the_target_candidate() {
+        for outcome in ["not_called", "failed"] {
+            assert!(closes_candidate(outcome));
+        }
+        for outcome in [
+            "unknown",
+            "observed_sent",
+            "inspection_failed",
+            "",
+            "pending",
+        ] {
+            assert!(!closes_candidate(outcome));
+        }
+    }
+    #[test]
     fn three_complete_rounds_are_terminal() {
         assert!(!round_exhausted(0));
         assert!(!round_exhausted(1));
@@ -159,6 +174,10 @@ mod tests {
 }
 
 pub const MAX_DISPATCH_ROUNDS: i32 = 3;
+
+pub fn closes_candidate(outcome: &str) -> bool {
+    matches!(outcome, "not_called" | "failed")
+}
 
 pub fn dispatch_terminal(state: &str) -> bool {
     matches!(

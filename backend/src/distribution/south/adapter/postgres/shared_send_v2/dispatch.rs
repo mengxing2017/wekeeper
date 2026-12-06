@@ -144,7 +144,7 @@ async fn reconcile_inner(tx: &mut Tx<'_>, item: Uuid) -> Result<()> {
         )
         .await;
     }
-    let sent:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mobile_v9_attempts WHERE item_id=$1 AND state IN ('observed_sent','manually_confirmed_sent'))").bind(item).fetch_one(&mut **tx).await?;
+    let sent:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mobile_v9_attempts a LEFT JOIN mobile_execution_grants g ON g.attempt_id=a.id WHERE a.item_id=$1 AND (a.state IN ('observed_sent','manually_confirmed_sent') OR g.result_body->>'outcome'='observed_sent'))").bind(item).fetch_one(&mut **tx).await?;
     if sent {
         sqlx::query("UPDATE mobile_execution_grants g SET state='superseded' FROM mobile_v9_attempts a WHERE a.item_id=$1 AND g.attempt_id=a.id AND g.state='active'").bind(item).execute(&mut **tx).await?;
         return status(tx, item, "completed", "result_recorded").await;
@@ -155,7 +155,15 @@ async fn reconcile_inner(tx: &mut Tx<'_>, item: Uuid) -> Result<()> {
     .bind(aid)
     .fetch_one(&mut **tx)
     .await?;
-    if row["eligible"] != true && !issued {
+    let failures = candidate_results::failures(tx, item).await?;
+    let current_closed = failures.contains_key(&uid(&row["plan"], "device_id")?);
+    let approved = row["candidates"].as_array().ok_or(Error::Conflict)?;
+    for candidate in approved {
+        if let Some(failure) = failures.get(&uid(candidate, "device_id")?) {
+            candidate_results::record(tx, item, failure).await?;
+        }
+    }
+    if row["eligible"] != true && !issued && !current_closed {
         sqlx::query("UPDATE mobile_v9_dispatch_state SET assigned_at=NULL,round_started_at=NULL WHERE item_id=$1")
             .bind(item)
             .execute(&mut **tx)
@@ -165,6 +173,7 @@ async fn reconcile_inner(tx: &mut Tx<'_>, item: Uuid) -> Result<()> {
     sqlx::query("UPDATE mobile_v9_dispatch_state SET assigned_at=coalesce(assigned_at,clock_timestamp()),round_started_at=coalesce(round_started_at,clock_timestamp()) WHERE item_id=$1").bind(item).execute(&mut **tx).await?;
     let grant:Option<Value>=sqlx::query_scalar("SELECT (to_jsonb(g)-'envelope')||jsonb_build_object('deadline_reached',CASE WHEN accepted_at IS NULL AND result_id IS NULL THEN receipt_deadline_at ELSE result_deadline_at END<=clock_timestamp()) FROM mobile_execution_grants g WHERE attempt_id=$1").bind(aid).fetch_optional(&mut **tx).await?;
     if grant.is_none()
+        && !current_closed
         && device::business_wait(
             tx,
             uid(&row["plan"], "device_id")?,
@@ -216,6 +225,9 @@ async fn reconcile_inner(tx: &mut Tx<'_>, item: Uuid) -> Result<()> {
             .as_ref()
             .is_some_and(|g| g["deadline_reached"] == true),
     );
+    if grant.is_none() && current_closed {
+        reason = Some("candidate_execution_finished");
+    }
     if reason == Some("result_timeout")
         && grant
             .as_ref()
@@ -346,7 +358,36 @@ async fn reconcile_inner(tx: &mut Tx<'_>, item: Uuid) -> Result<()> {
         }
     }
     let choices = tasks::raw_candidates(tx, uid(&row, "target_id")?).await?;
-    let approved = row["candidates"].as_array().ok_or(Error::Conflict)?;
+    if !approved.is_empty()
+        && approved.iter().all(|candidate| {
+            candidate["device_id"]
+                .as_str()
+                .and_then(|device| device.parse::<Uuid>().ok())
+                .is_some_and(|device| failures.contains_key(&device))
+        })
+    {
+        let failure = failures
+            .get(&uid(&row["plan"], "device_id")?)
+            .ok_or(Error::Conflict)?;
+        sqlx::query(
+            "UPDATE mobile_v9_dispatch_state SET last_failed_attempt_id=$2 WHERE item_id=$1",
+        )
+        .bind(item)
+        .bind(failure.attempt_id)
+        .execute(&mut **tx)
+        .await?;
+        event(
+            tx,
+            item,
+            &row,
+            "dispatch_failed",
+            None,
+            "authorized_candidates_failed",
+        )
+        .await?;
+        tracing::warn!(%item, completed_rounds=row["completed_rounds"].as_i64(), decision="authorized_candidates_failed", "all authorized candidates returned final failures");
+        return status(tx, item, "dispatch_failed", "authorized_candidates_failed").await;
+    }
     let start = row["candidate_cursor"].as_u64().ok_or(Error::Conflict)? as usize;
     let origin = row["round_origin"].as_u64().ok_or(Error::Conflict)? as usize;
     let designated_unknown:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mobile_dispatch_intakes i JOIN receiving_dispatch_deliveries d ON d.id=i.delivery_id WHERE i.item_id=$1 AND d.device_id IS NOT NULL) AND EXISTS(SELECT 1 FROM mobile_v9_attempts a JOIN mobile_execution_grants g ON g.attempt_id=a.id WHERE a.item_id=$1 AND a.state NOT IN ('verified_not_sent','failed_before_call','observed_sent','manually_confirmed_sent') AND (g.result_id IS NULL OR g.result_body->>'outcome'='unknown'))")
@@ -367,6 +408,9 @@ async fn reconcile_inner(tx: &mut Tx<'_>, item: Uuid) -> Result<()> {
         }
         let index = (origin + offset) % approved.len();
         let snapshot = &approved[index];
+        if failures.contains_key(&uid(snapshot, "device_id")?) {
+            continue;
+        }
         event(
             tx,
             item,
@@ -547,6 +591,12 @@ pub(super) async fn replace(
     source: &str,
     reason: &str,
 ) -> Result<Uuid> {
+    require(
+        !candidate_results::failures(tx, uid(old, "item_id")?)
+            .await?
+            .contains_key(&uid(candidate, "device_id")?),
+        "candidate_execution_finished",
+    )?;
     let aid = Uuid::now_v7();
     let pid = Uuid::now_v7();
     let mut plan = candidate.clone();

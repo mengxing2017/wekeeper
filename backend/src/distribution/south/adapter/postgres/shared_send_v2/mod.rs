@@ -13,6 +13,7 @@ type Tx<'a> = Transaction<'a, Postgres>;
 #[derive(Clone)]
 pub struct Repository(pub PgPool);
 mod business_scheme;
+mod candidate_results;
 mod device;
 mod diagnostics;
 mod dispatch;

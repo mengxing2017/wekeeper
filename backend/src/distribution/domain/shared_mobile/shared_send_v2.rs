@@ -504,6 +504,18 @@ mod dispatch_failure_contract_tests {
     use super::*;
     use serde_json::json;
     #[test]
+    fn final_failures_end_dispatch_before_three_rounds() {
+        let value: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../api-contract/fixtures/shared-dispatch-final-failures.json"
+        )))
+        .unwrap();
+        let snapshot: DispatchSnapshot = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(snapshot.completed_rounds, 0);
+        assert!(snapshot.next_retry_at.is_none());
+        assert_eq!(serde_json::to_value(snapshot).unwrap(), value);
+    }
+    #[test]
     fn failed_dispatch_has_no_retry_time_and_preserves_budget() {
         let mut value: Value = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
