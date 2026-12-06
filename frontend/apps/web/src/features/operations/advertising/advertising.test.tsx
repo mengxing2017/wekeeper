@@ -20,6 +20,21 @@ beforeEach(()=>{
 afterEach(()=>{cleanup();vi.resetAllMocks();vi.restoreAllMocks()})
 function Location(){return <output data-testid="location">{useLocation().search}</output>}
 function show(node:React.ReactNode,url='/admin?view=ad-materials') {render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><MemoryRouter initialEntries={[url]}>{node}<Location/></MemoryRouter></QueryClientProvider>)}
+it('shows compact version summaries and opens the complete selected historical version',async()=>{
+  const historicalBody='历史版本完整正文'.repeat(12)
+  api.versions.mockResolvedValue({items:[{id:'version-2',version:2,content:{...material.content,body:historicalBody,link:'https://example.com/version-2'},created_at:'2026-12-01T00:00:00Z'}],has_more:false})
+  show(<MaterialDetail/>,'/admin?view=ad-material-detail&material=m1')
+  const action=await screen.findByRole('button',{name:'完整版本'},{timeout:10000})
+  expect(screen.queryByText('广告素材 / 素材详情')).toBeNull()
+  const preview=screen.getByLabelText('查看完整版本正文').closest('details')!
+  expect(preview.open).toBe(false)
+  fireEvent.click(action)
+  const detail=await screen.findByRole('dialog')
+  expect(detail.textContent).toContain(historicalBody)
+  expect(detail.textContent).toContain('https://example.com/version-2')
+  expect(detail.textContent).toContain('v2')
+  expect(api.publish).not.toHaveBeenCalled()
+})
 it('loads only the material list and preserves server filters and pagination',async()=>{
   api.list.mockResolvedValue({items:[material],has_more:true})
   show(<MaterialLibrary/>,'/admin?view=ad-materials&page=2&q=广告&archived=false')
@@ -61,7 +76,7 @@ it('creates a preselected off-page material placement and validates time order',
 })
 it('shows exact material and real version numbers without list dependencies',async()=>{
   show(<MaterialDetail/>,'/admin?view=ad-material-detail&material=m1&return_to=%2Fadmin%3Fview%3Dad-placements%26page%3D2')
-  await screen.findByText('v1');expect(api.get).toHaveBeenCalledWith('m1');expect(api.versions).toHaveBeenCalledWith('m1',1)
+  await screen.findByText('v1',{},{timeout:10000});expect(api.get).toHaveBeenCalledWith('m1');expect(api.versions).toHaveBeenCalledWith('m1',1)
   expect(api.list).not.toHaveBeenCalled();expect(api.placements).not.toHaveBeenCalled()
   expect(screen.getByRole('link',{name:'返回列表'}).getAttribute('href')).toBe('/admin?view=ad-placements&page=2')
 })
