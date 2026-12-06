@@ -1,0 +1,108 @@
+.efficient-page {
+  min-width: 0;
+}
+.efficient-page .page-stack {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.efficient-page .page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.efficient-page .page-actions > small {
+  margin-left: auto;
+  color: var(--color-text-secondary);
+}
+.efficient-page .detail-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr);
+  gap: 16px;
+  align-items: start;
+  min-width: 0;
+}
+.efficient-page .detail-grid > *,
+.efficient-page .filter-grid > *,
+.efficient-page .form-grid > * {
+  min-width: 0;
+}
+.efficient-page .filter-grid,
+.efficient-page .form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 12px;
+  align-items: start;
+  width: 100%;
+}
+.efficient-page .form-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.efficient-page .full-row {
+  grid-column: 1 / -1;
+}
+.efficient-page .filter-grid .ant-select,
+.efficient-page .form-grid .ant-select,
+.efficient-page .form-grid .ant-input-number {
+  width: 100%;
+  min-width: 0;
+}
+.efficient-page .filter-grid > label,
+.efficient-page .form-grid > label {
+  display: grid;
+  gap: 6px;
+  color: var(--color-text-secondary);
+}
+.efficient-page .evidence-disclosure {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.efficient-page .evidence-disclosure > summary {
+  cursor: pointer;
+  color: var(--color-accent);
+}
+.efficient-page .evidence-disclosure[open] > summary {
+  margin-bottom: 12px;
+}
+.efficient-page .evidence-disclosure > pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.efficient-page .ant-descriptions-item-content {
+  overflow-wrap: anywhere;
+}
+.efficient-page .ant-table-wrapper,
+.efficient-page .ant-tabs {
+  min-width: 0;
+  max-width: 100%;
+}
+.efficient-page .ant-table-cell {
+  overflow-wrap: anywhere;
+}
+.efficient-page .ant-table-cell .page-stack {
+  gap: 8px;
+}
+.efficient-page .message-preview {
+  margin: 0;
+  max-height: 260px;
+  overflow: auto;
+}
+.efficient-page .page-stack > p,
+.efficient-page .page-actions > p {
+  margin-bottom: 0;
+}
+@media (max-width: 1199px) {
+  .efficient-page .detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 767px) {
+  .efficient-page .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .efficient-page .page-actions > small {
+    width: 100%;
+    margin-left: 0;
+  }
+}
