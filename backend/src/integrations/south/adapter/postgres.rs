@@ -37,26 +37,52 @@ impl Repository {
         F: FnOnce() -> Fut,
         Fut: std::future::Future<Output = Result<(String, i64)>>,
     {
+        if let Some(value) = sqlx::query_scalar(
+            "SELECT value FROM platform_cache WHERE key=$1 AND expires_at>clock_timestamp()",
+        )
+        .bind(key)
+        .fetch_optional(&self.0)
+        .await?
+        {
+            return Ok(value);
+        }
         let mut tx = self.0.begin().await?;
-        sqlx::query("DELETE FROM platform_cache WHERE expires_at<=now()")
+        sqlx::query("SET LOCAL lock_timeout = '10s'")
             .execute(&mut *tx)
             .await?;
         sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
             .bind(key)
             .execute(&mut *tx)
             .await?;
-        if let Some(value) =
-            sqlx::query_scalar("SELECT value FROM platform_cache WHERE key=$1 AND expires_at>now()")
-                .bind(key)
-                .fetch_optional(&mut *tx)
-                .await?
+        if let Some(value) = sqlx::query_scalar(
+            "SELECT value FROM platform_cache WHERE key=$1 AND expires_at>clock_timestamp()",
+        )
+        .bind(key)
+        .fetch_optional(&mut *tx)
+        .await?
         {
+            tx.commit().await?;
             return Ok(value);
         }
         let (value, ttl) = fetch().await?;
-        sqlx::query("INSERT INTO platform_cache(key,value,expires_at) VALUES($1,$2,now()+$3*interval '1 second') ON CONFLICT(key) DO UPDATE SET value=excluded.value,expires_at=excluded.expires_at").bind(key).bind(&value).bind(ttl.clamp(30,7000)).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO platform_cache(key,value,expires_at) VALUES($1,$2,clock_timestamp()+$3*interval '1 second') ON CONFLICT(key) DO UPDATE SET value=excluded.value,expires_at=excluded.expires_at").bind(key).bind(&value).bind(ttl.clamp(30,7000)).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(value)
+    }
+
+    pub async fn cleanup_expired_cache(&self) -> Result<u64> {
+        let mut tx = self.0.begin().await?;
+        sqlx::query(
+            "SELECT set_config('lock_timeout','1s',true),set_config('statement_timeout','2s',true)",
+        )
+        .execute(&mut *tx)
+        .await?;
+        let deleted = sqlx::query("WITH expired AS (SELECT key FROM platform_cache WHERE expires_at<=statement_timestamp() ORDER BY expires_at,key LIMIT 100 FOR UPDATE SKIP LOCKED) DELETE FROM platform_cache cache USING expired WHERE cache.key=expired.key")
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        tx.commit().await?;
+        Ok(deleted)
     }
 }
 

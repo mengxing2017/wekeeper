@@ -104,8 +104,6 @@ impl Repository {
         ensure(count == 1, "replay_detected")?;
         let mut tx = self.0.begin().await?;
         // Shared source ownership fences authorization control writes.
-        // Cleanup is bounded and independent of the lifetime of event identities.
-        sqlx::query("DELETE FROM source_request_nonces WHERE (key_id,nonce) IN (SELECT key_id,nonce FROM source_request_nonces WHERE expires_at<now() LIMIT 100)").execute(&mut *tx).await?;
         let p = sqlx::query("SELECT * FROM source_callers WHERE source_id=$1 FOR SHARE")
             .bind(source)
             .fetch_one(&mut *tx)
@@ -668,6 +666,21 @@ impl Repository {
             key_id: key.into(),
             secret: material,
         })
+    }
+
+    pub async fn cleanup_expired_nonces(&self) -> Result<u64> {
+        let mut tx = self.0.begin().await?;
+        sqlx::query(
+            "SELECT set_config('lock_timeout','1s',true),set_config('statement_timeout','2s',true)",
+        )
+        .execute(&mut *tx)
+        .await?;
+        let deleted = sqlx::query("WITH expired AS (SELECT key_id,nonce FROM source_request_nonces WHERE expires_at<statement_timestamp() ORDER BY expires_at,key_id,nonce LIMIT 1000 FOR UPDATE SKIP LOCKED) DELETE FROM source_request_nonces nonce USING expired WHERE nonce.key_id=expired.key_id AND nonce.nonce=expired.nonce")
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        tx.commit().await?;
+        Ok(deleted)
     }
     /// Separate operator command; never called by browser API. One delivery per key.
     pub async fn deliver(&self, key: &str, operator: &str) -> Result<String> {

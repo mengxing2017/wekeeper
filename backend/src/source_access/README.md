@@ -10,6 +10,8 @@ WeKeeper 是上游，Linjian 是下游调用方。请求均由 Linjian 发起，
 
 凭据创建后，可在业务页面详情点击“查看密钥”，反复查看、复制或下载同一密钥，无需后台命令。POST `/api/v2/admin/source-credentials/{key}/secret-reveals` 使用 `source-credential-secret-reveals` 空属性 JSON:API 文档；沿用会话、CSRF 与凭据管理权限，返回 key_id、secret，并设置 `Cache-Control: no-store`。每次成功查看记录审计，不保存 secret 到日志、审计或前端查询缓存。查看不受 `delivery_pending` 限制，不修改凭据有效期、版本或绑定。
 
+密钥查看与来源请求采用相同的来源身份共享锁顺序，并对凭据使用键共享锁：保留与凭据管理/删除的顺序，不排他锁住凭据的正常使用时间更新。过期 nonce 由 runtime 每 5 秒在独立短事务内清理，每批最多 1000 条并跳过已锁记录；鉴权和回执查询不承担垃圾清理。当前 nonce 仍在业务事务之前独立消费，失败请求也不能重用；签名有效窗口、速率记账和审计不变。
+
 仍支持具有受控主机及数据库访问权限的运维人员执行文件交付：
 
 ```bash
