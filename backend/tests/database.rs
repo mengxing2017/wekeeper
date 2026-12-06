@@ -19,6 +19,37 @@ fn embedded_migration_versions_are_unique_and_ordered() {
     }
 }
 
+#[test]
+fn unpublished_baseline_contains_only_current_business_objects() {
+    let baseline: Vec<_> = database::MIGRATOR
+        .iter()
+        .filter(|migration| migration.version <= 202612060124)
+        .collect();
+    assert_eq!(baseline.len(), 24);
+    assert_eq!(baseline.first().unwrap().version, 202612060101);
+    for migration in baseline {
+        let sql = migration.sql.to_ascii_lowercase();
+        for retired in [
+            "mobile_business_snapshot",
+            "mobile_v9_activations",
+            "mobile_v9_acceptance_runs",
+            "mobile_v9_adapter_releases",
+            "mobile_v9_flows",
+            "mobile_runtime_configuration",
+            "mobile_capability_deliveries",
+            "disable trigger",
+        ] {
+            assert!(
+                !sql.contains(retired),
+                "retired object {retired} in {}",
+                migration.description
+            );
+        }
+        assert!(!sql.contains("drop table"));
+        assert!(!sql.contains("create or replace view"));
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL; run make test-integration"]
 async fn migrations_are_repeatable_and_readiness_checks_schema() {
@@ -147,7 +178,7 @@ async fn empty_baseline_initializes_current_configuration_and_enforces_device_co
 
 #[tokio::test]
 #[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
-async fn business_chain_cleanup_applies_forward_and_preserves_current_execution_objects() {
+async fn baseline_creates_only_current_execution_objects_without_retired_tables() {
     use sqlx::Executor;
     let url = std::env::var("WEKEEPER_TEST_DATABASE_URL").expect("isolated database required");
     let base = sqlx::PgPool::connect(&url).await.unwrap();
@@ -168,21 +199,8 @@ async fn business_chain_cleanup_applies_forward_and_preserves_current_execution_
         .connect(&url)
         .await
         .unwrap();
-    // Exercise the complete pre-cleanup structure, then the new forward-only migration.
-    for migration in database::MIGRATOR.iter() {
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
-        if migration.version == 202611180224 {
-            assert!(
-                sqlx::query_scalar::<_, Option<String>>(
-                    "SELECT to_regclass('mobile_v9_invocations')::text"
-                )
-                .fetch_one(&pool)
-                .await
-                .unwrap()
-                .is_some()
-            );
-        }
-    }
+    database::migrate(&pool).await.unwrap();
+    database::migrate(&pool).await.unwrap();
     for table in [
         "mobile_v9_invocations",
         "mobile_v9_risk_guards",
