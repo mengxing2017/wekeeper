@@ -30,6 +30,7 @@ export function AppShell({
   const [signingOut, setSigningOut] = useState(false)
   const toggle = useRef<HTMLButtonElement>(null)
   const sidebar = useRef<HTMLElement>(null)
+  const selectedKey = navigation.find(item => item.key === active)?.parentKey ?? active
   const current = navigation.find((item) => item.key === active) ?? {
     domain: 'support',
     label: '分发管理',
@@ -128,9 +129,9 @@ export function AppShell({
           <Menu
             mode="inline"
             inlineCollapsed={collapsed && !open}
-            selectedKeys={[active]}
+            selectedKeys={[selectedKey]}
             defaultOpenKeys={navigationDomains.map(({ key }) => key)}
-            items={[...navigation.filter(item => item.topLevel && !item.hidden && allowedKeys.includes(item.key)).map(item => ({key:item.key,label:item.label,title:item.label,icon:<span aria-hidden="true">{item.icon}</span>,'aria-current':active === item.key ? ('page' as const) : undefined})), ...navigationDomains.flatMap(({ key: domain, label: domainLabel, icon }) => {
+            items={[...navigation.filter(item => item.topLevel && !item.hidden && allowedKeys.includes(item.key)).map(item => ({key:item.key,label:item.label,title:item.label,icon:<span aria-hidden="true">{item.icon}</span>,'aria-current':selectedKey === item.key ? ('page' as const) : undefined})), ...navigationDomains.flatMap(({ key: domain, label: domainLabel, icon }) => {
               const items = navigation.filter(
                 (item) => !item.topLevel && !item.hidden && item.domain === domain && allowedKeys.includes(item.key),
               )
@@ -145,7 +146,7 @@ export function AppShell({
                         label: item.label,
                         title: item.label,
                         icon: <span aria-hidden="true">{item.icon}</span>,
-                        'aria-current': active === item.key ? ('page' as const) : undefined,
+                        'aria-current': selectedKey === item.key ? ('page' as const) : undefined,
                       })),
                     },
                   ]

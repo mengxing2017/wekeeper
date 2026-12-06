@@ -102,7 +102,8 @@ it('loads authenticated global administrator entry', async () => {
 })
 
 it.each([
-  {old: 'advertisement-rotations', canonical: 'advertisements', title: '广告素材与投放', button: '绑定投放范围'},
+  {old: 'advertisement-rotations', canonical: 'ad-materials', title: '广告素材库', button: '新增素材'},
+  {old: 'advertisements', canonical: 'ad-materials', title: '广告素材库', button: '新增素材'},
 ])('replaces legacy $old before rendering, including browser history and navigation state', async ({old, canonical, title, button}) => {
   const requests: string[] = []
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {

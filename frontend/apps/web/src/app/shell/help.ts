@@ -2,7 +2,9 @@
 export const pageHelp: Record<string, string> = {
   'statistics-overview': 'operator/message-statistics',
   'source-credentials': 'operator/source-access',
-  advertisements: 'operator/source-access',
+  'ad-materials': 'operator/source-access',
+  'ad-placements': 'operator/source-access',
+  'ad-material-detail': 'operator/source-access',
   'keyword-rules': 'operator/source-access',
   'source-automation-tasks': 'operator/source-access',
   'source-receipts': 'operator/source-access',

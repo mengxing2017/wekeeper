@@ -25,13 +25,13 @@ Object.defineProperty(window, 'matchMedia', {
   }),
 })
 afterEach(cleanup)
-function show(platformAdmin = true) {
+function show(platformAdmin = true, active = 'groups') {
   const onNavigate = vi.fn()
   const onLogout = vi.fn().mockResolvedValue(undefined)
   render(
     <MemoryRouter>
       <AppShell
-        active="groups"
+        active={active}
         onNavigate={onNavigate}
         username="测试运营"
         platformAdmin={platformAdmin}
@@ -57,6 +57,11 @@ it('shows role-appropriate navigation and routes business selections', () => {
   expect(screen.getByRole('menuitem', { name: '手机设备' })).toBeTruthy()
   expect(screen.getByRole('menuitem', { name: '发送账号' })).toBeTruthy()
 })
+it('keeps material details under the material library without another visible entry',()=>{
+ show(true,'ad-material-detail')
+ expect(screen.getByRole('menuitem',{name:'广告素材库'}).getAttribute('aria-current')).toBe('page')
+ expect(screen.queryByRole('menuitem',{name:'素材详情'})).toBeNull()
+})
 it('provides platform management and logout for an administrator', async () => {
   const { onLogout, onNavigate } = show(true)
   expect(screen.getByRole('menuitem', { name: '手机设备' })).toBeTruthy()
@@ -65,7 +70,7 @@ it('provides platform management and logout for an administrator', async () => {
   const callers = screen.getByRole('menuitem', { name: '调用方凭据' })
   expect(callers.closest('.ant-menu-submenu')?.textContent).toContain('消息接收管理')
   expect(callers.closest('.ant-menu-submenu')?.textContent).not.toContain('系统管理')
-  for (const [name, key] of [['路由执行配置', 'source-route-configurations'], ['广告素材与投放', 'advertisements'], ['收件与回执', 'source-receipts'], ['敏感词拦截', 'keyword-rules']]) {
+  for (const [name, key] of [['路由执行配置', 'source-route-configurations'], ['广告素材库', 'ad-materials'], ['广告投放配置', 'ad-placements'], ['收件与回执', 'source-receipts'], ['敏感词拦截', 'keyword-rules']]) {
     const entry = screen.getByRole('menuitem', { name })
     expect(entry.closest('.ant-menu-submenu')?.textContent).toContain('消息接收管理')
     fireEvent.click(entry)

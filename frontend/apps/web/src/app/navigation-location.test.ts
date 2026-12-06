@@ -12,3 +12,6 @@ it('routes old mobile addresses to a list or the exact task without dropping par
  expect(result?.get('task')).toBe('one')
  expect(result?.get('manual_search')).toBe('notice')
 })
+it('normalizes both historical advertising entries to the material library',()=>{
+ for(const view of ['advertisements','advertisement-rotations'])expect(canonicalNavigation(new URLSearchParams({view}))?.get('view')).toBe('ad-materials')
+})
