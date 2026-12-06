@@ -40,6 +40,23 @@ Web 分发业务统一检查全局系统管理员权限及账号启用状态。�
 
 以上均是读模型变化，不修改手机执行包、控制协议或候选调度；读取继续核验身份、账号启用和全局系统管理员权限，不引入工作空间或单位权限分区。
 
+## 广告素材与投放列表
+
+两个管理对象使用独立页面和原资源接口，不增加工作空间或审批：
+
+| 接口 | 查询 | 响应属性 |
+| --- | --- | --- |
+| `GET /api/v2/admin/ad-materials` | `page[number]`、`page[size]`、`q`、`archived` | `items`、`has_more`；行包括素材原字段和 `placement_count` |
+| `GET /api/v2/admin/ad-placements` | 分页及 `material_id`、`scope_kind`、`platform_id`、`unit_id`、`enabled`、`eligibility` | `items`、`has_more`、`observed_at`；行包括配置原字段和 `material_summary`、`scope_label`、`eligibility` |
+
+分页默认 30、最大 100，页码范围 1～100000；服务端先筛选再分页，按 ID 确定排序。`q` 最多 200 个 Unicode 标量，去掉首尾空白后按名称或正文进行不区分大小写的字面子串匹配，不解释 SQL 通配符。`placement_count` 包含所有关联配置（包括停用与到期），不是实际投放或发送数。单条素材读取仍返回原素材视图；版本历史继续独立分页。
+
+范围类型为 `unit|platform|global`；查询单位必须同时提供其所属平台，后端拒绝跨平台组合。`material_summary` 为当前素材名称、归档状态与 `content_version`，不依赖前端素材列表页；范围名称来自既有目录，平台没有可用名称时保留 ID，不丢历史配置。
+
+`eligibility` 按优先顺序为 `material_archived|disabled|scheduled|expired|eligible`，分别表示素材归档、开关停用、尚未生效、已到期、满足时间与素材条件。以单次捕获的 `observed_at` 执行投影与筛选：`valid_from <= observed_at` 且 `valid_until == null || observed_at < valid_until`。`eligible` 不代表被选中、发送或送达。页面每 30 秒及重新聚焦时刷新。
+
+查询继续校验身份、账号启用与系统管理员权限。新建、发布新版本、归档、创建配置和修订启停沿用原写接口。共享列表夹具 `api-contract/fixtures/advertising-management.json` 由 Rust 序列化测试和 TS client 测试共同验证；广告选择、轮询及最终正文冻结不变。
+
 ## 业务预览、发布及范围办理
 
 模板、官方成员范围和限额使用短期预览及一次确认；摘要绑定操作者、动作与依赖，确认重验真实权限和修订，响应丢失重试复用结果。业务申请与支持答复留在产品内；安装凭据、检查外部权限、交付和发布仍使用开发/运维工具。
