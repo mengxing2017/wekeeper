@@ -48,3 +48,4 @@ report/
 
 /docs/.vitepress/caddy/
 .scratch/
+.commandcode/
