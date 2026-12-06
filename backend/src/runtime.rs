@@ -220,9 +220,26 @@ async fn serve_inner(
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         }
     });
+    let maintenance_pool = application.pool.clone();
+    let maintenance_worker = tokio::spawn(async move {
+        let cache =
+            crate::integrations::south::adapter::postgres::Repository(maintenance_pool.clone());
+        let sources = crate::source_access::south::adapter::postgres::Repository(maintenance_pool);
+        loop {
+            if let Err(error) = cache.cleanup_expired_cache().await {
+                tracing::warn!(%error, "expired cache cleanup will retry");
+            }
+            if let Err(error) = sources.cleanup_expired_nonces().await {
+                tracing::warn!(error=?error, "expired source nonce cleanup will retry");
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        }
+    });
     let result = axum::serve(listener, http::app_router(application))
         .with_graceful_shutdown(shutdown_signal())
         .await;
+    maintenance_worker.abort();
+    let _ = maintenance_worker.await;
     handoff_worker.abort();
     let _ = handoff_worker.await;
     message_worker.abort();
