@@ -125,6 +125,15 @@ it('shows query failure without treating it as zero messages', async () => {
   expect(screen.getByRole('button', { name: '刷新统计' })).toBeTruthy()
 })
 
+it('shows a statistics timeout without returning zero counts or automatically retrying', async () => {
+  vi.mocked(messageStatistics.create).mockRejectedValue(new Error('统计查询超时，请稍后重试'))
+  show()
+  expect(await screen.findByText('统计查询失败：统计查询超时，请稍后重试')).toBeTruthy()
+  expect(screen.queryByText('应执行责任 0 项')).toBeNull()
+  expect(messageStatistics.create).toHaveBeenCalledTimes(1)
+  expect(screen.getByRole('button', { name: '刷新统计' })).toBeTruthy()
+})
+
 it('waits for a matching channel snapshot before drilling down and preserves the result identity', async () => {
   const channel = {
     id: 'mobile:wechat',
