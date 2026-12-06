@@ -17,6 +17,17 @@ it('saves unit resources without workspace, version or exclusive ownership contr
  expect(screen.queryByText('版本')).toBeNull();expect(screen.queryByText('通道工作空间')).toBeNull()
 })
 it('unit viewers cannot edit configuration or select resources',async()=>{show(false);await screen.findByText('接收一');expect(screen.queryByRole('button',{name: /^新\s*增$/})).toBeNull();expect(mocks.resources).not.toHaveBeenCalled()})
+it('shows official resources without mobile-only dispatch or candidate controls',async()=>{
+ mocks.list.mockResolvedValue({items:[{...config,device_ids:[],device_dispatch_mode:null,sender_ids:['sender-1']}]})
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><ReceivingConfigurations channel="wecom" scope="unit" admin platformAdmin/></QueryClientProvider>)
+ await screen.findByText('接收一')
+ expect(screen.getByRole('columnheader',{name:'发送账号数量'})).toBeTruthy()
+ expect(screen.queryByRole('columnheader',{name:'手机下发方式'})).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:/编\s*辑/}))
+ expect(screen.getByLabelText('发送账号')).toBeTruthy()
+ expect(screen.queryByLabelText('候选手机（按选择顺序）')).toBeNull()
+ expect(screen.getByText('自动发送授权摘要')).toBeTruthy()
+})
 it('locates an exact linked configuration even when it is not on the current list page',async()=>{
  window.history.replaceState(null,'','/admin?view=mobile-receiving-configurations&unit=unit&configuration=configuration')
  mocks.list.mockResolvedValue({items:[]})
@@ -44,6 +55,7 @@ it('关闭个人微信自动发送仍可按UUID定位同一个全局绑定页，
  const mounted=show()
  fireEvent.click(await screen.findByRole('button',{name:/编\s*辑/}))
  fireEvent.change(screen.getByLabelText('名称'),{target:{value:'保留我的配置输入'}})
+ fireEvent.click(screen.getByText('候选绑定维护与资源关联检查'))
  const link=screen.getByRole('link',{name:'维护候选绑定：个人微信 · 同名群 · 12345678-a'})
  const href=new URL(link.getAttribute('href')!,window.location.origin)
  expect(href.searchParams.get('view')).toBe('mobile-target-bindings')
@@ -62,6 +74,7 @@ it('关闭个人微信自动发送仍可按UUID定位同一个全局绑定页，
 it('快捷创建重复群须明确确认；响应不明重试使用相同UUID及确认token',async()=>{
  mocks.target.mockRejectedValueOnce(new Error('响应不明')).mockResolvedValueOnce({id:'duplicate',confirmation_required:true,duplicate_confirmation:'token'}).mockRejectedValueOnce(new Error('确认响应不明')).mockResolvedValueOnce({id:'new-target',name:'同名群',client_kind:'wecom'})
  show();fireEvent.click(await screen.findByRole('button',{name:/编\s*辑/}))
+ fireEvent.click(screen.getByText('新增接收群'))
  fireEvent.change(screen.getByLabelText('新增群名称'),{target:{value:'同名群'}})
  await waitFor(()=>expect(screen.getByRole('button',{name:/^添\s*加$/})).toHaveProperty('disabled',false))
  fireEvent.click(screen.getByRole('button',{name:/^添\s*加$/}))
@@ -86,6 +99,7 @@ it('快捷创建重复群须明确确认；响应不明重试使用相同UUID及
 it('修改快捷创建输入开启新identity，不按同名群复用UUID',async()=>{
  mocks.target.mockRejectedValue(new Error('响应不明'))
  show();fireEvent.click(await screen.findByRole('button',{name:/编\s*辑/}))
+ fireEvent.click(screen.getByText('新增接收群'))
  fireEvent.change(screen.getByLabelText('新增群名称'),{target:{value:'群一'}})
  await waitFor(()=>expect(screen.getByRole('button',{name:/^添\s*加$/})).toHaveProperty('disabled',false))
  fireEvent.click(screen.getByRole('button',{name:/^添\s*加$/}));await screen.findByText('响应不明')
