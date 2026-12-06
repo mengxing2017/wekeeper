@@ -33,20 +33,16 @@ pub(crate) async fn context_for_scope(
             continue;
         }
         let entries: Vec<k::Entry> = serde_json::from_value(row.get("entries"))?;
-        // Legacy imports retain every nonempty restriction, with deterministic normalized deduplication.
-        let mut seen = std::collections::BTreeSet::new();
+        k::validate(&entries)?;
         for entry in entries {
             if entry.enabled {
                 let normalized = k::normalize(&entry.word);
-                ensure(!normalized.trim().is_empty(), "invalid_keyword")?;
-                if seen.insert(normalized.clone()) {
-                    rules.push(k::Rule {
-                        id: digest(format!("{scope}\n{normalized}").as_bytes()),
-                        scope_id: scope.clone(),
-                        version_id: version,
-                        word: entry.word,
-                    });
-                }
+                rules.push(k::Rule {
+                    id: digest(format!("{scope}\n{normalized}").as_bytes()),
+                    scope_id: scope.clone(),
+                    version_id: version,
+                    word: entry.word,
+                });
             }
         }
     }
@@ -164,5 +160,52 @@ impl KeywordStore for KeywordRepository {
         .map_err(|_| Fault("temporarily_unavailable"))?;
         tx.commit().await?;
         Ok(value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+    async fn persisted_duplicate_keywords_are_rejected_instead_of_deduplicated() {
+        let url = std::env::var("WEKEEPER_TEST_DATABASE_URL")
+            .expect("explicit isolated test database required");
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&url)
+            .await
+            .unwrap();
+        let mut transaction = pool.begin().await.unwrap();
+        sqlx::raw_sql(
+            "CREATE TEMP TABLE keyword_scope_heads(id text,revision bigint,version_id uuid) ON COMMIT DROP;
+             CREATE TEMP TABLE keyword_rule_versions(id uuid,entries jsonb,filter_enabled boolean) ON COMMIT DROP;",
+        )
+        .execute(&mut *transaction)
+        .await
+        .unwrap();
+        let version = Uuid::now_v7();
+        sqlx::query("INSERT INTO keyword_rule_versions VALUES($1,$2,true)")
+            .bind(version)
+            .bind(json!([
+                {"word":"ＡＤ","enabled":true},
+                {"word":"ad","enabled":true}
+            ]))
+            .execute(&mut *transaction)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO keyword_scope_heads VALUES('global',1,$1)")
+            .bind(version)
+            .execute(&mut *transaction)
+            .await
+            .unwrap();
+        let error = context_for_scope(&mut transaction, Uuid::nil(), "route".into(), None)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error.0, "duplicate_keyword");
+        transaction.rollback().await.unwrap();
+        pool.close().await;
     }
 }
