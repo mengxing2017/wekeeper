@@ -18,6 +18,8 @@ import { Field } from '../../../shared/field'
 import { PaginationControls } from '../../../shared/pagination-controls'
 import { useDialogs } from '../../../shared/use-dialogs'
 import { formatDate } from '../../../shared/format-date'
+import { TableIdentifier } from '../../../shared/table-text'
+import { MessageContent } from '../../../shared/message-content'
 import {
   broadcast,
   executionEvidenceLabels,
@@ -476,7 +478,7 @@ function Detail({
       <Alert type={task.error ? 'error' : 'info'} title={task.error?.message ?? '正在读取任务…'} />
     )
   return (
-    <Card title={<>{taskLabel(t)} · 任务详情</>}>
+    <Card className="efficient-page" title={<>{taskLabel(t)} · 任务详情</>}><div className="page-stack">
       {dialogs.contextHolder}
       {t.state === 'draft' && (
         <Alert
@@ -500,11 +502,11 @@ function Detail({
       {t.state === 'draft' && t.content_source === 'text' && !admin && (
         <p>直接文本草稿需管理员检查并确认提交。</p>
       )}
-      <Descriptions
+      <div className="detail-grid"><Descriptions
         bordered
-        column={2}
+        column={{xs:1,sm:2}}
         items={[
-          { key: 'id', label: '任务 ID', children: t.id, span: 2 },
+          { key: 'id', label: '任务 ID', children: <TableIdentifier value={t.id}/> },
           { key: 'groups', label: '目标群', children: t.total },
           { key: 'batches', label: '群主批次', children: t.batch_count },
           {
@@ -517,8 +519,8 @@ function Detail({
       />
       <section className="detail-section">
         <h3>消息正文</h3>
-        <pre className="message-preview">{t.content}</pre>
-      </section>
+        <MessageContent value={t.content}/>
+      </section></div>
       <p>
         目标清单分页展示；确认将涵盖全部 {t.total} 个群。执行成员须使用企业微信 4.1.10 或更新版本。
       </p>
@@ -616,36 +618,17 @@ function Detail({
         )}
       </Space>
       {targets.error && <Alert type="error" title={targets.error.message} />}
-      {targets.data?.items.map((x) => (
-        <Card size="small" key={x.id} title={`${x.group_name} · ${x.sender}`}>
-          <p>{x.chat_id}</p>
-          {x.msgid && <p>已关联官方任务，可同步成员及目标群结果。</p>}
-          <p>{t.state === 'draft' ? '已选为目标群，等待确认提交' : targetLabel(x)}</p>
-          {t.state === 'confirmed' && x.msgid && (
-            <p>
-              成员任务：
-              {x.member_status === 2
-                ? '成员已执行（不代表所有群成功）'
-                : x.member_status === 0
-                  ? '成员未执行'
-                  : '未取得成员结果'}{' '}
-              · 最后同步：{x.last_synced_at ? formatDate(x.last_synced_at) : '尚未同步'}
-            </p>
-          )}
-          {x.evidence&&<p>证据：{executionEvidenceLabels[x.evidence.evidence_type]??x.evidence.evidence_type} · 观察时间：{formatDate(x.evidence.observed_at)}</p>}
-          {!!x.sync_failures&&<p>同步连续失败 {x.sync_failures} 次；下次自动查询：{x.next_sync_at?formatDate(x.next_sync_at):'待安排'}</p>}
-          {x.sync_error && <p>同步未完成，保留上次结果</p>}
-          {x.error_code && <p>创建原因：{x.error_code}</p>}
-          {x.stop_state !== 'none' && <p>停止状态：{({none:'无停止请求',requested:'已申请停止',stopped:'已停止',unknown:'停止结果待核对',rejected:'停止未受理'}[x.stop_state])}</p>}
-          {x.reconciliation && <p>人工核对：{({not_created:'有证据确认未创建',sent:'人工确认已发送',linked:'已关联官方证据',stop_confirmed:'已确认停止',reminder_reviewed:'已核对提醒'}[x.reconciliation]??'已登记核对依据')}（与平台事实独立）</p>}
-          {admin &&
-            (x.creation_state === 'unknown' ||
-              x.stop_state === 'unknown' ||
-              x.operation_unknown) && (
-              <Button onClick={() => {setBatch(x.batch_id);setEvidenceId('');setCandidates([])}}>核对</Button>
-            )}
-        </Card>
-      ))}
+      <Table<BroadcastTarget> rowKey="id" tableLayout="fixed" scroll={{x:780}} pagination={false} loading={targets.isFetching} dataSource={targets.data?.items??[]} columns={[
+        {title:'目标群',width:180,dataIndex:'group_name'},
+        {title:'官方执行成员',width:150,dataIndex:'sender'},
+        {title:'当前结果',render:(_,target)=><div className="page-stack"><span>{t.state==='draft'?'已选为目标群，等待确认提交':targetLabel(target)}</span>{target.sync_error&&<Tag color="warning">同步未完成，保留上次结果</Tag>}{target.error_code&&<span>创建原因：{target.error_code}</span>}{target.stop_state!=='none'&&<span>停止状态：{({none:'无停止请求',requested:'已申请停止',stopped:'已停止',unknown:'停止结果待核对',rejected:'停止未受理'}[target.stop_state])}</span>}</div>},
+        {title:'证据与核对',width:180,render:(_,target)=><div className="page-stack"><details className="evidence-disclosure"><summary>完整目标与执行证据</summary><TableIdentifier value={target.chat_id}/>{target.msgid&&<p>已关联官方任务，可同步成员及目标群结果。</p>}
+          {t.state==='confirmed'&&target.msgid&&<p>成员任务：{target.member_status===2?'成员已执行（不代表所有群成功）':target.member_status===0?'成员未执行':'未取得成员结果'} · 最后同步：{target.last_synced_at?formatDate(target.last_synced_at):'尚未同步'}</p>}
+          {target.evidence&&<p>证据：{executionEvidenceLabels[target.evidence.evidence_type]??target.evidence.evidence_type} · 观察时间：{formatDate(target.evidence.observed_at)}</p>}
+          {!!target.sync_failures&&<p>同步连续失败 {target.sync_failures} 次；下次自动查询：{target.next_sync_at?formatDate(target.next_sync_at):'待安排'}</p>}
+          {target.reconciliation&&<p>人工核对：{({not_created:'有证据确认未创建',sent:'人工确认已发送',linked:'已关联官方证据',stop_confirmed:'已确认停止',reminder_reviewed:'已核对提醒'}[target.reconciliation]??'已登记核对依据')}（与平台事实独立）</p>}
+        </details>{admin&&(target.creation_state==='unknown'||target.stop_state==='unknown'||target.operation_unknown)&&<Button onClick={()=>{setBatch(target.batch_id);setEvidenceId('');setCandidates([])}}>核对</Button>}</div>},
+      ]}/>
       <PaginationControls
         page={page}
         more={targets.data?.page?.has_more}
@@ -653,11 +636,11 @@ function Detail({
         change={setPage}
         subject="目标群"
       />
-      <Card size="small" title="执行观察记录">
+      <details className="evidence-disclosure"><summary>执行观察记录</summary><Card size="small">
        {observations.error&&<Alert type="error" title={observations.error.message}/>}
        {observations.data?.items.map(o=><p key={o.id}>{executionEvidenceLabels[o.evidence_type]??o.evidence_type} · {formatDate(o.observed_at)} · {o.target_id??o.batch_id??'平台任务'}</p>)}
        <PaginationControls page={observationPage} more={observations.data?.page?.has_more} busy={observations.isFetching} change={setObservationPage} subject="执行证据"/>
-      </Card>
+      </Card></details>
       {admin && batch && (
         <Card title="核对未决操作">
           <p>没有查到记录不能证明未创建。请结合企业微信管理端证据，未核对前禁止再次发送。</p>
@@ -702,9 +685,9 @@ function Detail({
 
         </Card>
       )}
-      <Card title="报告群发问题"><Input.TextArea aria-label="问题现象" placeholder="描述现象，系统自动关联任务与范围" value={issueReason} onChange={e=>setIssueReason(e.target.value)}/><Button disabled={busy||!issueReason.trim()} onClick={()=>void run(async()=>{await product.requests.issue({reason:issueReason,task_id:id,batch_id:batch||undefined});setIssueReason('')})}>移交问题</Button></Card>
+      <details className="evidence-disclosure"><summary>报告群发问题与处理记录</summary><Card title="报告群发问题"><Input.TextArea aria-label="问题现象" placeholder="描述现象，系统自动关联任务与范围" value={issueReason} onChange={e=>setIssueReason(e.target.value)}/><Button disabled={busy||!issueReason.trim()} onClick={()=>void run(async()=>{await product.requests.issue({reason:issueReason,task_id:id,batch_id:batch||undefined});setIssueReason('')})}>移交问题</Button></Card>
       <BusinessRequests/>
-      <h3>操作记录</h3>
+      </details><details className="evidence-disclosure"><summary>操作记录</summary>
       {events.error && <Alert type="error" title={events.error.message} />}
       {events.data?.items.map((e) => (
         <p key={e.id}>
@@ -718,6 +701,6 @@ function Detail({
         change={setEventPage}
         subject="操作记录"
       />
-    </Card>
+      </details></div></Card>
   )
 }
