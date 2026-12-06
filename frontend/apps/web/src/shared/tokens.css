@@ -41,14 +41,4 @@
   --control-height: 32px;
   --shadow-dialog: 0 18px 60px rgb(10 24 32 / 25%);
 
-  /* Compatibility aliases for existing shared component styles. */
-  --surface: var(--color-surface);
-  --surface-subtle: var(--color-surface-subtle);
-  --border: var(--color-border);
-  --text: var(--color-text);
-  --muted: var(--color-text-muted);
-  --accent: var(--color-accent);
-  --danger: var(--color-danger);
-  --warning: var(--color-warning);
-  --focus: var(--color-focus);
 }
