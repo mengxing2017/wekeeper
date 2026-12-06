@@ -3,7 +3,7 @@ import {MobileDeliveryExchanges} from '../../operations/mobile-execution/deliver
 import {dispatchUrlKeys} from '../../operations/mobile-execution/dispatch-record-query'
 import {SourceAutomationTasks} from '../../operations/source-access/automation'
 import {ReceivingConfigurations} from '../../operations/receiving-configurations'
-import {Advertising} from '../../operations/advertising'
+import {MaterialLibrary,PlacementList,MaterialDetail} from '../../operations/advertising'
 import { KeywordRules } from '../../operations/source-access/keywords'
 import { AssignedRoutes } from '../../operations/source-access/assigned'
 import { SourceAccess } from '../../operations/source-access'
@@ -104,7 +104,9 @@ function Admin({ user, logout }: { user: User; logout: () => Promise<void> }) {
       case 'mobile-dispatch-records': return <MobileDispatchRecords />
       case 'mobile-delivery-exchanges': return <MobileDeliveryExchanges />
       case 'source-credentials': return <SourceAccess />
-      case 'advertisements': return <Advertising />
+      case 'ad-materials': return <MaterialLibrary />
+      case 'ad-placements': return <PlacementList />
+      case 'ad-material-detail': return <MaterialDetail />
       case 'keyword-rules': return <KeywordRules />
       case 'source-automation-tasks': return <SourceAutomationTasks />
       case 'source-routes': return <AssignedRoutes key={page.mode} receiptsOnly={page.mode === 'receipts'} />
