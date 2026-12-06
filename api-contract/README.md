@@ -1,7 +1,9 @@
 # @wekeeper/api-contract
 
-不部署的 TypeScript DTO/client 包，按 http、system、health、business 子路径导出。
-前端仅在 feature/api/index.ts 引用本包，不重复定义 HTTP DTO 或另写 fetch。
+不部署的 TypeScript DTO/client 包，按 client、system、health 及业务子路径导出。
+前端仅在 feature/api/index.ts 引用本包，不重复定义 HTTP DTO。Web 的 `features/identity/api/index.ts` 组合浏览器 transport、会话失效通知和共享 client；其他 feature API 显式注入该 client，不直接请求 HTTP。
+
+所有业务模块提供 `create*Client(client)`，不再导出隐式浏览器单例或全局请求函数。`createClient(transport)` 的协议与模块 client 全量通过无 DOM 编译；Cookie、请求取消和 401 通知属于 Web transport。其他平台自行注入 transport，凭据和 CSRF 不跨 client 实例共享。媒体上传只接受 ArrayBuffer，不提供 Blob 兼容入口。原 `http`、`identity/browser` 包导出已移除。
 
 ## 单一 JSON:API 业务协议
 
