@@ -1,5 +1,5 @@
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
-import {cleanup,render,screen,waitFor,fireEvent} from '@testing-library/react'
+import {cleanup,render,screen,waitFor,fireEvent,within} from '@testing-library/react'
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query'
 import {SourceAutomationTasks} from './automation'
 const api=vi.hoisted(()=>({list:vi.fn(),deliveries:vi.fn()}))
@@ -13,8 +13,10 @@ it('shows frozen content and actual channel task results without old controls',a
  mount();await screen.findByText('event-1')
  expect(screen.getByText('成功 1 / 失败 0')).toBeTruthy()
  expect(screen.getByText('处理中 1 / 不确定 0')).toBeTruthy()
- fireEvent.click(screen.getByRole('button',{name:/Expand row|展开行/}))
- expect(await screen.findByText('冻结原正文')).toBeTruthy();expect(await screen.findByText('测试群')).toBeTruthy();expect(screen.getByText('task-1')).toBeTruthy();expect(screen.getByText('当前手机')).toBeTruthy();expect(screen.getByRole('link',{name:'查看任务与尝试'}).getAttribute('href')).toContain('task=task-1')
+ expect(api.deliveries).not.toHaveBeenCalled()
+ fireEvent.click(screen.getByRole('button',{name:'查看消息'}))
+ const detail=within(await screen.findByRole('dialog'))
+ expect(await detail.findByText('冻结原正文')).toBeTruthy();expect(await detail.findByText('测试群')).toBeTruthy();expect(detail.getByText('task-1')).toBeTruthy();expect(detail.getByText('当前手机')).toBeTruthy();expect(detail.getByRole('link',{name:'查看任务与尝试'}).getAttribute('href')).toContain('task=task-1')
  expect(screen.queryByRole('button',{name:/停止任务|重检|推进可恢复|确认发送/})).toBeNull()
 })
 it('filters by explicit route without asking for a workspace',async()=>{
@@ -37,13 +39,13 @@ it('shows live target progress and exposes projection lag instead of delegated',
 })
 it('marks detail version changes instead of mixing them with the summary',async()=>{
  api.deliveries.mockResolvedValue({items:[],has_more:false,version:'v2',observed_at:row.progress.observed_at});mount()
- await screen.findByText('event-1');fireEvent.click(screen.getByRole('button',{name:/Expand row|展开行/}))
+ await screen.findByText('event-1');fireEvent.click(screen.getByRole('button',{name:'查看消息'}))
  expect(await screen.findByText('目标进度已更新，当前明细与列表属于不同版本')).toBeTruthy()
 })
 
 it('shows skipped advertising and an unread count without inventing zero',async()=>{
  api.list.mockResolvedValue({items:[{...row,decision:{selected_ad:null,reason:'ad_lock_timeout',selection_count:null,content:row.content}}],has_more:false});mount()
- await screen.findByText('event-1');fireEvent.click(screen.getByRole('button',{name:/Expand row|展开行/}))
+ await screen.findByText('event-1');fireEvent.click(screen.getByRole('button',{name:'查看消息'}))
  expect(await screen.findByText(/广告锁等待超时，使用原文/)).toBeTruthy()
  expect(screen.getByText(/本次决定对应选用次数：未读取/)).toBeTruthy()
 })
