@@ -1,7 +1,14 @@
 import {afterEach,expect,it,vi} from 'vitest'
-import {messageStatistics} from '../src/modules/message-statistics'
+import {messageStatistics,STATISTICS_TIMEOUT_CODE} from '../src/modules/message-statistics'
 import fixture from '../fixtures/message-statistics.json'
 afterEach(()=>vi.unstubAllGlobals())
+
+it('preserves the statistics timeout error instead of returning an empty overview',async()=>{
+ const fetchMock=vi.fn(async()=>Response.json({errors:[{status:'503',code:STATISTICS_TIMEOUT_CODE,title:'Service Unavailable',detail:'统计查询超时，请稍后重试'}]},{status:503,headers:{'Content-Type':'application/vnd.api+json'}}))
+ vi.stubGlobal('fetch',fetchMock)
+ await expect(messageStatistics.create({})).rejects.toMatchObject({status:503,code:STATISTICS_TIMEOUT_CODE,message:'统计查询超时，请稍后重试'})
+ expect(fetchMock).toHaveBeenCalledTimes(1)
+})
 it('uses JSON API statistics resource identities, cancellation and exact count strings',async()=>{
  const {id,...attributes}=fixture
  const fetchMock=vi.fn(async(_url:string,_init:{body:string})=>Response.json({data:{type:'message-statistics-queries',id,attributes}},{headers:{'Content-Type':'application/vnd.api+json'}}))

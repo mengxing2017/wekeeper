@@ -1,4 +1,5 @@
 export type Count = string
+export const STATISTICS_TIMEOUT_CODE = 'statistics_timeout' as const
 export type Outcome = 'sent'|'failed'|'unknown'|'pending'
 export interface StatisticsFilter {
  start?:string; end?:string; grain?:'hour'|'day'|'week'|'month'|'year';
