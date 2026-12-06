@@ -31,7 +31,6 @@ import {
   recordQueryError,
   recordTab,
   recordTimeZone,
-  taskRecordHref,
   type RecordResource,
 } from './dispatch-record-query'
 import { formatDate } from '../../../shared/format-date'
@@ -325,7 +324,6 @@ function AutomaticRecords() {
   )
   const trigger = useRef<HTMLElement | null>(null)
   const screens = Grid.useBreakpoint()
-  const previousManual = location.params.get('source_kind') === 'manual' && location.query.task_id
   return (
     <Card
       title="自动任务下发记录"
@@ -337,13 +335,6 @@ function AutomaticRecords() {
     >
       <Space orientation="vertical" className="dispatch-stack">
         <p>按目标责任项查看自动分发；任务尚未创建也保留记录。查询不会补发消息。</p>
-        {previousManual && (
-          <Alert
-            type="info"
-            title="手动任务诊断已移至任务详情，当前列表只查询自动来源"
-            action={<Button href={taskRecordHref(String(previousManual))}>查看手动任务诊断</Button>}
-          />
-        )}
         <RecordFilters
           resource="intakes"
           query={location.query}

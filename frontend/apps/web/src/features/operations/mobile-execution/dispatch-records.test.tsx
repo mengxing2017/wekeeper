@@ -362,7 +362,15 @@ it('shows an unlinked exchange and the real replay relationship without adding s
   expect(within(dialog).queryByRole('button', { name: '重新发送' })).toBeNull()
 })
 
-it('redirects manual intake deep links to task diagnostics without mixing the automatic list', async () => {
+it('ignores removed manual query parameters without displaying a migration prompt', async () => {
+  show(`/admin?view=mobile-dispatch-records&source_kind=manual&task_id=${taskId}`)
+  await screen.findByText('冻结授权候选为空')
+  expect(dispatchRecords.list).toHaveBeenCalledWith({source_kind: 'source_route', task_id: taskId})
+  expect(screen.queryByText('手动任务诊断已移至任务详情，当前列表只查询自动来源')).toBeNull()
+  expect(screen.queryByRole('link', {name: '查看手动任务诊断'})).toBeNull()
+})
+
+it('rejects manual intake details on the automatic page without mixing the automatic list', async () => {
   vi.mocked(dispatchRecords.detail).mockResolvedValue({
     ...intake,
     source_kind: 'manual',

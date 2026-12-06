@@ -33,8 +33,6 @@ export const dispatchUrlKeys = [
     'intake',
     'exchange',
     'tab',
-    'source_kind',
-    'dispatch_cursors',
   ]),
 ]
 export const detailTabs = ['overview', 'operations', 'exchanges', 'events'] as const

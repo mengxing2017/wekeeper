@@ -45,7 +45,6 @@ export function useRecordLocation(resource: RecordResource) {
     if (value?.trim()) next.set(name, value.trim())
     else next.delete(name)
     next.delete('cursor')
-    next.delete('dispatch_cursors')
     update(next, [])
   }
   function clear() {
