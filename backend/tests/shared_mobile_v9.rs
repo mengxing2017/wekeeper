@@ -1092,7 +1092,209 @@ fn completion(
 
 #[tokio::test]
 #[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
-async fn dispatch_visits_every_candidate_exactly_three_times() {
+async fn final_login_failure_survives_scans_and_does_not_block_a_new_task() {
+    for outcome in ["not_called", "failed"] {
+        let fixture = Fixture::new().await;
+        let (credential, epoch) = pool_ready(&fixture, fixture.device).await;
+        let task = pool_confirm(&fixture, vec![fixture.targets[0]]).await;
+        let attempt =
+            serde_json::from_value(pool_current(&task["items"][0])["id"].clone()).unwrap();
+        let grant = pool_delivery(&fixture, &credential, epoch, attempt).await;
+        acknowledge_execution(
+            &fixture,
+            &credential,
+            serde_json::from_value(grant["id"].clone()).unwrap(),
+        )
+        .await;
+        let mut result = completion(&grant, outcome);
+        result.reason = "wecom_not_logged_in".into();
+        let receipt = fixture
+            .repo()
+            .complete_execution(result.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            receipt,
+            fixture.repo().complete_execution(result).await.unwrap()
+        );
+        let repository = fixture.repo();
+        let (first, second) = tokio::join!(
+            repository.reconcile_dispatch(),
+            repository.reconcile_dispatch()
+        );
+        first.unwrap();
+        second.unwrap();
+        for _ in 0..4 {
+            pool_expire_round(&fixture).await;
+            pool_tick(&fixture).await;
+        }
+        let detail = pool_detail(&fixture, &task).await;
+        assert_eq!(detail["items"][0]["dispatch"]["state"], "dispatch_failed");
+        assert_eq!(
+            detail["items"][0]["dispatch"]["reason"],
+            "authorized_candidates_failed"
+        );
+        assert_eq!(detail["items"][0]["dispatch"]["completed_rounds"], 0);
+        assert!(detail["items"][0]["dispatch"]["next_retry_at"].is_null());
+        assert!(!detail["items"][0]["dispatch"]["finished_at"].is_null());
+        assert_eq!(detail["items"][0]["attempts"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            pool_current(&detail["items"][0])["execution_status"]["conditions"][0]["code"],
+            "authorized_candidates_failed"
+        );
+        assert_eq!(
+            pool_current(&detail["items"][0])["result_reason"],
+            "wecom_not_logged_in"
+        );
+        let events: i64 = sqlx::query_scalar("SELECT count(*) FROM mobile_v9_dispatch_events WHERE kind='candidate_execution_finished'").fetch_one(&fixture.pool).await.unwrap();
+        assert_eq!(events, 1);
+        let stored: String = sqlx::query_scalar(
+            "SELECT result_body->>'reason' FROM mobile_execution_grants WHERE attempt_id=$1",
+        )
+        .bind(attempt)
+        .fetch_one(&fixture.pool)
+        .await
+        .unwrap();
+        assert_eq!(stored, "wecom_not_logged_in");
+        pool_business_due(&fixture).await;
+        let next = pool_confirm_keyed(&fixture, vec![fixture.targets[0]], "new-intent").await;
+        assert_ne!(next["id"], task["id"]);
+        assert_eq!(next["items"][0]["dispatch"]["state"], "executing");
+        fixture.close().await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn historical_failure_closes_an_unissued_new_plan_after_credential_rotation() {
+    let fixture = Fixture::new().await;
+    let (credential, epoch) = pool_ready(&fixture, fixture.device).await;
+    let task = pool_confirm(&fixture, vec![fixture.targets[0]]).await;
+    let current = pool_current(&task["items"][0]);
+    let original = serde_json::from_value(current["id"].clone()).unwrap();
+    let grant = pool_delivery(&fixture, &credential, epoch, original).await;
+    let next = Uuid::now_v7();
+    let mut plan = current["plan"].clone();
+    plan["attempt_id"] = json!(next);
+    plan["credential_generation"] = json!(2);
+    let plan_id = Uuid::now_v7();
+    sqlx::query("UPDATE mobile_v9_attempts SET current=false WHERE id=$1")
+        .bind(original)
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO mobile_v9_plans(id,item_id,target_id,device_id,snapshot_id,plan,digest,content_digest) SELECT $1,p.item_id,p.target_id,p.device_id,p.snapshot_id,$2,$3,p.content_digest FROM mobile_v9_plans p JOIN mobile_v9_attempts a ON a.plan_id=p.id WHERE a.id=$4")
+        .bind(plan_id).bind(&plan).bind(digest(&plan).unwrap()).bind(original).execute(&fixture.pool).await.unwrap();
+    sqlx::query("INSERT INTO mobile_v9_attempts(id,item_id,plan_id,confirmed_by,attempt_no) SELECT $1,item_id,$2,confirmed_by,2 FROM mobile_v9_attempts WHERE id=$3")
+        .bind(next).bind(plan_id).bind(original).execute(&fixture.pool).await.unwrap();
+    sqlx::query("UPDATE execution_devices SET credential_generation=2 WHERE id=$1")
+        .bind(fixture.device)
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    let mut result = completion(&grant, "not_called");
+    result.reason = "wecom_not_logged_in".into();
+    fixture.repo().complete_execution(result).await.unwrap();
+    let unapplied: bool =
+        sqlx::query_scalar("SELECT NOT applied FROM mobile_execution_grants WHERE attempt_id=$1")
+            .bind(original)
+            .fetch_one(&fixture.pool)
+            .await
+            .unwrap();
+    assert!(unapplied);
+    pool_tick(&fixture).await;
+    let detail = pool_detail(&fixture, &task).await;
+    assert_eq!(
+        detail["items"][0]["dispatch"]["reason"],
+        "authorized_candidates_failed"
+    );
+    assert_eq!(
+        detail["items"][0]["dispatch"]["last_failed_attempt_id"],
+        json!(original)
+    );
+    assert_eq!(pool_current(&detail["items"][0])["id"], json!(next));
+    let grants: i64 = sqlx::query_scalar("SELECT count(*) FROM mobile_execution_grants")
+        .fetch_one(&fixture.pool)
+        .await
+        .unwrap();
+    assert_eq!(grants, 1);
+    fixture.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn final_failure_is_not_retried_when_an_offline_successor_recovers() {
+    let fixture = Fixture::new().await;
+    let successor = pool_phone(&fixture, "successor").await;
+    let (credential, epoch) = pool_ready(&fixture, fixture.device).await;
+    let task = pool_confirm(&fixture, vec![fixture.targets[0]]).await;
+    let attempt = serde_json::from_value(pool_current(&task["items"][0])["id"].clone()).unwrap();
+    let grant = pool_delivery(&fixture, &credential, epoch, attempt).await;
+    let mut result = completion(&grant, "not_called");
+    result.reason = "wecom_not_logged_in".into();
+    fixture.repo().complete_execution(result).await.unwrap();
+    pool_business_due(&fixture).await;
+    pool_tick(&fixture).await;
+    let waiting = pool_detail(&fixture, &task).await;
+    assert_eq!(
+        waiting["items"][0]["dispatch"]["state"],
+        "waiting_resources"
+    );
+    assert_eq!(waiting["items"][0]["dispatch"]["completed_rounds"], 0);
+    let rejected = fixture
+        .repo()
+        .task_write(
+            &fixture.actor,
+            "same-phone-reassign",
+            TaskCommand::Reassign(
+                attempt,
+                Reassignment {
+                    expected_revision: pool_current(&waiting["items"][0])["revision"]
+                        .as_i64()
+                        .unwrap(),
+                    device_id: fixture.device,
+                    reason: "must not reopen final failure".into(),
+                },
+            ),
+        )
+        .await;
+    assert!(matches!(
+        rejected,
+        Err(wekeeper_api::business::Error::Policy(
+            "candidate_execution_finished"
+        ))
+    ));
+    pool_expire_round(&fixture).await;
+    let (next_credential, next_epoch) = pool_ready(&fixture, successor).await;
+    pool_tick(&fixture).await;
+    let detail = pool_detail(&fixture, &task).await;
+    let current = pool_current(&detail["items"][0]);
+    assert_eq!(current["plan"]["device_id"], json!(successor));
+    let packet = pool_delivery(
+        &fixture,
+        &next_credential,
+        next_epoch,
+        serde_json::from_value(current["id"].clone()).unwrap(),
+    )
+    .await;
+    fixture
+        .repo()
+        .complete_execution(completion(&packet, "observed_sent"))
+        .await
+        .unwrap();
+    pool_tick(&fixture).await;
+    assert_eq!(
+        pool_detail(&fixture, &task).await["items"][0]["dispatch"]["state"],
+        "completed"
+    );
+    let original_count: i64 = sqlx::query_scalar("SELECT count(*) FROM mobile_v9_attempts a JOIN mobile_v9_plans p ON p.id=a.plan_id WHERE p.device_id=$1").bind(fixture.device).fetch_one(&fixture.pool).await.unwrap();
+    assert_eq!(original_count, 1);
+    fixture.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn dispatch_final_failures_visit_each_candidate_once() {
     let f = Fixture::new().await;
     let b = pool_phone(&f, "B").await;
     let c = pool_phone(&f, "C").await;
@@ -1103,7 +1305,7 @@ async fn dispatch_visits_every_candidate_exactly_three_times() {
     }
     let task = pool_confirm(&f, vec![f.targets[0]]).await;
     let mut seen = Vec::new();
-    for _ in 0..9 {
+    for _ in 0..3 {
         let detail = pool_detail(&f, &task).await;
         let current = pool_current(&detail["items"][0]);
         assert_eq!(current["state"], "leased");
@@ -1123,18 +1325,17 @@ async fn dispatch_visits_every_candidate_exactly_three_times() {
             .unwrap();
         pool_business_due(&f).await;
         pool_tick(&f).await;
-        let detail = pool_detail(&f, &task).await;
-        if detail["items"][0]["dispatch"]["state"] == "waiting_resources" {
-            pool_expire_round(&f).await;
-            pool_tick(&f).await;
-        }
     }
     let detail = pool_detail(&f, &task).await;
     assert_eq!(detail["items"][0]["dispatch"]["state"], "dispatch_failed");
-    assert_eq!(&seen[..3], &seen[3..6]);
-    assert_eq!(&seen[..3], &seen[6..9]);
+    assert_eq!(
+        detail["items"][0]["dispatch"]["reason"],
+        "authorized_candidates_failed"
+    );
+    assert_eq!(detail["items"][0]["dispatch"]["completed_rounds"], 0);
+    assert!(detail["items"][0]["dispatch"]["next_retry_at"].is_null());
     for device in [f.device, b, c] {
-        assert_eq!(seen.iter().filter(|d| **d == json!(device)).count(), 3);
+        assert_eq!(seen.iter().filter(|d| **d == json!(device)).count(), 1);
     }
     f.close().await;
 }
@@ -1210,10 +1411,11 @@ async fn dispatch_third_round_success_completes_without_failure() {
         let detail = pool_detail(&f, &task).await;
         let aid = serde_json::from_value(pool_current(&detail["items"][0])["id"].clone()).unwrap();
         let grant = pool_delivery(&f, &credential, epoch, aid).await;
-        f.repo()
-            .complete_execution(completion(&grant, "not_called"))
-            .await
-            .unwrap();
+        assert_eq!(grant["state"], "granted");
+        sqlx::query("UPDATE mobile_execution_grants SET receipt_deadline_at=clock_timestamp()-interval '1 second',result_deadline_at=clock_timestamp()-interval '1 second',execute_before=clock_timestamp()-interval '1 second' WHERE attempt_id=$1")
+            .bind(aid).execute(&f.pool).await.unwrap();
+        sqlx::query("UPDATE mobile_v9_quota_reservations SET recorded_at=clock_timestamp()-interval '10 minutes'")
+            .execute(&f.pool).await.unwrap();
         pool_expire_round(&f).await;
         pool_tick(&f).await;
     }
@@ -1822,65 +2024,70 @@ async fn direct_timeouts_and_late_receipt_preserve_original_attempt_facts() {
 #[tokio::test]
 #[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
 async fn result_before_receipt_fences_redelivery_without_a_false_receipt_timeout() {
-    let f = Fixture::new().await;
-    let (c, e) = pool_ready(&f, f.device).await;
-    let task = pool_confirm(&f, vec![f.targets[0]]).await;
-    pool_tick(&f).await;
-    let detail = pool_detail(&f, &task).await;
-    let aid = serde_json::from_value(pool_current(&detail["items"][0])["id"].clone()).unwrap();
-    let grant = pool_delivery(&f, &c, e, aid).await;
-    let result = completion(&grant, "observed_sent");
-    let receipt = f.repo().complete_execution(result.clone()).await.unwrap();
-    assert_eq!(receipt, f.repo().complete_execution(result).await.unwrap());
-    sqlx::query("UPDATE mobile_execution_delivery_outbox SET next_send_at=clock_timestamp()")
-        .execute(&f.pool)
+    for outcome in ["observed_sent", "not_called", "failed"] {
+        let f = Fixture::new().await;
+        let (c, e) = pool_ready(&f, f.device).await;
+        let task = pool_confirm(&f, vec![f.targets[0]]).await;
+        pool_tick(&f).await;
+        let detail = pool_detail(&f, &task).await;
+        let aid = serde_json::from_value(pool_current(&detail["items"][0])["id"].clone()).unwrap();
+        let grant = pool_delivery(&f, &c, e, aid).await;
+        let mut result = completion(&grant, outcome);
+        if outcome != "observed_sent" {
+            result.reason = "wecom_not_logged_in".into();
+        }
+        let receipt = f.repo().complete_execution(result.clone()).await.unwrap();
+        assert_eq!(receipt, f.repo().complete_execution(result).await.unwrap());
+        sqlx::query("UPDATE mobile_execution_delivery_outbox SET next_send_at=clock_timestamp()")
+            .execute(&f.pool)
+            .await
+            .unwrap();
+        let (connection, epoch): (Uuid, i64) = sqlx::query_as(
+            "SELECT connection_id,epoch FROM device_control_sessions WHERE device_id=$1",
+        )
+        .bind(c.device_id)
+        .fetch_one(&f.pool)
         .await
         .unwrap();
-    let (connection, epoch): (Uuid, i64) = sqlx::query_as(
-        "SELECT connection_id,epoch FROM device_control_sessions WHERE device_id=$1",
-    )
-    .bind(c.device_id)
-    .fetch_one(&f.pool)
-    .await
-    .unwrap();
-    assert!(
-        f.repo()
-            .pending_deliveries(&c, connection, epoch)
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    pool_tick(&f).await;
-    let value: Value = sqlx::query_scalar(
-        "SELECT to_jsonb(g)-'envelope' FROM mobile_execution_grants g WHERE attempt_id=$1",
-    )
-    .bind(aid)
-    .fetch_one(&f.pool)
-    .await
-    .unwrap();
-    assert!(value["accepted_at"].is_null());
-    assert_ne!(value["superseded_reason"], "receipt_timeout");
-    let detail = pool_detail(&f, &task).await;
-    let attempt = detail["items"][0]["attempts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|a| a["id"] == json!(aid))
+        assert!(
+            f.repo()
+                .pending_deliveries(&c, connection, epoch)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        pool_tick(&f).await;
+        let value: Value = sqlx::query_scalar(
+            "SELECT to_jsonb(g)-'envelope' FROM mobile_execution_grants g WHERE attempt_id=$1",
+        )
+        .bind(aid)
+        .fetch_one(&f.pool)
+        .await
         .unwrap();
-    assert_eq!(attempt["execution_id"], grant["execution_id"]);
-    assert!(attempt["execution_accepted_at"].is_null());
-    assert_eq!(
-        serde_json::from_value::<chrono::DateTime<chrono::Utc>>(
-            attempt["result_received_at"].clone()
-        )
-        .unwrap(),
-        serde_json::from_value::<chrono::DateTime<chrono::Utc>>(
-            value["result_received_at"].clone()
-        )
-        .unwrap()
-    );
-    assert!(attempt.get("device_received_at").is_none());
-    f.close().await;
+        assert!(value["accepted_at"].is_null());
+        assert_ne!(value["superseded_reason"], "receipt_timeout");
+        let detail = pool_detail(&f, &task).await;
+        let attempt = detail["items"][0]["attempts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["id"] == json!(aid))
+            .unwrap();
+        assert_eq!(attempt["execution_id"], grant["execution_id"]);
+        assert!(attempt["execution_accepted_at"].is_null());
+        assert_eq!(
+            serde_json::from_value::<chrono::DateTime<chrono::Utc>>(
+                attempt["result_received_at"].clone()
+            )
+            .unwrap(),
+            serde_json::from_value::<chrono::DateTime<chrono::Utc>>(
+                value["result_received_at"].clone()
+            )
+            .unwrap()
+        );
+        assert!(attempt.get("device_received_at").is_none());
+        f.close().await;
+    }
 }
 
 #[tokio::test]
