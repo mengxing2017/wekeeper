@@ -52,8 +52,8 @@ it('忽略排序、无关目标、离线变化；只对原依赖失效要求更�
  expect(previewResourcesChanged(preview,overview)).toBe(false)
 })
 
-it('三轮耗尽报告下发失败，资源等待说明轮次上限',()=>{
- expect(dispatchLabel('dispatch_failed')).toContain('已遍历 3 轮')
+it('下发失败不假定已耗尽三轮，资源等待说明轮次上限',()=>{
+ expect(dispatchLabel('dispatch_failed')).not.toContain('3 轮')
  expect(dispatchLabel('dispatch_failed')).toContain('已停止自动下发')
  expect(dispatchLabel('waiting_resources')).toContain('轮次上限')
 })
@@ -67,7 +67,7 @@ it('所有目标终止后停止自动轮询，有其他活动目标时继续轮�
 
 it('自动耗尽独立于人工停止标记，部分目标失败不误报整任务停止',()=>{
  const task=(states:string[])=>({stopped:false,items:states.map(state=>({dispatch:{state}}))}) as unknown as Parameters<typeof taskProgressLabel>[0]
- expect(taskProgressLabel(task(['dispatch_failed','completed']))).toBe('任务已停止自动下发：三轮下发失败')
+ expect(taskProgressLabel(task(['dispatch_failed','completed']))).toBe('任务已停止自动下发：下发失败')
  expect(taskProgressLabel(task(['dispatch_failed','executing']))).toBe('任务正在调度')
  expect(taskProgressLabel(task(['completed']))).toBe('任务已完成')
  expect(taskNeedsPolling({...task(['executing']),stopped:true})).toBe(false)
@@ -75,7 +75,7 @@ it('自动耗尽独立于人工停止标记，部分目标失败不误报整任�
 
 it('终止目标不再把当前尝试的领取记录显示为仍在执行，历史结果保留',()=>{
  const attempt={current:true,state:'leased'} as Parameters<typeof attemptDispatchLabel>[0]
- expect(attemptDispatchLabel(attempt,'dispatch_failed',false)).toBe('已停止自动下发（已耗尽 3 轮）')
+ expect(attemptDispatchLabel(attempt,'dispatch_failed',false)).toBe('已停止自动下发（本目标下发失败）')
  expect(attemptDispatchLabel(attempt,'completed',false)).toBe('目标已完成，本次尝试不再下发')
  expect(attemptDispatchLabel({...attempt,current:false},'dispatch_failed',false)).toBeUndefined()
  expect(attemptDispatchLabel({...attempt,state:'observed_sent'},'dispatch_failed',false)).toBeUndefined()
@@ -85,7 +85,7 @@ it('采用接口汇总状态，完成优先于人工停止标记，不依赖详�
  const task=(status:NonNullable<Parameters<typeof taskProgressLabel>[0]['status']>,stopped=false)=>({status,stopped}) as Parameters<typeof taskProgressLabel>[0]
  expect(taskProgressLabel(task('completed',true))).toBe('任务已完成')
  expect(taskProgressLabel(task('stopped',true))).toBe('任务已手动停止')
- expect(taskProgressLabel(task('dispatch_failed'))).toBe('任务已停止自动下发：三轮下发失败')
+ expect(taskProgressLabel(task('dispatch_failed'))).toBe('任务已停止自动下发：下发失败')
  expect(taskNeedsPolling(task('completed'))).toBe(false)
  expect(taskNeedsPolling(task('dispatching'))).toBe(true)
 })

@@ -305,12 +305,13 @@ it('页面识别失败显示实际原因，授权候选继续处理且不要求�
  client.clear()
 },60000)
 
-it('三轮耗尽自动显示整任务停止，领取记录不再显示准备中，手动刷新仍可获取迟到结果',async()=>{
+it.each([[3,'dispatch_round_limit_exceeded'],[0,'authorized_candidates_failed']] as const)('下发失败（%i轮，%s）停止自动轮询，手动刷新仍可获取迟到结果',async(rounds,reason)=>{
  vi.useFakeTimers({toFake:['setInterval','clearInterval']})
  const running={authorization_kind:'manual',client_kind:'wecom',business_unit_id:null,scheme_snapshot:scheme,id:'task',intent_id:'intent',revision:1,stopped:false,created_at:'2026-11-08',next_eligible_at:'2026-11-08T00:00:00Z',items:[{id:'item',target_id:'target',position:0,dispatch:{state:'executing',max_rounds:3,completed_rounds:2,candidates:[],assignments:[]},attempts:[{id:'attempt',state:'leased',revision:1,current:true,attempt_no:3,plan:{target:{search_query:'冻结群名'},target_name:'冻结群名',device_name:'测试手机',device_id:'phone',message,between_targets_seconds:30}}]}]} as unknown as Awaited<ReturnType<typeof sharedSend.task>>
  const failed=structuredClone(running)
  failed.items![0].dispatch!.state='dispatch_failed'
- failed.items![0].dispatch!.completed_rounds=3
+ failed.items![0].dispatch!.completed_rounds=rounds
+ failed.items![0].dispatch!.reason=reason
  failed.items![0].dispatch!.next_retry_at=null
  // The persisted manual stop flag and leased attempt do not change on exhaustion.
  vi.mocked(sharedSend.overview).mockResolvedValue({id:'global',tasks:[{...running,items:undefined}],drafts:[],readiness:[],pool:[]})
@@ -320,9 +321,10 @@ it('三轮耗尽自动显示整任务停止，领取记录不再显示准备中�
  const dialog=await screen.findByRole('region',{name:'发送详情'})
  await within(dialog).findByText(/执行包已签发，等待手机结果/,{},{timeout:10_000})
  await act(async()=>{await vi.advanceTimersByTimeAsync(5_000)})
- await waitFor(()=>expect(within(dialog).getByRole('status').textContent).toBe('任务已停止自动下发：三轮下发失败'),{timeout:10_000})
- expect(within(dialog).getByText(/已停止自动下发（已耗尽 3 轮）/)).toBeTruthy()
- expect(within(dialog).getByText('已完成 3/3 轮')).toBeTruthy()
+ await waitFor(()=>expect(within(dialog).getByRole('status').textContent).toBe('任务已停止自动下发：下发失败'),{timeout:10_000})
+ expect(within(dialog).getByText(/已停止自动下发（本目标下发失败）/)).toBeTruthy()
+ expect(within(dialog).getByText(`已完成 ${rounds}/3 轮`)).toBeTruthy()
+ if(rounds===0)expect(within(dialog).getByText(/授权候选均已回报最终失败/)).toBeTruthy()
  expect(within(dialog).queryByText(/执行包已签发，等待手机结果|最早安排|其他目标继续独立调度/)).toBeNull()
  expect(within(dialog).queryByRole('button',{name: '停止后续'})).toBeNull()
  expect(within(dialog).queryByRole('button',{name: '重新安排'})).toBeNull()
@@ -351,7 +353,7 @@ it('列表不打开详情也区分完成、手动停止和三轮耗尽，不采�
  client.setQueryData(['mobile-execution','shared-task','completed-task'],{...tasks[0],status:'stopped'})
  render(<QueryClientProvider client={client}><MemoryRouter><ManualTaskList/></MemoryRouter></QueryClientProvider>)
  await screen.findByText('completed-task',{},{timeout:10_000})
- for(const [id,label] of [['completed-task','任务已完成'],['stopped-task','任务已手动停止'],['failed-task','任务已停止自动下发：三轮下发失败'],['running-task','任务正在调度']]) {
+ for(const [id,label] of [['completed-task','任务已完成'],['stopped-task','任务已手动停止'],['failed-task','任务已停止自动下发：下发失败'],['running-task','任务正在调度']]) {
   const row=screen.getByText(id).closest('tr')!
   expect(within(row).getByRole('cell',{name:label})).toBeTruthy()
  }
