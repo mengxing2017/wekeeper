@@ -1,4 +1,9 @@
+import { transferableAbortController } from 'node:util'
 import { beforeEach, vi } from 'vitest'
+
+const nativeController = transferableAbortController()
+const nativeAbortController = nativeController.constructor as typeof AbortController
+const nativeAbortSignal = nativeController.signal.constructor as typeof AbortSignal
 
 // JSDOM does not run CSS animations. Use Ant Design's supported motion setting
 // so dialogs finish closing and loading icons do not wait for animation events.
@@ -24,6 +29,8 @@ vi.mock('@testing-library/react', async importOriginal => {
 const getComputedStyle = typeof window === 'undefined' ? undefined : window.getComputedStyle.bind(window)
 
 beforeEach(() => {
+  vi.stubGlobal('AbortController', nativeAbortController)
+  vi.stubGlobal('AbortSignal', nativeAbortSignal)
   if (!getComputedStyle) return
   vi.stubGlobal('getComputedStyle', (element: Element) => getComputedStyle(element))
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
