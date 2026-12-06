@@ -8,6 +8,8 @@ export function taskError(error: unknown): string {
   const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : ''
   const messages: Record<string, string> = {
     dispatch_round_limit_exceeded:'任务已停止调度，请复制原意图为新草稿并重新确认。',
+    candidate_execution_finished:'该手机已回报本目标最终失败，不再自动下发；如需再次发送，请创建新任务并确认。',
+    authorized_candidates_failed:'授权候选均已回报最终失败，任务已停止调度；如需再次发送，请创建新任务并确认。',
     dispatch_candidate_already_visited:'该手机本轮已尝试，请等待平台按剩余轮次自动调度。',
     forbidden: '当前账号没有全局系统管理员权限，请核对账号状态与权限。',
     unauthorized: '登录已失效，请重新登录后查看任务记录，核实原操作结果。',
@@ -87,6 +89,8 @@ export function attemptFailureReason(reason:string | null | undefined):string {
     execution_not_started:'本次执行尚未开始即结束',
 
     dispatch_round_limit_exceeded:'候选手机已遍历 3 轮，已停止自动下发',
+    authorized_candidates_failed:'授权候选均已回报最终失败，已停止自动下发',
+    candidate_execution_finished:'该手机已回报本目标最终失败，不再自动下发',
     delivery_not_received_timeout:'旧尝试未在其接收期限内收到回执',
     receipt_timeout:'60 秒内未收到执行包落盘确认，平台按授权候选继续调度',
     result_timeout:'执行包接收确认后 5 分钟未收到最终结果',

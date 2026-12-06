@@ -22,7 +22,7 @@ export const stageLabels: Record<string, string> = {
   completed: '已发送',
   stopped: '已停止',
   confirmation_expired: '授权已到期',
-  dispatch_failed: '三轮下发已耗尽',
+  dispatch_failed: '下发失败，已停止自动下发',
   needs_review: '结果待核对',
 }
 export const resultLabels: Record<string, string> = {
@@ -33,6 +33,7 @@ export const resultLabels: Record<string, string> = {
   failed: '失败',
   passed: '检查通过',
   skipped: '已跳过',
+  excluded: '不再选择该候选',
   assigned: '已分配',
   executing: '等待结果',
   waiting_resources: '等待资源',
