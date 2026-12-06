@@ -635,10 +635,22 @@ impl Repository {
         self.management_read_audit(a, "source-credential-secret-reveals")
             .await?;
         let mut tx = self.0.begin().await?;
+        let source: Uuid =
+            sqlx::query_scalar("SELECT source_id FROM source_credentials WHERE key_id=$1")
+                .bind(key)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or(Fault("not_found"))?;
+        sqlx::query("SELECT source_id FROM source_callers WHERE source_id=$1 FOR SHARE")
+            .bind(source)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(Fault("not_found"))?;
         let row = sqlx::query(
-            "SELECT source_id,encrypted_secret FROM source_credentials WHERE key_id=$1 FOR UPDATE",
+            "SELECT source_id,encrypted_secret FROM source_credentials WHERE key_id=$1 AND source_id=$2 FOR KEY SHARE",
         )
         .bind(key)
+        .bind(source)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(Fault("not_found"))?;
