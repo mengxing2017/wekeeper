@@ -1,7 +1,11 @@
-import {mobileReceivingConfigurations,wecomReceivingConfigurations,type ReceivingChannel} from '@wekeeper/api-contract/receiving-configurations'
-import {businessDirectory} from '@wekeeper/api-contract/business-directory'
+import {browserClient} from '../../../identity/api'
+import {createBusinessDirectoryClient} from '@wekeeper/api-contract/business-directory'
+import {createReceivingConfigurationClient, type ReceivingChannel} from '@wekeeper/api-contract/receiving-configurations'
+
+export const businessDirectory=createBusinessDirectoryClient(browserClient)
+
 export type {ReceivingChannel,ReceivingConfiguration,ReceivingConfigurationInput,ReceivingTargetInput,ReceivingTargetResult,ReceivingResources} from '@wekeeper/api-contract/receiving-configurations'
-export const receivingConfigurations=(channel:ReceivingChannel)=>channel==='mobile'?mobileReceivingConfigurations:wecomReceivingConfigurations
+export const receivingConfigurations=(channel:ReceivingChannel)=>createReceivingConfigurationClient(browserClient,channel)
 export async function receivingUnits(){
  const units:{id:string;name:string}[]=[]
  for(let page=1;;page++) {const platforms=await businessDirectory.platforms(page)
