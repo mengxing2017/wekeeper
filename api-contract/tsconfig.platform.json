@@ -8,18 +8,6 @@
     "skipLibCheck": false
   },
   "include": [
-    "src/modules/receiving-configurations/client.ts",
-    "src/http/client.ts",
-    "src/modules/identity/index.ts",
-    "src/modules/business-directory/client.ts",
-    "src/modules/media/index.ts",
-    "src/modules/wecom-distribution/client.ts",
-    "src/modules/mobile-execution/shared-send/client.ts",
-    "src/modules/source-access/routing-client.ts",
-    "src/modules/source-access/receipts-client.ts",
-    "src/modules/source-access/automation-client.ts",
-    "src/modules/source-access/keywords-client.ts",
-    "src/modules/advertising/client.ts",
-    "src/modules/advertising/material-client.ts"
+    "src/**/*.ts"
   ]
 }

@@ -1,4 +1,3 @@
-import { requestResource } from "../../../http";
 import type { Client } from "../../../http/client";
 export interface DispatchQuery {
   cursor?: string;
@@ -178,4 +177,3 @@ export function createDispatchRecordsClient({
       ),
   };
 }
-export const dispatchRecords = createDispatchRecordsClient({ requestResource });

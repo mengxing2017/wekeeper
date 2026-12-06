@@ -30,6 +30,15 @@ export interface TransportResponse {
   body: unknown
 }
 export type Transport = (request: TransportRequest) => Promise<TransportResponse>
+export function queryString(values: Record<string, unknown>): string {
+  const encode = (value: string) => encodeURIComponent(value)
+    .replace(/[!'()~]/g, character => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)
+    .replace(/%20/g, '+')
+  return Object.entries(values)
+    .filter(([, value]) => value !== undefined)
+    .map(([key, value]) => `${encode(key)}=${encode(String(value))}`)
+    .join('&')
+}
 export function assertApiPath(path: string) {
   const pathname=path.split('?')[0]
   if (

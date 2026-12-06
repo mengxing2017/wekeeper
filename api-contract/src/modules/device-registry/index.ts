@@ -1,4 +1,4 @@
-import {requestResource,requestCollection,type Collection} from "../../http";
+import type {Client, Collection} from '../../http/client'
 export type UUID=string;
 export interface Row {
   id: UUID;
@@ -64,48 +64,50 @@ export interface RevisionReason {
 }
 const segment = (id: string) => encodeURIComponent(id);
 const devices = "/api/v1/platform/execution-devices";
-function write<T>(
-  path: string,
-  method: string,
-  input: unknown,
-  key: string,
-): Promise<T> {
-  if (!key.trim() || key.length > 128)
-    throw new Error("Idempotency-Key must contain 1–128 characters");
-  return requestResource<T>(path, method, input, undefined, {
-    "Idempotency-Key": key,
-  });
-}
-function list<T>(path: string, page = 1, size = 30): Promise<Collection<T>> {
-  return requestCollection<T>(
-    `${path}?page[number]=${page}&page[size]=${size}`,
-  );
-}
-export const deviceRegistryApi={
-  devices: (page?: number, size?: number) => list<Device>(devices, page, size),
-  device: (id: UUID) => requestResource<Device>(`${devices}/${segment(id)}`),
-  /** New registrations are enabled; existing disabled/revoked devices are not re-enabled. */
-  createDevice: (input: { name: string }, key: string) =>
-    write<Device>(devices, "POST", input, key),
-  updateDevice: (
-    id: UUID,
-    input: RevisionReason & { enabled: boolean },
+export function createDeviceRegistryClient({requestResource, requestCollection}:Pick<Client,'requestResource'|'requestCollection'>) {
+  function write<T>(
+    path: string,
+    method: string,
+    input: unknown,
     key: string,
-  ) => write<Device>(`${devices}/${segment(id)}`, "PATCH", input, key),
-  enrollment: (id: UUID, input: { expected_revision: number }, key: string) =>
-    write<Enrollment>(
-      `${devices}/${segment(id)}/enrollments`,
-      "POST",
-      input,
-      key,
-    ),
-  revoke: (id: UUID, input: RevisionReason, key: string) =>
-    write<Device>(
-      `${devices}/${segment(id)}/credential-revocations`,
-      "POST",
-      input,
-      key,
-    ),
-  controlPresence: (id: UUID) => requestResource<DeviceControlPresence>(`${devices}/${segment(id)}/control`),
-  controlCommand: (id: UUID, kind: DeviceControlKind, key: string) => write<DeviceControlCommand>(`${devices}/${segment(id)}/control`, "POST", { kind }, key),
+  ): Promise<T> {
+    if (!key.trim() || key.length > 128)
+      throw new Error("Idempotency-Key must contain 1–128 characters");
+    return requestResource<T>(path, method, input, undefined, {
+      "Idempotency-Key": key,
+    });
+  }
+  function list<T>(path: string, page = 1, size = 30): Promise<Collection<T>> {
+    return requestCollection<T>(
+      `${path}?page[number]=${page}&page[size]=${size}`,
+    );
+  }
+  return {
+    devices: (page?: number, size?: number) => list<Device>(devices, page, size),
+    device: (id: UUID) => requestResource<Device>(`${devices}/${segment(id)}`),
+    /** New registrations are enabled; existing disabled/revoked devices are not re-enabled. */
+    createDevice: (input: { name: string }, key: string) =>
+      write<Device>(devices, "POST", input, key),
+    updateDevice: (
+      id: UUID,
+      input: RevisionReason & { enabled: boolean },
+      key: string,
+    ) => write<Device>(`${devices}/${segment(id)}`, "PATCH", input, key),
+    enrollment: (id: UUID, input: { expected_revision: number }, key: string) =>
+      write<Enrollment>(
+        `${devices}/${segment(id)}/enrollments`,
+        "POST",
+        input,
+        key,
+      ),
+    revoke: (id: UUID, input: RevisionReason, key: string) =>
+      write<Device>(
+        `${devices}/${segment(id)}/credential-revocations`,
+        "POST",
+        input,
+        key,
+      ),
+    controlPresence: (id: UUID) => requestResource<DeviceControlPresence>(`${devices}/${segment(id)}/control`),
+    controlCommand: (id: UUID, kind: DeviceControlKind, key: string) => write<DeviceControlCommand>(`${devices}/${segment(id)}/control`, "POST", { kind }, key),
+  }
 }
