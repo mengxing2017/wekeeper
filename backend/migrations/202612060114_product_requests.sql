@@ -1,12 +1,7 @@
--- 业务请求、预览与决策审计。
--- 空库初始化基线；后续结构变更使用新增递增迁移。
-
--- function
 CREATE FUNCTION product_events_immutable() RETURNS trigger
     LANGUAGE plpgsql
     AS $$ BEGIN RAISE EXCEPTION 'immutable business event'; END $$;
 
--- table
 CREATE TABLE product_decision_replays (
     request_id uuid NOT NULL,
     previous_revision bigint NOT NULL,
@@ -54,7 +49,6 @@ CREATE TABLE product_requests (
     CONSTRAINT product_requests_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'investigating'::text, 'waiting_user'::text, 'approved'::text, 'declined'::text, 'resolved'::text, 'revoked'::text])))
 );
 
--- constraint
 ALTER TABLE ONLY product_decision_replays
     ADD CONSTRAINT product_decision_replays_pkey PRIMARY KEY (request_id, previous_revision);
 
@@ -67,33 +61,6 @@ ALTER TABLE ONLY product_request_events
 ALTER TABLE ONLY product_requests
     ADD CONSTRAINT product_requests_pkey PRIMARY KEY (id);
 
--- index
 CREATE INDEX product_previews_expiry ON product_previews USING btree (expires_at) WHERE (result IS NULL);
 
 CREATE UNIQUE INDEX product_requests_open ON product_requests USING btree (kind, context_key) WHERE (state = ANY (ARRAY['pending'::text, 'investigating'::text, 'waiting_user'::text]));
-
--- fk constraint
-ALTER TABLE ONLY product_decision_replays
-    ADD CONSTRAINT product_decision_replays_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES accounts(id);
-
-ALTER TABLE ONLY product_decision_replays
-    ADD CONSTRAINT product_decision_replays_request_id_fkey FOREIGN KEY (request_id) REFERENCES product_requests(id);
-
-ALTER TABLE ONLY product_previews
-    ADD CONSTRAINT product_previews_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES accounts(id);
-
-ALTER TABLE ONLY product_request_events
-    ADD CONSTRAINT product_request_events_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES accounts(id);
-
-ALTER TABLE ONLY product_request_events
-    ADD CONSTRAINT product_request_events_request_id_fkey FOREIGN KEY (request_id) REFERENCES product_requests(id);
-
-ALTER TABLE ONLY product_requests
-    ADD CONSTRAINT product_requests_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES accounts(id);
-
-ALTER TABLE ONLY product_requests
-    ADD CONSTRAINT product_requests_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES accounts(id);
-
--- trigger
-CREATE TRIGGER product_request_events_immutable BEFORE DELETE OR UPDATE ON product_request_events FOR EACH ROW EXECUTE FUNCTION product_events_immutable();
-

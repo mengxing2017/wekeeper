@@ -1,7 +1,3 @@
--- 账号、会话、系统审计与应用元数据。
--- 空库初始化基线；后续结构变更使用新增递增迁移。
-
--- table
 CREATE TABLE accounts (
     id uuid NOT NULL,
     username text NOT NULL,
@@ -75,7 +71,6 @@ CREATE TABLE sessions (
     CONSTRAINT sessions_kind_check CHECK ((kind = ANY (ARRAY['browser'::text, 'miniapp'::text])))
 );
 
--- constraint
 ALTER TABLE ONLY accounts
     ADD CONSTRAINT accounts_pkey PRIMARY KEY (id);
 
@@ -109,18 +104,6 @@ ALTER TABLE ONLY platform_cache
 ALTER TABLE ONLY sessions
     ADD CONSTRAINT sessions_pkey PRIMARY KEY (token_hash);
 
--- index
 CREATE INDEX audit_created_page ON audit_events USING btree (created_at DESC, id DESC);
 
 CREATE INDEX sessions_expiry ON sessions USING btree (expires_at);
-
--- fk constraint
-ALTER TABLE ONLY audit_events
-    ADD CONSTRAINT audit_events_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES accounts(id);
-
-ALTER TABLE ONLY media_assets
-    ADD CONSTRAINT media_assets_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES accounts(id);
-
-ALTER TABLE ONLY sessions
-    ADD CONSTRAINT sessions_account_id_fkey FOREIGN KEY (account_id) REFERENCES accounts(id);
-

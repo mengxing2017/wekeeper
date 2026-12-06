@@ -1,7 +1,3 @@
--- 逐消息编排、执行证据与结果队列。
--- 空库初始化基线；后续结构变更使用新增递增迁移。
-
--- function
 CREATE FUNCTION channel_batch_observation() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -46,9 +42,11 @@ CREATE FUNCTION channel_mobile_review_observation() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
- INSERT INTO channel_execution_observations(channel,task_id,target_id,attempt_id,evidence_type,observation_source,normalized_result,detail)
- SELECT 'mobile',i.task_id,i.target_id,a.id,'operator_reconciled','operator',CASE WHEN NEW.decision='manually_confirmed_sent' THEN 'sent' WHEN NEW.decision='verified_not_sent' THEN 'failed' ELSE 'unknown' END,jsonb_build_object('review_id',NEW.id,'decision',NEW.decision,'actor_id',NEW.reviewer)
-  FROM mobile_v9_attempts a JOIN mobile_v9_task_items i ON i.id=a.item_id WHERE a.id=NEW.attempt_id;
+ INSERT INTO channel_execution_observations(channel,task_id,target_id,attempt_id,execution_id,evidence_type,observation_source,normalized_result,detail)
+ SELECT 'mobile',i.task_id,i.target_id,a.id,NEW.execution_id,'operator_reconciled','operator',
+ CASE WHEN NEW.decision='manually_confirmed_sent' THEN 'sent' WHEN NEW.decision='verified_not_sent' THEN 'failed' ELSE 'unknown' END,
+ jsonb_build_object('review_id',NEW.id,'decision',NEW.decision,'actor_id',NEW.reviewer,'attempt_revision',NEW.attempt_revision)
+ FROM mobile_v9_attempts a JOIN mobile_v9_task_items i ON i.id=a.item_id WHERE a.id=NEW.attempt_id;
  RETURN NEW;
 END $$;
 
@@ -110,6 +108,23 @@ BEGIN
  RETURN NEW;
 END $$;
 
+CREATE FUNCTION orchestration_content_immutable() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF OLD.content_frozen_at IS NOT NULL AND (
+        NEW.message_id IS DISTINCT FROM OLD.message_id
+        OR NEW.content IS DISTINCT FROM OLD.content
+        OR NEW.decision IS DISTINCT FROM OLD.decision
+        OR NEW.plans IS DISTINCT FROM OLD.plans
+        OR NEW.content_frozen_at IS DISTINCT FROM OLD.content_frozen_at
+        OR NEW.state IN ('pending','preparing')
+    ) THEN
+        RAISE EXCEPTION 'frozen message content and advertising decision are immutable';
+    END IF;
+    RETURN NEW;
+END $$;
+
 CREATE FUNCTION orchestration_dispatch_fixed() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -150,7 +165,6 @@ BEGIN
  RETURN NEW;
 END $$;
 
--- table
 CREATE TABLE channel_execution_observations (
     id bigint NOT NULL,
     channel text NOT NULL,
@@ -171,6 +185,15 @@ CREATE TABLE channel_execution_observations (
     CONSTRAINT channel_execution_observations_channel_check CHECK ((channel = ANY (ARRAY['wecom'::text, 'mobile'::text])))
 );
 
+CREATE SEQUENCE channel_execution_observations_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+ALTER SEQUENCE channel_execution_observations_id_seq OWNED BY channel_execution_observations.id;
+
 CREATE TABLE channel_receiving_configurations (
     id uuid NOT NULL,
     business_unit_id uuid NOT NULL,
@@ -178,6 +201,9 @@ CREATE TABLE channel_receiving_configurations (
     configuration jsonb NOT NULL,
     authorized_by uuid NOT NULL,
     updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    revision bigint DEFAULT 1 NOT NULL,
+    next_target_id uuid,
+    next_device_id uuid,
     CONSTRAINT channel_receiving_configurations_channel_check CHECK ((channel = ANY (ARRAY['mobile'::text, 'wecom'::text])))
 );
 
@@ -256,6 +282,8 @@ CREATE TABLE orchestration_dispatches (
     keyword_decision jsonb,
     stage_entered_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     last_error_code text,
+    content_frozen_at timestamp with time zone,
+    CONSTRAINT orchestration_content_frozen CHECK ((((state <> ALL (ARRAY['ready'::text, 'delegated'::text])) OR (content_frozen_at IS NOT NULL)) AND ((content_frozen_at IS NULL) OR (((decision ->> 'content'::text) IS NOT NULL) AND ((decision ->> 'content'::text) = content) AND ((decision ->> 'reason'::text) IS NOT NULL) AND (decision ? 'selected_ad'::text) AND (decision ? 'selection_count'::text) AND (((decision ->> 'reason'::text) <> 'selected'::text) OR (((decision -> 'selected_ad'::text) <> 'null'::jsonb) AND (jsonb_typeof((decision -> 'selection_count'::text)) = 'number'::text))))))),
     CONSTRAINT orchestration_dispatches_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'preparing'::text, 'ready'::text, 'delegated'::text, 'failed'::text, 'historical'::text])))
 );
 
@@ -277,21 +305,8 @@ CREATE TABLE orchestration_result_queue (
     message_id uuid NOT NULL
 );
 
--- sequence
-CREATE SEQUENCE channel_execution_observations_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
--- sequence owned by
-ALTER SEQUENCE channel_execution_observations_id_seq OWNED BY channel_execution_observations.id;
-
--- default
 ALTER TABLE ONLY channel_execution_observations ALTER COLUMN id SET DEFAULT nextval('channel_execution_observations_id_seq'::regclass);
 
--- constraint
 ALTER TABLE ONLY channel_execution_observations
     ADD CONSTRAINT channel_execution_observations_pkey PRIMARY KEY (id);
 
@@ -340,7 +355,6 @@ ALTER TABLE ONLY orchestration_messages
 ALTER TABLE ONLY orchestration_result_queue
     ADD CONSTRAINT orchestration_result_queue_pkey PRIMARY KEY (message_id);
 
--- index
 CREATE INDEX channel_observation_attempt ON channel_execution_observations USING btree (attempt_id, id);
 
 CREATE INDEX channel_observation_batch ON channel_execution_observations USING btree (batch_id, id);
@@ -354,50 +368,3 @@ CREATE INDEX distribution_resource_usage_window ON distribution_resource_usage U
 CREATE INDEX orchestration_delegate_message ON orchestration_delegates USING btree (message_id);
 
 CREATE INDEX orchestration_receipt_lookup ON orchestration_messages USING btree (evidence_ref);
-
--- fk constraint
-ALTER TABLE ONLY channel_receiving_configurations
-    ADD CONSTRAINT channel_receiving_configurations_authorized_by_fkey FOREIGN KEY (authorized_by) REFERENCES accounts(id);
-
-ALTER TABLE ONLY channel_receiving_configurations
-    ADD CONSTRAINT channel_receiving_configurations_business_unit_id_fkey FOREIGN KEY (business_unit_id) REFERENCES business_units(id);
-
-ALTER TABLE ONLY distribution_resource_usage
-    ADD CONSTRAINT distribution_resource_usage_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES broadcast_batches(id);
-
-ALTER TABLE ONLY distribution_resource_usage
-    ADD CONSTRAINT distribution_resource_usage_source_namespace_fkey FOREIGN KEY (source_namespace) REFERENCES distribution_sources(namespace);
-
-ALTER TABLE ONLY distribution_source_turns
-    ADD CONSTRAINT distribution_source_turns_source_namespace_fkey FOREIGN KEY (source_namespace) REFERENCES distribution_sources(namespace);
-
-ALTER TABLE ONLY orchestration_delegates
-    ADD CONSTRAINT orchestration_delegates_message_id_fkey FOREIGN KEY (message_id) REFERENCES orchestration_messages(id);
-
-ALTER TABLE ONLY orchestration_delegates
-    ADD CONSTRAINT orchestration_delegates_snapshot_id_fkey FOREIGN KEY (snapshot_id) REFERENCES distribution_message_snapshots(id);
-
-ALTER TABLE ONLY orchestration_dispatches
-    ADD CONSTRAINT orchestration_dispatches_message_id_fkey FOREIGN KEY (message_id) REFERENCES orchestration_messages(id);
-
-ALTER TABLE ONLY orchestration_messages
-    ADD CONSTRAINT orchestration_messages_platform_id_unit_id_fkey FOREIGN KEY (platform_id, unit_id) REFERENCES business_units(platform_id, id);
-
-ALTER TABLE ONLY orchestration_result_queue
-    ADD CONSTRAINT orchestration_result_queue_message_id_fkey FOREIGN KEY (message_id) REFERENCES orchestration_messages(id);
-
--- trigger
-CREATE TRIGGER channel_observations_immutable BEFORE DELETE OR UPDATE ON channel_execution_observations FOR EACH ROW EXECUTE FUNCTION source_routing_immutable();
-
-CREATE TRIGGER distribution_snapshot_immutable BEFORE DELETE OR UPDATE ON distribution_message_snapshots FOR EACH ROW EXECUTE FUNCTION distribution_snapshot_immutable();
-
-CREATE TRIGGER message_delegate_created AFTER INSERT ON orchestration_delegates FOR EACH ROW EXECUTE FUNCTION orchestration_result_changed();
-
-CREATE TRIGGER message_dispatch_progress BEFORE UPDATE ON orchestration_dispatches FOR EACH ROW EXECUTE FUNCTION message_progress_clock();
-
-CREATE TRIGGER orchestration_delegate_immutable BEFORE DELETE OR UPDATE ON orchestration_delegates FOR EACH ROW EXECUTE FUNCTION orchestration_message_immutable();
-
-CREATE TRIGGER orchestration_dispatch_fixed BEFORE UPDATE ON orchestration_dispatches FOR EACH ROW EXECUTE FUNCTION orchestration_dispatch_fixed();
-
-CREATE TRIGGER orchestration_message_immutable BEFORE DELETE OR UPDATE ON orchestration_messages FOR EACH ROW EXECUTE FUNCTION orchestration_message_immutable();
-

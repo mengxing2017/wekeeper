@@ -1,7 +1,3 @@
--- 设备注册、凭据与 WSS 控制连接。
--- 空库初始化基线；后续结构变更使用新增递增迁移。
-
--- table
 CREATE TABLE device_control_commands (
     id uuid NOT NULL,
     sequence bigint NOT NULL,
@@ -9,7 +5,6 @@ CREATE TABLE device_control_commands (
     kind text NOT NULL,
     state text DEFAULT 'queued'::text NOT NULL,
     resource_id uuid,
-    desired_revision bigint,
     request_key text,
     request_digest text,
     actor_id uuid,
@@ -18,9 +13,19 @@ CREATE TABLE device_control_commands (
     accepted_at timestamp with time zone,
     completed_at timestamp with time zone,
     result_code text,
+    CONSTRAINT device_control_command_result_code CHECK (((result_code IS NULL) OR (result_code = ANY (ARRAY['applied'::text, 'status_reported'::text, 'execution_cancelled'::text, 'execution_not_found'::text, 'already_finished'::text, 'unsupported'::text, 'protocol_error'::text])))),
     CONSTRAINT device_control_commands_kind_check CHECK ((kind = ANY (ARRAY['cancel_execution'::text, 'configuration_changed'::text, 'request_status'::text]))),
     CONSTRAINT device_control_commands_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'delivered'::text, 'accepted'::text, 'completed'::text, 'rejected'::text, 'expired'::text])))
 );
+
+CREATE SEQUENCE device_control_commands_sequence_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+ALTER SEQUENCE device_control_commands_sequence_seq OWNED BY device_control_commands.sequence;
 
 CREATE TABLE device_control_policy (
     singleton boolean DEFAULT true NOT NULL,
@@ -40,18 +45,13 @@ CREATE TABLE device_control_sessions (
     transport text NOT NULL,
     connected boolean DEFAULT true NOT NULL,
     last_heartbeat_at timestamp with time zone,
-    readiness text DEFAULT 'waiting'::text NOT NULL,
-    block_reason text,
-    desired_paused boolean DEFAULT false NOT NULL,
-    desired_revision bigint DEFAULT 0 NOT NULL,
     credential_generation bigint,
     connected_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     last_disconnected_at timestamp with time zone,
     disconnect_reason text,
     presence_started_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     runtime_epoch uuid,
-    CONSTRAINT device_control_sessions_transport_check CHECK ((transport = 'wss'::text)),
-    CONSTRAINT remote_hosting_pause_retired CHECK ((NOT desired_paused))
+    CONSTRAINT device_control_sessions_transport_check CHECK ((transport = 'wss'::text))
 );
 
 CREATE TABLE device_credentials (
@@ -123,21 +123,8 @@ CREATE TABLE device_registry_operations (
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL
 );
 
--- sequence
-CREATE SEQUENCE device_control_commands_sequence_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
--- sequence owned by
-ALTER SEQUENCE device_control_commands_sequence_seq OWNED BY device_control_commands.sequence;
-
--- default
 ALTER TABLE ONLY device_control_commands ALTER COLUMN sequence SET DEFAULT nextval('device_control_commands_sequence_seq'::regclass);
 
--- constraint
 ALTER TABLE ONLY device_control_commands
     ADD CONSTRAINT device_control_commands_device_id_request_key_key UNIQUE (device_id, request_key);
 
@@ -180,39 +167,11 @@ ALTER TABLE ONLY device_registry_operations
 ALTER TABLE ONLY execution_devices
     ADD CONSTRAINT execution_devices_pkey PRIMARY KEY (id);
 
--- check constraint
 ALTER TABLE device_control_commands
     ADD CONSTRAINT remote_hosting_commands_retired CHECK ((kind <> ALL (ARRAY['pause_execution'::text, 'resume_execution'::text]))) NOT VALID;
 
--- index
 CREATE INDEX device_control_pending ON device_control_commands USING btree (device_id, sequence) WHERE (state = ANY (ARRAY['queued'::text, 'delivered'::text, 'accepted'::text]));
 
 CREATE UNIQUE INDEX device_credential_pending_renewal ON device_credential_renewals USING btree (previous_hash) WHERE (activated_at IS NULL);
 
 CREATE INDEX device_pairing_attempt_windows_reset ON device_pairing_attempt_windows USING btree (reset_at);
-
--- fk constraint
-ALTER TABLE ONLY device_control_commands
-    ADD CONSTRAINT device_control_commands_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES accounts(id);
-
-ALTER TABLE ONLY device_control_commands
-    ADD CONSTRAINT device_control_commands_device_id_fkey FOREIGN KEY (device_id) REFERENCES execution_devices(id);
-
-ALTER TABLE ONLY device_control_pulse_receipts
-    ADD CONSTRAINT device_control_pulse_receipts_device_id_fkey FOREIGN KEY (device_id) REFERENCES execution_devices(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY device_control_sessions
-    ADD CONSTRAINT device_control_sessions_device_id_fkey FOREIGN KEY (device_id) REFERENCES execution_devices(id);
-
-ALTER TABLE ONLY device_credential_renewals
-    ADD CONSTRAINT device_credential_renewals_candidate_hash_fkey FOREIGN KEY (candidate_hash) REFERENCES device_credentials(token_hash);
-
-ALTER TABLE ONLY device_credential_renewals
-    ADD CONSTRAINT device_credential_renewals_previous_hash_fkey FOREIGN KEY (previous_hash) REFERENCES device_credentials(token_hash);
-
-ALTER TABLE ONLY device_credentials
-    ADD CONSTRAINT device_credentials_device_id_fkey FOREIGN KEY (device_id) REFERENCES execution_devices(id);
-
-ALTER TABLE ONLY device_enrollments
-    ADD CONSTRAINT device_enrollments_device_id_fkey FOREIGN KEY (device_id) REFERENCES execution_devices(id);
-

@@ -1,7 +1,3 @@
--- 企业微信通讯录、群资源与发送资格。
--- 空库初始化基线；后续结构变更使用新增递增迁移。
-
--- function
 CREATE FUNCTION check_wecom_directory_group() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -12,7 +8,6 @@ BEGIN
  RETURN NEW;
 END $$;
 
--- table
 CREATE TABLE official_channel_controls (
     credential_scope text NOT NULL,
     paused boolean DEFAULT false NOT NULL,
@@ -184,7 +179,6 @@ CREATE TABLE wecom_sender_qualifications (
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
--- constraint
 ALTER TABLE ONLY official_channel_controls
     ADD CONSTRAINT official_channel_controls_pkey PRIMARY KEY (credential_scope);
 
@@ -239,7 +233,6 @@ ALTER TABLE ONLY wecom_members
 ALTER TABLE ONLY wecom_sender_qualifications
     ADD CONSTRAINT wecom_sender_qualifications_pkey PRIMARY KEY (account_id);
 
--- index
 CREATE INDEX wecom_assets_member ON wecom_asset_objects USING btree (kind, member_key);
 
 CREATE UNIQUE INDEX wecom_assets_one_active ON wecom_asset_sync_runs USING btree (dataset) WHERE (state = ANY (ARRAY['queued'::text, 'running'::text]));
@@ -249,38 +242,3 @@ CREATE INDEX wecom_assets_parent ON wecom_asset_objects USING btree (kind, paren
 CREATE UNIQUE INDEX wecom_directory_one_job ON wecom_directory_sync_runs USING btree ((true)) WHERE (state = ANY (ARRAY['queued'::text, 'running'::text]));
 
 CREATE UNIQUE INDEX wecom_group_member_identity ON wecom_asset_objects USING btree (corp_id, parent_key, member_type, member_key) WHERE (kind = 'members'::text);
-
--- fk constraint
-ALTER TABLE ONLY official_channel_controls
-    ADD CONSTRAINT official_channel_controls_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES accounts(id);
-
-ALTER TABLE ONLY wecom_asset_owner_exclusions
-    ADD CONSTRAINT wecom_asset_owner_exclusions_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES accounts(id);
-
-ALTER TABLE ONLY wecom_asset_objects
-    ADD CONSTRAINT wecom_asset_parent_identity FOREIGN KEY (corp_id, parent_kind, parent_key) REFERENCES wecom_asset_objects(corp_id, kind, key) DEFERRABLE INITIALLY DEFERRED;
-
-ALTER TABLE ONLY wecom_asset_sync_items
-    ADD CONSTRAINT wecom_asset_sync_items_run_id_fkey FOREIGN KEY (run_id) REFERENCES wecom_asset_sync_runs(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY wecom_asset_sync_runs
-    ADD CONSTRAINT wecom_asset_sync_runs_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES accounts(id);
-
-ALTER TABLE ONLY wecom_asset_sync_runs
-    ADD CONSTRAINT wecom_asset_sync_runs_dataset_fkey FOREIGN KEY (dataset) REFERENCES wecom_asset_sync_state(dataset);
-
-ALTER TABLE ONLY wecom_directory_sync_runs
-    ADD CONSTRAINT wecom_directory_sync_runs_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES accounts(id);
-
-ALTER TABLE ONLY wecom_groups
-    ADD CONSTRAINT wecom_groups_directory_group_id_fkey FOREIGN KEY (directory_group_id) REFERENCES wecom_asset_objects(id);
-
-ALTER TABLE ONLY wecom_sender_qualifications
-    ADD CONSTRAINT wecom_sender_qualifications_account_id_fkey FOREIGN KEY (account_id) REFERENCES accounts(id);
-
-ALTER TABLE ONLY wecom_sender_qualifications
-    ADD CONSTRAINT wecom_sender_qualifications_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES accounts(id);
-
--- trigger
-CREATE TRIGGER wecom_group_directory_identity BEFORE INSERT OR UPDATE ON wecom_groups FOR EACH ROW EXECUTE FUNCTION check_wecom_directory_group();
-

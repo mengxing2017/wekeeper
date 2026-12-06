@@ -1,7 +1,3 @@
--- 敏感词规则版本与全局开关。
--- 空库初始化基线；后续结构变更使用新增递增迁移。
-
--- function
 CREATE FUNCTION keyword_scope_init(scope text, scope_kind text, object_key text, scope_channel text, scope_label text) RETURNS void
     LANGUAGE plpgsql
     AS $$
@@ -13,7 +9,6 @@ BEGIN
  IF inserted=1 THEN INSERT INTO keyword_rule_versions(id,scope_id,revision,entries,reason) VALUES(version,scope,0,'[]','initial empty rule set'); END IF;
 END $$;
 
--- table
 CREATE TABLE keyword_rule_versions (
     id uuid NOT NULL,
     scope_id text NOT NULL,
@@ -39,7 +34,6 @@ CREATE TABLE keyword_scope_heads (
     CONSTRAINT keyword_scope_heads_kind_check CHECK ((kind = ANY (ARRAY['global'::text, 'source'::text, 'unit'::text, 'route'::text, 'workspace'::text])))
 );
 
--- constraint
 ALTER TABLE ONLY keyword_rule_versions
     ADD CONSTRAINT keyword_rule_versions_pkey PRIMARY KEY (id);
 
@@ -48,17 +42,3 @@ ALTER TABLE ONLY keyword_rule_versions
 
 ALTER TABLE ONLY keyword_scope_heads
     ADD CONSTRAINT keyword_scope_heads_pkey PRIMARY KEY (id);
-
--- fk constraint
-ALTER TABLE ONLY keyword_scope_heads
-    ADD CONSTRAINT keyword_head_version FOREIGN KEY (version_id) REFERENCES keyword_rule_versions(id) DEFERRABLE INITIALLY DEFERRED;
-
-ALTER TABLE ONLY keyword_rule_versions
-    ADD CONSTRAINT keyword_rule_versions_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES accounts(id);
-
-ALTER TABLE ONLY keyword_rule_versions
-    ADD CONSTRAINT keyword_rule_versions_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES keyword_scope_heads(id);
-
--- trigger
-CREATE TRIGGER keyword_versions_immutable BEFORE DELETE OR UPDATE ON keyword_rule_versions FOR EACH ROW EXECUTE FUNCTION source_routing_immutable();
-

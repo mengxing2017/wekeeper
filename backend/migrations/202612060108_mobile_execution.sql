@@ -1,7 +1,3 @@
--- 单次执行授权、交付出站与结果。
--- 空库初始化基线；后续结构变更使用新增递增迁移。
-
--- function
 CREATE FUNCTION notify_execution_superseded() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -10,16 +6,6 @@ BEGIN
  VALUES(gen_random_uuid(),NEW.device_id,'cancel_execution',NEW.id);
  RETURN NEW;
 END $$;
-
--- table
-CREATE TABLE mobile_capability_deliveries (
-    release_id uuid NOT NULL,
-    acceptance_id uuid NOT NULL,
-    supported_apks text[] NOT NULL,
-    provenance jsonb NOT NULL,
-    imported_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
-    CONSTRAINT mobile_capability_deliveries_supported_apks_check CHECK ((cardinality(supported_apks) > 0))
-);
 
 CREATE TABLE mobile_delivery_exchanges (
     id uuid NOT NULL,
@@ -89,15 +75,12 @@ CREATE TABLE mobile_execution_diagnostics (
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL
 );
 
-CREATE TABLE mobile_execution_usage_budgets (
+CREATE TABLE mobile_execution_resource_charges (
     execution_id uuid NOT NULL,
-    usage_id uuid NOT NULL,
-    budget_root uuid NOT NULL
+    binding_id uuid NOT NULL,
+    budget_root uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL
 );
-
--- constraint
-ALTER TABLE ONLY mobile_capability_deliveries
-    ADD CONSTRAINT mobile_capability_deliveries_pkey PRIMARY KEY (release_id);
 
 ALTER TABLE ONLY mobile_delivery_exchanges
     ADD CONSTRAINT mobile_delivery_exchanges_pkey PRIMARY KEY (id);
@@ -117,10 +100,9 @@ ALTER TABLE ONLY mobile_execution_grants
 ALTER TABLE ONLY mobile_execution_grants
     ADD CONSTRAINT mobile_execution_grants_result_id_key UNIQUE (result_id);
 
-ALTER TABLE ONLY mobile_execution_usage_budgets
-    ADD CONSTRAINT mobile_execution_usage_budgets_pkey PRIMARY KEY (execution_id, budget_root);
+ALTER TABLE ONLY mobile_execution_resource_charges
+    ADD CONSTRAINT mobile_execution_resource_charges_pkey PRIMARY KEY (execution_id, budget_root);
 
--- index
 CREATE INDEX mobile_delivery_due ON mobile_execution_delivery_outbox USING btree (next_send_at) WHERE (finished_at IS NULL);
 
 CREATE INDEX mobile_exchange_device ON mobile_delivery_exchanges USING btree (device_id, created_at DESC, id DESC);
@@ -135,46 +117,6 @@ CREATE INDEX mobile_execution_due ON mobile_execution_grants USING btree (result
 
 CREATE INDEX mobile_execution_unapplied ON mobile_execution_grants USING btree (id) WHERE ((result_id IS NOT NULL) AND (NOT applied));
 
-CREATE INDEX mobile_execution_usage_root ON mobile_execution_usage_budgets USING btree (budget_root);
+CREATE INDEX mobile_resource_budget_charges ON mobile_execution_resource_charges USING btree (budget_root);
 
 CREATE UNIQUE INDEX mobile_send_attempt_once ON mobile_execution_grants USING btree (attempt_id) WHERE (kind = 'send'::text);
-
--- fk constraint
-ALTER TABLE ONLY mobile_capability_deliveries
-    ADD CONSTRAINT mobile_capability_deliveries_acceptance_id_fkey FOREIGN KEY (acceptance_id) REFERENCES mobile_v9_acceptance_runs(id);
-
-ALTER TABLE ONLY mobile_capability_deliveries
-    ADD CONSTRAINT mobile_capability_deliveries_release_id_fkey FOREIGN KEY (release_id) REFERENCES mobile_v9_adapter_releases(id);
-
-ALTER TABLE ONLY mobile_delivery_exchanges
-    ADD CONSTRAINT mobile_delivery_exchanges_replay_of_fkey FOREIGN KEY (replay_of) REFERENCES mobile_delivery_exchanges(id);
-
-ALTER TABLE ONLY mobile_execution_delivery_outbox
-    ADD CONSTRAINT mobile_execution_delivery_outbox_execution_id_fkey FOREIGN KEY (execution_id) REFERENCES mobile_execution_grants(id);
-
-ALTER TABLE ONLY mobile_execution_diagnostics
-    ADD CONSTRAINT mobile_execution_diagnostics_device_id_fkey FOREIGN KEY (device_id) REFERENCES execution_devices(id);
-
-ALTER TABLE ONLY mobile_execution_diagnostics
-    ADD CONSTRAINT mobile_execution_diagnostics_execution_id_fkey FOREIGN KEY (execution_id) REFERENCES mobile_execution_grants(id);
-
-ALTER TABLE ONLY mobile_execution_grants
-    ADD CONSTRAINT mobile_execution_grants_attempt_id_fkey FOREIGN KEY (attempt_id) REFERENCES mobile_v9_attempts(id);
-
-ALTER TABLE ONLY mobile_execution_grants
-    ADD CONSTRAINT mobile_execution_grants_device_id_fkey FOREIGN KEY (device_id) REFERENCES execution_devices(id);
-
-ALTER TABLE ONLY mobile_execution_grants
-    ADD CONSTRAINT mobile_execution_grants_inspection_id_fkey FOREIGN KEY (inspection_id) REFERENCES mobile_device_target_bindings(id);
-
-ALTER TABLE ONLY mobile_execution_usage_budgets
-    ADD CONSTRAINT mobile_execution_usage_budgets_execution_id_fkey FOREIGN KEY (execution_id) REFERENCES mobile_execution_grants(id);
-
-ALTER TABLE ONLY mobile_execution_usage_budgets
-    ADD CONSTRAINT mobile_execution_usage_budgets_usage_id_fkey FOREIGN KEY (usage_id) REFERENCES mobile_usages(id);
-
--- trigger
-CREATE TRIGGER execution_superseded AFTER UPDATE OF state ON mobile_execution_grants FOR EACH ROW WHEN (((new.state = 'superseded'::text) AND (old.state = 'active'::text))) EXECUTE FUNCTION notify_execution_superseded();
-
-CREATE TRIGGER mobile_capability_deliveries_immutable BEFORE DELETE OR UPDATE ON mobile_capability_deliveries FOR EACH ROW EXECUTE FUNCTION mobile_capability_evidence_immutable();
-

@@ -1,33 +1,36 @@
--- Project-owned dispatch policy. External source/device wire contracts are unchanged.
-ALTER TABLE channel_receiving_configurations ADD COLUMN revision bigint NOT NULL DEFAULT 1;
-ALTER TABLE channel_receiving_configurations ADD COLUMN next_target_id uuid;
-ALTER TABLE channel_receiving_configurations ADD COLUMN next_device_id uuid;
-CREATE TABLE receiving_dispatch_decisions (
- id uuid PRIMARY KEY, message_id uuid NOT NULL REFERENCES orchestration_messages(id),
- configuration_id uuid NOT NULL REFERENCES channel_receiving_configurations(id), channel text NOT NULL CHECK(channel IN ('mobile','wecom')),
- configuration jsonb NOT NULL, plan jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- UNIQUE(message_id,configuration_id,channel)
-);
-CREATE TABLE receiving_dispatch_targets (
- id uuid PRIMARY KEY, decision_id uuid NOT NULL REFERENCES receiving_dispatch_decisions(id),
- message_id uuid NOT NULL REFERENCES orchestration_messages(id), channel text NOT NULL,
- target_id uuid NOT NULL, target jsonb NOT NULL, plan jsonb NOT NULL,
- expected_count integer NOT NULL CHECK(expected_count>=0), materialized_count integer NOT NULL DEFAULT 0,
- stopped boolean NOT NULL DEFAULT false, not_before timestamptz NOT NULL,
- UNIQUE(message_id,channel,target_id), CHECK(materialized_count BETWEEN 0 AND expected_count)
-);
-CREATE INDEX receiving_materialization_due ON receiving_dispatch_targets(message_id,id) WHERE channel='mobile' AND materialized_count<expected_count;
-CREATE TABLE receiving_dispatch_deliveries (
- id uuid PRIMARY KEY, dispatch_target_id uuid NOT NULL REFERENCES receiving_dispatch_targets(id),
- device_id uuid, position integer NOT NULL, created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- UNIQUE(dispatch_target_id,position)
-);
-CREATE UNIQUE INDEX receiving_delivery_pool ON receiving_dispatch_deliveries(dispatch_target_id) WHERE device_id IS NULL;
-CREATE UNIQUE INDEX receiving_delivery_device ON receiving_dispatch_deliveries(dispatch_target_id,device_id) WHERE device_id IS NOT NULL;
-ALTER TABLE mobile_dispatch_intakes ADD COLUMN delivery_id uuid UNIQUE REFERENCES receiving_dispatch_deliveries(id);
-DROP INDEX mobile_auto_intake_key;
-CREATE UNIQUE INDEX mobile_auto_intake_key ON mobile_dispatch_intakes(delivery_id) WHERE source_kind='source_route';
-ALTER TABLE mobile_dispatch_intakes ADD CONSTRAINT mobile_auto_delivery_required CHECK(source_kind<>'source_route' OR delivery_id IS NOT NULL);
+CREATE VIEW mobile_delivery_exchange_view AS
+ SELECT x.id,
+    x.device_id,
+    x.generation,
+    x.key_digest,
+    x.replay_of,
+    x.intake_id,
+    x.attempt_id,
+    x.execution_id,
+    x.result,
+    x.reason_code,
+    x.response_state,
+    x.created_at,
+    x.finished_at,
+    x.response_at,
+    x.transport,
+    x.connection_id,
+    x.connection_epoch,
+    g.accepted_at,
+    g.receipt_deadline_at,
+    g.result_deadline_at,
+    g.result_received_at,
+    g.superseded_reason,
+        CASE
+            WHEN (g.result_id IS NOT NULL) THEN 'result_recorded'::text
+            WHEN (g.superseded_reason = ANY (ARRAY['receipt_timeout'::text, 'result_timeout'::text])) THEN g.superseded_reason
+            WHEN (g.accepted_at IS NOT NULL) THEN 'awaiting_result'::text
+            WHEN (g.id IS NOT NULL) THEN 'awaiting_receipt'::text
+            ELSE 'delivery_failed'::text
+        END AS reception_state
+   FROM (mobile_delivery_exchanges x
+     LEFT JOIN mobile_execution_grants g ON ((g.id = x.execution_id)));
+
 CREATE VIEW receiving_task_progress AS
  WITH planned AS (
          SELECT d.message_id,
@@ -79,7 +82,7 @@ CREATE VIEW receiving_task_progress AS
                     WHEN 'delegated'::text THEN 0
                     WHEN 'failed'::text THEN 1
                     ELSE 2
-                END, planned.created_at, planned.delegate_id
+                END, planned.created_at
         ), facts AS (
          SELECT f.message_id,
             f.channel,
@@ -325,7 +328,8 @@ CREATE VIEW receiving_task_progress AS
             ELSE 'normal'::text
         END AS severity
    FROM phases;
-CREATE OR REPLACE VIEW mobile_dispatch_record_view AS
+
+CREATE VIEW mobile_dispatch_record_view AS
  SELECT i.id,
     i.source_kind,
     i.message_id,
@@ -410,87 +414,3 @@ CREATE OR REPLACE VIEW mobile_dispatch_record_view AS
      LEFT JOIN execution_devices device ON ((device.id = p.device_id)))
      LEFT JOIN mobile_execution_grants g ON ((g.attempt_id = a.id)))
      LEFT JOIN receiving_task_progress v ON (((v.message_id = i.message_id) AND (v.channel = 'mobile'::text) AND (v.target_id = i.target_id) AND (v.task_id = i.task_id))));
-
-CREATE VIEW receiving_delivery_progress AS
-SELECT d.id,d.dispatch_target_id,d.device_id,d.position,t.message_id,t.target_id,t.target->>'name' AS target_name,
- coalesce(device.name,d.device_id::text) AS device_name,i.id AS intake_id,i.task_id,i.item_id,
- CASE WHEN coalesce(v.outcome,'pending')='sent' THEN 'sent'
-      WHEN i.creation_state='rejected' THEN 'failed'
-      WHEN t.stopped AND i.task_id IS NULL THEN 'failed'
-      WHEN ds.state IN ('completed','stopped','confirmation_expired','dispatch_failed') AND risk.unknown THEN 'unknown'
-      ELSE coalesce(v.outcome,'pending') END AS outcome,
- coalesce(v.stage,CASE WHEN t.stopped THEN 'stopped' ELSE 'creating_tasks' END) AS stage,
- coalesce(v.reason_code,CASE WHEN t.stopped THEN 'task_stopped' ELSE 'intake_registered' END) AS reason_code,
- coalesce(v.historical_risk,false) OR coalesce(risk.unknown,false) AS historical_risk,
- coalesce(v.last_progress_at,d.created_at) AS last_progress_at
-FROM receiving_dispatch_deliveries d JOIN receiving_dispatch_targets t ON t.id=d.dispatch_target_id
-LEFT JOIN execution_devices device ON device.id=d.device_id
-LEFT JOIN mobile_dispatch_intakes i ON i.delivery_id=d.id
-LEFT JOIN mobile_dispatch_record_view v ON v.id=i.id
-LEFT JOIN mobile_v9_dispatch_state ds ON ds.item_id=i.item_id
-LEFT JOIN LATERAL (SELECT bool_or(a.state NOT IN ('verified_not_sent','failed_before_call','observed_sent','manually_confirmed_sent') AND (a.state='unknown' OR g.result_body->>'outcome'='unknown' OR g.result_id IS NULL AND g.id IS NOT NULL)) AS unknown
- FROM mobile_v9_attempts a LEFT JOIN mobile_execution_grants g ON g.attempt_id=a.id WHERE a.item_id=i.item_id) risk ON true;
-CREATE VIEW receiving_target_results AS
-SELECT t.id, t.message_id,t.channel,t.target_id,t.expected_count,t.materialized_count,t.stopped,
- max(d.last_progress_at) AS last_progress_at,bool_or(d.historical_risk) AS historical_risk,
- count(d.id) FILTER(WHERE d.outcome='sent') AS sent,
- count(d.id) FILTER(WHERE d.outcome='failed')+CASE WHEN t.stopped THEN t.expected_count-count(d.id) ELSE 0 END AS failed,
- count(d.id) FILTER(WHERE d.outcome='unknown') AS unknown,
- CASE WHEN t.stopped THEN 0 ELSE t.expected_count-count(d.id) END+count(d.id) FILTER(WHERE d.outcome='pending') AS pending,
- CASE WHEN t.expected_count=0 THEN 'failed'
- WHEN NOT t.stopped AND (t.materialized_count<t.expected_count OR count(d.id) FILTER(WHERE d.outcome='pending')>0) THEN 'pending'
- WHEN count(d.id) FILTER(WHERE d.outcome='sent')=t.expected_count THEN 'sent'
- WHEN count(d.id) FILTER(WHERE d.outcome='unknown')>0 THEN 'unknown'
- ELSE 'failed' END AS outcome
-FROM receiving_dispatch_targets t LEFT JOIN receiving_delivery_progress d ON d.dispatch_target_id=t.id
-WHERE t.channel='mobile' GROUP BY t.id;
-CREATE OR REPLACE VIEW orchestration_delivery_progress AS
-SELECT r.message_id,
-r.channel,
-r.target_id,
-r.target_name,
-r.delegate_id,
-r.task_id,
-r.delegate_state,
-r.delegate_reason,
-r.created_at,
-r.process_retry_at,
-r.process_error,
-r.target,
-r.item_id,
-r.dispatch_state,
-r.dispatch_reason,
-r.next_retry_at,
-r.attempt_id,
-r.attempt_state,
-r.attempt_no,
-r.device_id,
-r.device_presence,
-r.device_enabled,
-r.device_busy,
-r.assigned_at,
-r.accepted_at,
-r.result_deadline_at,
-r.grant_state,
-r.mobile_stopped,
-r.sent,
-(r.historical_risk OR coalesce(parent.historical_risk,false)) AS historical_risk,
-r.official_target_id,
-r.official_status,
-r.rejected,
-r.batch_state,
-r.stop_state,
-r.error_code,
-r.sync_error,
-r.claimed_at,
-r.last_synced_at,
-r.next_sync_at,
-r.sender,
-greatest(r.last_progress_at,parent.last_progress_at) AS last_progress_at,
-coalesce(parent.outcome,r.outcome) AS outcome,
-CASE WHEN parent.outcome='pending' AND r.outcome<>'pending' THEN 'scheduling' WHEN parent.outcome='pending' THEN r.stage WHEN parent.outcome IS NOT NULL THEN parent.outcome ELSE r.stage END AS stage,
-CASE WHEN parent.outcome='pending' AND r.outcome<>'pending' THEN 'awaiting_phone_responsibilities' WHEN parent.outcome IS NOT NULL AND parent.outcome<>r.outcome THEN parent.outcome ELSE r.reason_code END AS reason_code,
-CASE WHEN parent.outcome='pending' AND r.outcome<>'pending' THEN 'normal' WHEN parent.outcome='unknown' THEN 'attention' WHEN parent.outcome IN ('sent','failed') THEN 'terminal' ELSE r.severity END AS severity FROM (
- SELECT DISTINCT ON(message_id,channel,target_id) * FROM receiving_task_progress
- ORDER BY message_id,channel,target_id,CASE delegate_state WHEN 'delegated' THEN 0 WHEN 'failed' THEN 1 ELSE 2 END,created_at,delegate_id
-) r LEFT JOIN receiving_target_results parent ON parent.message_id=r.message_id AND parent.channel=r.channel AND parent.target_id=r.target_id;

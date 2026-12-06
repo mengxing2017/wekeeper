@@ -1,7 +1,3 @@
--- 手机分发受理、操作与候选核对记录。
--- 空库初始化基线；后续结构变更使用新增递增迁移。
-
--- function
 CREATE FUNCTION mobile_record_attempt() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -67,8 +63,9 @@ CREATE FUNCTION mobile_record_review() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
- INSERT INTO mobile_v9_dispatch_events(intake_id,item_id,attempt_id,kind,reason,result,evidence)
- SELECT i.id,a.item_id,a.id,'manual_review',NEW.decision,NEW.decision,jsonb_build_object('review_id',NEW.id,'reviewer',NEW.reviewer)
+ INSERT INTO mobile_v9_dispatch_events(intake_id,item_id,attempt_id,execution_id,kind,reason,result,evidence)
+ SELECT i.id,a.item_id,a.id,NEW.execution_id,'manual_review',NEW.decision,NEW.decision,
+ jsonb_build_object('review_id',NEW.id,'reviewer',NEW.reviewer,'attempt_revision',NEW.attempt_revision)
  FROM mobile_v9_attempts a JOIN mobile_dispatch_intakes i ON i.item_id=a.item_id WHERE a.id=NEW.attempt_id;
  RETURN NEW;
 END $$;
@@ -83,7 +80,6 @@ BEGIN
  END IF; RETURN NEW;
 END $$;
 
--- table
 CREATE TABLE mobile_dispatch_checks (
     id uuid NOT NULL,
     operation_id uuid,
@@ -118,6 +114,8 @@ CREATE TABLE mobile_dispatch_intakes (
     next_retry_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    delivery_id uuid,
+    CONSTRAINT mobile_auto_delivery_required CHECK (((source_kind <> 'source_route'::text) OR (delivery_id IS NOT NULL))),
     CONSTRAINT mobile_dispatch_intakes_source_kind_check CHECK ((source_kind = ANY (ARRAY['source_route'::text, 'manual'::text])))
 );
 
@@ -135,12 +133,14 @@ CREATE TABLE mobile_dispatch_operations (
     CONSTRAINT mobile_dispatch_operations_kind_check CHECK ((kind = ANY (ARRAY['create'::text, 'evaluate'::text])))
 );
 
--- constraint
 ALTER TABLE ONLY mobile_dispatch_checks
     ADD CONSTRAINT mobile_dispatch_checks_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY mobile_dispatch_intakes
     ADD CONSTRAINT mobile_dispatch_intakes_delegate_id_key UNIQUE (delegate_id);
+
+ALTER TABLE ONLY mobile_dispatch_intakes
+    ADD CONSTRAINT mobile_dispatch_intakes_delivery_id_key UNIQUE (delivery_id);
 
 ALTER TABLE ONLY mobile_dispatch_intakes
     ADD CONSTRAINT mobile_dispatch_intakes_item_id_key UNIQUE (item_id);
@@ -151,8 +151,7 @@ ALTER TABLE ONLY mobile_dispatch_intakes
 ALTER TABLE ONLY mobile_dispatch_operations
     ADD CONSTRAINT mobile_dispatch_operations_pkey PRIMARY KEY (id);
 
--- index
-CREATE UNIQUE INDEX mobile_auto_intake_key ON mobile_dispatch_intakes USING btree (message_id, configuration_id, target_id) NULLS NOT DISTINCT WHERE (source_kind = 'source_route'::text);
+CREATE UNIQUE INDEX mobile_auto_intake_key ON mobile_dispatch_intakes USING btree (delivery_id) WHERE (source_kind = 'source_route'::text);
 
 CREATE INDEX mobile_check_device ON mobile_dispatch_checks USING btree (device_id, created_at DESC, id DESC);
 
@@ -181,17 +180,3 @@ CREATE INDEX mobile_intake_time ON mobile_dispatch_intakes USING btree (created_
 CREATE INDEX mobile_operation_intake ON mobile_dispatch_operations USING btree (intake_id, started_at DESC, id DESC);
 
 CREATE INDEX mobile_operation_started ON mobile_dispatch_operations USING btree (started_at, id) WHERE (result = 'started'::text);
-
--- fk constraint
-ALTER TABLE ONLY mobile_dispatch_checks
-    ADD CONSTRAINT mobile_dispatch_checks_delivery_request_id_fkey FOREIGN KEY (delivery_request_id) REFERENCES mobile_delivery_exchanges(id);
-
-ALTER TABLE ONLY mobile_dispatch_checks
-    ADD CONSTRAINT mobile_dispatch_checks_intake_id_fkey FOREIGN KEY (intake_id) REFERENCES mobile_dispatch_intakes(id);
-
-ALTER TABLE ONLY mobile_dispatch_checks
-    ADD CONSTRAINT mobile_dispatch_checks_operation_id_fkey FOREIGN KEY (operation_id) REFERENCES mobile_dispatch_operations(id);
-
-ALTER TABLE ONLY mobile_dispatch_operations
-    ADD CONSTRAINT mobile_dispatch_operations_intake_id_fkey FOREIGN KEY (intake_id) REFERENCES mobile_dispatch_intakes(id);
-

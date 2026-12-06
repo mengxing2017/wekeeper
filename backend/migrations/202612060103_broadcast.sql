@@ -1,7 +1,3 @@
--- 企业微信分发任务、批次与结果。
--- 空库初始化基线；后续结构变更使用新增递增迁移。
-
--- table
 CREATE TABLE broadcast_batches (
     id uuid NOT NULL,
     task_id uuid NOT NULL,
@@ -138,7 +134,6 @@ CREATE TABLE broadcast_tasks (
     CONSTRAINT broadcast_tasks_state_check CHECK ((state = ANY (ARRAY['draft'::text, 'confirmed'::text, 'abandoned'::text])))
 );
 
--- constraint
 ALTER TABLE ONLY broadcast_batches
     ADD CONSTRAINT broadcast_batches_corp_id_msgid_key UNIQUE (corp_id, msgid);
 
@@ -193,80 +188,8 @@ ALTER TABLE ONLY broadcast_tasks
 ALTER TABLE ONLY broadcast_tasks
     ADD CONSTRAINT broadcast_tasks_pkey PRIMARY KEY (id);
 
--- index
 CREATE INDEX broadcast_events_task ON broadcast_events USING btree (task_id, created_at DESC, id);
 
 CREATE INDEX broadcast_pending ON broadcast_batches USING btree (state, next_sync_at);
 
 CREATE INDEX broadcast_task_created_page ON broadcast_tasks USING btree (created_at DESC, id);
-
--- fk constraint
-ALTER TABLE ONLY broadcast_batches
-    ADD CONSTRAINT broadcast_batches_sender_account_fkey FOREIGN KEY (sender_account) REFERENCES accounts(id);
-
-ALTER TABLE ONLY broadcast_batches
-    ADD CONSTRAINT broadcast_batches_task_id_fkey FOREIGN KEY (task_id) REFERENCES broadcast_tasks(id);
-
-ALTER TABLE ONLY broadcast_draft_requests
-    ADD CONSTRAINT broadcast_draft_requests_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES accounts(id);
-
-ALTER TABLE ONLY broadcast_draft_requests
-    ADD CONSTRAINT broadcast_draft_requests_task_id_fkey FOREIGN KEY (task_id) REFERENCES broadcast_tasks(id);
-
-ALTER TABLE ONLY broadcast_events
-    ADD CONSTRAINT broadcast_events_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES accounts(id);
-
-ALTER TABLE ONLY broadcast_events
-    ADD CONSTRAINT broadcast_events_task_id_fkey FOREIGN KEY (task_id) REFERENCES broadcast_tasks(id);
-
-ALTER TABLE ONLY broadcast_evidence_queries
-    ADD CONSTRAINT broadcast_evidence_queries_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES accounts(id);
-
-ALTER TABLE ONLY broadcast_evidence_queries
-    ADD CONSTRAINT broadcast_evidence_queries_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES broadcast_batches(id);
-
-ALTER TABLE ONLY broadcast_evidence_queries
-    ADD CONSTRAINT broadcast_evidence_queries_task_id_fkey FOREIGN KEY (task_id) REFERENCES broadcast_tasks(id);
-
-ALTER TABLE ONLY broadcast_operations
-    ADD CONSTRAINT broadcast_operations_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES accounts(id);
-
-ALTER TABLE ONLY broadcast_operations
-    ADD CONSTRAINT broadcast_operations_task_id_batch_id_fkey FOREIGN KEY (task_id, batch_id) REFERENCES broadcast_batches(task_id, id);
-
-ALTER TABLE ONLY broadcast_operations
-    ADD CONSTRAINT broadcast_operations_task_id_fkey FOREIGN KEY (task_id) REFERENCES broadcast_tasks(id);
-
-ALTER TABLE ONLY broadcast_preview_intents
-    ADD CONSTRAINT broadcast_preview_intents_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES accounts(id);
-
-ALTER TABLE ONLY broadcast_preview_intents
-    ADD CONSTRAINT broadcast_preview_intents_task_id_fkey FOREIGN KEY (task_id) REFERENCES broadcast_tasks(id);
-
-ALTER TABLE ONLY broadcast_previews
-    ADD CONSTRAINT broadcast_previews_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES accounts(id);
-
-ALTER TABLE ONLY broadcast_previews
-    ADD CONSTRAINT broadcast_previews_task_id_fkey FOREIGN KEY (task_id) REFERENCES broadcast_tasks(id);
-
-ALTER TABLE ONLY broadcast_targets
-    ADD CONSTRAINT broadcast_targets_group_id_fkey FOREIGN KEY (group_id) REFERENCES wecom_groups(id);
-
-ALTER TABLE ONLY broadcast_targets
-    ADD CONSTRAINT broadcast_targets_task_id_batch_id_fkey FOREIGN KEY (task_id, batch_id) REFERENCES broadcast_batches(task_id, id);
-
-ALTER TABLE ONLY broadcast_task_snapshots
-    ADD CONSTRAINT broadcast_task_snapshots_task_id_fkey FOREIGN KEY (task_id) REFERENCES broadcast_tasks(id);
-
-ALTER TABLE ONLY broadcast_tasks
-    ADD CONSTRAINT broadcast_tasks_authorized_by_fkey FOREIGN KEY (authorized_by) REFERENCES accounts(id);
-
-ALTER TABLE ONLY broadcast_tasks
-    ADD CONSTRAINT broadcast_tasks_confirmed_by_fkey FOREIGN KEY (confirmed_by) REFERENCES accounts(id);
-
-ALTER TABLE ONLY broadcast_tasks
-    ADD CONSTRAINT broadcast_tasks_creator_id_fkey FOREIGN KEY (creator_id) REFERENCES accounts(id);
-
-ALTER TABLE ONLY broadcast_tasks
-    ADD CONSTRAINT broadcast_tasks_source_task_id_fkey FOREIGN KEY (source_task_id) REFERENCES broadcast_tasks(id);
-

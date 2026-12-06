@@ -1,7 +1,3 @@
--- 业务单位、来源路由、收件及消息交接。
--- 空库初始化基线；后续结构变更使用新增递增迁移。
-
--- function
 CREATE FUNCTION business_unit_identity_immutable() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -135,7 +131,6 @@ CREATE FUNCTION source_routing_immutable() RETURNS trigger
     AS $$
 BEGIN RAISE EXCEPTION 'routing history is immutable'; END $$;
 
--- table
 CREATE TABLE business_units (
     id uuid NOT NULL,
     platform_id uuid NOT NULL,
@@ -241,7 +236,6 @@ CREATE TABLE source_routes (
     CONSTRAINT source_routes_status_check CHECK ((status = ANY (ARRAY['active'::text, 'disabled'::text])))
 );
 
--- constraint
 ALTER TABLE ONLY business_units
     ADD CONSTRAINT business_units_pkey PRIMARY KEY (id);
 
@@ -275,7 +269,6 @@ ALTER TABLE ONLY source_routes
 ALTER TABLE ONLY source_routes
     ADD CONSTRAINT source_routes_route_id_source_id_key UNIQUE (route_id, source_id);
 
--- index
 CREATE INDEX business_units_platform ON business_units USING btree (platform_id, id);
 
 CREATE INDEX message_summary_reconcile ON source_receipts USING btree (summary_updated_at, receipt_id);
@@ -284,67 +277,6 @@ CREATE INDEX source_message_handoffs_due ON source_message_handoffs USING btree 
 
 CREATE INDEX source_receipt_route_page ON source_receipts USING btree (route_id, received_at DESC, receipt_id DESC);
 
--- fk constraint
-ALTER TABLE ONLY business_units
-    ADD CONSTRAINT business_units_created_by_fkey FOREIGN KEY (created_by) REFERENCES accounts(id);
+CREATE INDEX statistics_receipt_time ON source_receipts USING btree (received_at, receipt_id);
 
-ALTER TABLE ONLY business_units
-    ADD CONSTRAINT business_units_platform_id_fkey FOREIGN KEY (platform_id) REFERENCES source_callers(source_id);
-
-ALTER TABLE ONLY business_units
-    ADD CONSTRAINT business_units_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES accounts(id);
-
-ALTER TABLE ONLY source_inbox
-    ADD CONSTRAINT source_inbox_receipt_id_fkey FOREIGN KEY (receipt_id) REFERENCES source_receipts(receipt_id);
-
-ALTER TABLE ONLY source_key_routes
-    ADD CONSTRAINT source_key_routes_key_id_source_id_fkey FOREIGN KEY (key_id, source_id) REFERENCES source_credentials(key_id, source_id);
-
-ALTER TABLE ONLY source_key_routes
-    ADD CONSTRAINT source_key_routes_route_id_source_id_fkey FOREIGN KEY (route_id, source_id) REFERENCES source_routes(route_id, source_id);
-
-ALTER TABLE ONLY source_message_handoffs
-    ADD CONSTRAINT source_message_handoffs_platform_id_fkey FOREIGN KEY (platform_id) REFERENCES source_callers(source_id);
-
-ALTER TABLE ONLY source_message_handoffs
-    ADD CONSTRAINT source_message_handoffs_receipt_id_fkey FOREIGN KEY (receipt_id) REFERENCES source_inbox(receipt_id);
-
-ALTER TABLE ONLY source_receipts
-    ADD CONSTRAINT source_receipts_business_unit_platform_fk FOREIGN KEY (source_id, business_unit_id) REFERENCES business_units(platform_id, id);
-
-ALTER TABLE ONLY source_receipts
-    ADD CONSTRAINT source_receipts_source_id_fkey FOREIGN KEY (source_id) REFERENCES source_callers(source_id);
-
-ALTER TABLE ONLY source_route_tombstones
-    ADD CONSTRAINT source_route_tombstones_source_id_fkey FOREIGN KEY (source_id) REFERENCES source_callers(source_id);
-
-ALTER TABLE ONLY source_routes
-    ADD CONSTRAINT source_routes_authorized_by_fkey FOREIGN KEY (authorized_by) REFERENCES accounts(id);
-
-ALTER TABLE ONLY source_routes
-    ADD CONSTRAINT source_routes_business_unit_platform_fk FOREIGN KEY (source_id, business_unit_id) REFERENCES business_units(platform_id, id);
-
-ALTER TABLE ONLY source_routes
-    ADD CONSTRAINT source_routes_source_id_fkey FOREIGN KEY (source_id) REFERENCES source_callers(source_id);
-
--- trigger
-CREATE TRIGGER business_unit_identity_immutable BEFORE UPDATE OF id, platform_id ON business_units FOR EACH ROW EXECUTE FUNCTION business_unit_identity_immutable();
-
-CREATE TRIGGER source_inbox_body_immutable BEFORE UPDATE OF request_body ON source_inbox FOR EACH ROW EXECUTE FUNCTION source_inbox_body_immutable();
-
-CREATE TRIGGER source_message_handoff_enqueue AFTER INSERT ON source_inbox FOR EACH ROW EXECUTE FUNCTION source_message_handoff_enqueue();
-
-CREATE TRIGGER source_receipt_business_identity_immutable BEFORE UPDATE OF source_id, business_unit_id, route_id ON source_receipts FOR EACH ROW EXECUTE FUNCTION source_receipt_business_identity_immutable();
-
-CREATE TRIGGER source_receipt_check_unit_binding BEFORE INSERT ON source_receipts FOR EACH ROW EXECUTE FUNCTION source_receipt_check_unit_binding();
-
-CREATE TRIGGER source_receipt_evidence_immutable BEFORE UPDATE OF receipt_id, event_id, body_sha256, schema_version, signature_version ON source_receipts FOR EACH ROW EXECUTE FUNCTION source_receipt_evidence_immutable();
-
-CREATE TRIGGER source_receipt_transition BEFORE UPDATE ON source_receipts FOR EACH ROW EXECUTE FUNCTION source_receipt_transition();
-
-CREATE TRIGGER source_route_business_unit_immutable BEFORE UPDATE OF business_unit_id ON source_routes FOR EACH ROW EXECUTE FUNCTION source_route_business_unit_immutable();
-
-CREATE TRIGGER source_route_identity BEFORE UPDATE ON source_routes FOR EACH ROW EXECUTE FUNCTION source_identity_immutable();
-
-CREATE TRIGGER source_route_lifecycle BEFORE INSERT OR DELETE OR UPDATE ON source_routes FOR EACH ROW EXECUTE FUNCTION source_route_lifecycle();
-
+CREATE INDEX statistics_receipt_unit_time ON source_receipts USING btree (business_unit_id, received_at, receipt_id);
