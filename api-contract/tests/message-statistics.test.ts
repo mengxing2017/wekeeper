@@ -1,6 +1,10 @@
+import {client} from './transport'
 import {afterEach,expect,it,vi} from 'vitest'
-import {messageStatistics,STATISTICS_TIMEOUT_CODE} from '../src/modules/message-statistics'
+import {createMessageStatisticsClient, STATISTICS_TIMEOUT_CODE} from '../src/modules/message-statistics'
 import fixture from '../fixtures/message-statistics.json'
+
+const messageStatistics=createMessageStatisticsClient(client)
+
 afterEach(()=>vi.unstubAllGlobals())
 
 it('preserves the statistics timeout error instead of returning an empty overview',async()=>{

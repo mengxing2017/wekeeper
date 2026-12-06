@@ -1,6 +1,10 @@
+import {client} from './transport'
 import { afterEach, expect, it, vi } from 'vitest';
-import { directory } from '../src/modules/wecom-resources';
+import {createDirectoryClient} from '../src/modules/wecom-resources';
 import fixture from '../fixtures/wecom-directory-member.json';
+
+const directory=createDirectoryClient(client)
+
 afterEach(()=>vi.unstubAllGlobals());
 it('decodes the shared Rust directory fixture and preserves filters',async()=>{
     const fetch=vi.fn().mockResolvedValue(Response.json(fixture,{headers:{'Content-Type':'application/vnd.api+json'}}));vi.stubGlobal('fetch',fetch);

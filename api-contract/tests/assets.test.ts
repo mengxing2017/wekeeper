@@ -1,7 +1,11 @@
+import {client} from './transport'
 import {afterEach,expect,it,vi} from 'vitest';
-import {assets} from '../src/modules/wecom-resources';
+import {createAssetsClient} from '../src/modules/wecom-resources';
 import fixture from '../fixtures/wecom-asset-group.json';
 import memberFixture from '../fixtures/wecom-asset-member.json';
+
+const assets=createAssetsClient(client)
+
 afterEach(()=>vi.unstubAllGlobals());
 it('decodes the real Rust/PostgreSQL group fixture and transmits member filters',async()=>{
  const fetch=vi.fn().mockResolvedValue(Response.json(fixture,{headers:{'Content-Type':'application/vnd.api+json'}}));vi.stubGlobal('fetch',fetch);

@@ -1,6 +1,10 @@
+import {client} from './transport'
 import { afterEach, expect, test, vi } from 'vitest'
-import { mobileExecutionApi } from '../src/modules/mobile-execution'
-import { setCsrf } from '../src/http'
+import {createMobileExecutionClient} from '../src/modules/mobile-execution'
+
+const mobileExecutionApi=createMobileExecutionClient(client)
+const setCsrf=client.setCsrf
+
 afterEach(() => { vi.unstubAllGlobals(); setCsrf('') })
 test('binding filters encode exact target identity independently of search and device', async () => {
   const attributes = { target_id: 'target-one', device_id: 'phone-one', client_kind: 'wechat', enabled: true, revision: 4, used_calls: 12, max_calls: null, valid_until: null }

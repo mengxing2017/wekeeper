@@ -1,9 +1,12 @@
+import {client} from './transport'
 import {afterEach, expect, it, vi} from 'vitest'
 import {createScopedMaterialClient, createAdPlacementClient} from '../src/modules/advertising/material-client'
 import {createBusinessDirectoryClient} from '../src/modules/business-directory/client'
 import {createSourceReceiptsClient} from '../src/modules/source-access/receipts-client'
 import {createMessageClient} from '../src/modules/source-access/automation-client'
-import {sourceAccess} from '../src/modules/source-access'
+import {createSourceAccessClient} from '../src/modules/source-access'
+
+const sourceAccess=createSourceAccessClient(client)
 
 afterEach(() => vi.unstubAllGlobals())
 

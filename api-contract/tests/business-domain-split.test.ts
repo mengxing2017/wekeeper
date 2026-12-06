@@ -1,5 +1,11 @@
+import {client} from './transport'
 import { afterEach, expect, it, vi } from 'vitest'
-import { broadcast, officialSenders, distributionPolicies } from '../src/modules/wecom-distribution'
+import {createWecomDistributionClient} from '../src/modules/wecom-distribution'
+
+const broadcast=createWecomDistributionClient(client).broadcast
+const officialSenders=createWecomDistributionClient(client).officialSenders
+const distributionPolicies=createWecomDistributionClient(client).distributionPolicies
+
 afterEach(() => vi.unstubAllGlobals())
 function mockResponse(type:string,attributes:unknown) {const fetch=vi.fn().mockImplementation(async()=>Response.json({data:{type,id:'id',attributes}},{headers:{'Content-Type':'application/vnd.api+json'}}));vi.stubGlobal('fetch',fetch);return fetch}
 it('binds server preview digest and creation key without permitting implicit confirmation',async()=>{

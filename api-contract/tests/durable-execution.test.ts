@@ -1,8 +1,11 @@
 import {it,expect} from 'vitest'
 import {createHash,createPublicKey,verify} from 'node:crypto'
 import fixture from '../fixtures/durable-execution.json'
-import {durableExecutionApi,type ExecutionCompletion} from '../src/modules/mobile-execution/shared-send/v2'
+import {durableExecutionApi, type ExecutionCompletion} from '../src/modules/mobile-execution/shared-send/v2'
 import {createClient} from '../src/http/client'
+import observation from '../fixtures/attempt-execution-observation.json'
+import type { SharedAttempt } from '../src/modules/mobile-execution/shared-send/v2'
+
 const canonical=(v:unknown):string=>Array.isArray(v)?`[${v.map(canonical).join(',')}]`:v!==null&&typeof v==='object'?`{${Object.entries(v).sort(([a],[b])=>a.localeCompare(b,'en')).map(([k,x])=>`${JSON.stringify(k)}:${canonical(x)}`).join(',')}}`:JSON.stringify(v)
 it('shares signed grants and immutable completion payloads with Rust and Kotlin',()=>{
  const {signature,key_id,...body}=fixture.grant
@@ -30,8 +33,7 @@ it('uses an explicit zero-send inspection endpoint without candidate selection',
 })
 
 // The same serialized observation is consumed by the task UI and checked by Rust.
-import observation from '../fixtures/attempt-execution-observation.json'
-import type { SharedAttempt } from '../src/modules/mobile-execution/shared-send/v2'
+
 it('keeps result, inbox and execution receipts independent',()=>{
  const attempt: Pick<SharedAttempt,'execution_id'|'execution_accepted_at'|'result_received_at'|'device_started_at'|'device_finished_at'|'inbox_received_at'> = {...observation,inbox_received_at:'2026-11-17T17:41:50Z'}
  expect(attempt.execution_accepted_at).toBeNull()

@@ -1,6 +1,10 @@
+import {client} from './transport'
 import {afterEach,expect,it,vi} from 'vitest'
-import {adPlacements,scopedMaterials} from '../src/modules/advertising'
+import {createAdPlacementClient, createScopedMaterialClient} from '../src/modules/advertising'
 import fixture from '../fixtures/scoped-ad-material.json'
+
+const adPlacements=createAdPlacementClient(client)
+const scopedMaterials=createScopedMaterialClient(client)
 
 afterEach(()=>vi.unstubAllGlobals())
 

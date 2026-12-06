@@ -1,6 +1,11 @@
+import {client} from './transport'
 import {afterEach,expect,test,vi} from 'vitest';
-import {deviceRegistryApi} from '../src/modules/device-registry';
-import {setCsrf} from '../src/http';
+import {createDeviceRegistryClient} from '../src/modules/device-registry';
+
+const deviceRegistryApi=createDeviceRegistryClient(client)
+const setCsrf=client.setCsrf
+
+;
 afterEach(()=>{vi.unstubAllGlobals();setCsrf('')});
 const response=(v:unknown,status=200)=>new Response(JSON.stringify(v),{status,headers:{'Content-Type':'application/vnd.api+json'}});
 test("device control presence and commands use the authenticated platform client", async () => {

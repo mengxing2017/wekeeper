@@ -1,10 +1,14 @@
+import {client} from './transport'
 import {afterEach,describe,it,expect,vi} from 'vitest'
 import {createHash,createHmac} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {resourceType,writeDocument} from '../src/http/protocol'
-import {sourceAccess} from '../src/modules/source-access'
+import {createSourceAccessClient} from '../src/modules/source-access'
 import secretFixture from '../fixtures/source-credential-secret.json'
 import unitFixture from '../fixtures/source-unit-management.json'
+
+const sourceAccess=createSourceAccessClient(client)
+
 afterEach(()=>vi.unstubAllGlobals())
 const fixture=JSON.parse(readFileSync(new URL('../fixtures/source-v2.json',import.meta.url),'utf8'))
 describe('published source-v2 bytes',()=>{

@@ -1,9 +1,7 @@
 import { it, expect, vi } from "vitest";
-import {
-  createDispatchRecordsClient,
-  type DispatchEvent,
-} from "../src/modules/mobile-execution/shared-send/dispatch-records";
+import {createDispatchRecordsClient, type DispatchEvent, } from '../src/modules/mobile-execution/shared-send/dispatch-records';
 import fixture from "../fixtures/mobile-dispatch-event.json";
+
 it("shares the task-less failure event serialized by Rust", () => {
   const e: DispatchEvent = fixture;
   expect(e.item_id).toBeNull();

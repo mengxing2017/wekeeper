@@ -1,6 +1,10 @@
+import {client} from './transport'
 import {afterEach,expect,it,vi} from 'vitest'
-import {scopedMaterials,adPlacements,type ManagementPage,type MaterialListItem,type PlacementPage} from '../src/modules/advertising'
+import {createScopedMaterialClient, createAdPlacementClient, type ManagementPage, type MaterialListItem, type PlacementPage} from '../src/modules/advertising'
 import fixture from '../fixtures/advertising-management.json'
+
+const scopedMaterials=createScopedMaterialClient(client)
+const adPlacements=createAdPlacementClient(client)
 
 afterEach(()=>vi.unstubAllGlobals())
 it('reads the shared list projections and encodes filters without dropping false',async()=>{

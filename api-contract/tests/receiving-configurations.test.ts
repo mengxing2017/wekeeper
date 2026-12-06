@@ -1,9 +1,13 @@
+import {client} from './transport'
 import {afterEach, expect, it, vi} from 'vitest'
-import {mobileReceivingConfigurations, wecomReceivingConfigurations} from '../src/modules/receiving-configurations'
+import {createReceivingConfigurationClient} from '../src/modules/receiving-configurations'
 import fixture from '../fixtures/receiving-configuration.json'
 import resourcesFixture from '../fixtures/mobile-candidate-resources.json'
 import duplicateFixture from '../fixtures/receiving-target-duplicate.json'
 import type {ReceivingResources} from '../src/modules/receiving-configurations'
+
+const mobileReceivingConfigurations=createReceivingConfigurationClient(client, 'mobile')
+const wecomReceivingConfigurations=createReceivingConfigurationClient(client, 'wecom')
 
 afterEach(() => vi.unstubAllGlobals())
 

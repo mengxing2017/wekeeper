@@ -1,10 +1,32 @@
 import { describe, it, expect, vi } from 'vitest'
-import { createClient, type Transport } from '../src/http/client'
-import { createMediaClient } from '../src/modules/media'
+import { createClient, queryString, type Transport } from '../src/http/client'
+import {createMediaClient} from '../src/modules/media'
+import {createWecomResourcesClient} from '../src/modules/wecom-resources'
+import {createDeviceRegistryClient} from '../src/modules/device-registry'
+
 const response = (body: unknown, status = 200) => ({
   status,
   headers: { 'content-type': 'application/vnd.api+json' },
   body,
+})
+
+it('injects independent resource clients without restoring Blob upload facades', async () => {
+  const transport = vi.fn<Transport>().mockResolvedValue(response({data: null}))
+  const first = createClient(transport)
+  const second = createClient(transport)
+  first.setCsrf('first-session')
+  const resources = createWecomResourcesClient(first)
+  expect(resources).not.toHaveProperty('upload')
+  await resources.mutate('groups/one', {name: '群'}, 'PATCH')
+  await createDeviceRegistryClient(second).createDevice({name: '手机'}, 'registration')
+  expect(transport.mock.calls[0][0].headers['X-CSRF-Token']).toBe('first-session')
+  expect(transport.mock.calls[1][0].headers).not.toHaveProperty('X-CSRF-Token')
+  expect(transport.mock.calls[1][0].headers['Idempotency-Key']).toBe('registration')
+})
+
+it('encodes query parameters consistently without DOM URLSearchParams', () => {
+  expect(queryString({'page[number]': 2, search: "a b+!'()~*", omitted: undefined, enabled: false}))
+    .toBe('page%5Bnumber%5D=2&search=a+b%2B%21%27%28%29%7E*&enabled=false')
 })
 
 describe('platform-independent clients', () => {

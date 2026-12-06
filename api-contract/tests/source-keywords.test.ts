@@ -1,7 +1,8 @@
 import {expect,it,vi} from 'vitest'
 import {createClient} from '../src/http/client'
-import {createKeywordRulesClient,type SensitiveWordsUpdate} from '../src/modules/source-access/keywords-client'
+import {createKeywordRulesClient, type SensitiveWordsUpdate} from '../src/modules/source-access/keywords-client'
 import fixture from '../fixtures/source-keywords.json'
+
 it('shares sensitive word update fields with Rust fixtures',()=>{
  const publication:SensitiveWordsUpdate=fixture.update
  expect(publication.entries[0].enabled).toBe(true)

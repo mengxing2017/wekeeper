@@ -1,6 +1,6 @@
 import {expect,it,vi} from 'vitest'
 import fixture from '../fixtures/manual-mobile-task.json'
-import {createSharedSendV2Client,type ManualTaskRow,type TaskAuthorization} from '../src/modules/mobile-execution/shared-send/v2'
+import {createSharedSendV2Client, type ManualTaskRow, type TaskAuthorization} from '../src/modules/mobile-execution/shared-send/v2'
 import authorizationFixture from '../fixtures/mobile-task-authorization.json'
 
 it('uses separate server-paginated task and draft queries and safely encodes cursor and search',async()=>{

@@ -1,8 +1,13 @@
+import {client} from './transport'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import fixture from '../fixtures/system.json'
-import { ApiError, getJson } from '../src/http'
-import { workspace } from '../src/modules/wecom-resources'
-import { getSystemInfo, type SystemInfo } from '../src/modules/system'
+import {ApiError} from '../src/http/client'
+import {createWecomResourcesClient} from '../src/modules/wecom-resources'
+import {createSystemClient, type SystemInfo} from '../src/modules/system'
+
+const workspace=createWecomResourcesClient(client)
+const getSystemInfo=createSystemClient(client).getSystemInfo
+const getJson=client.requestJson
 
 function json(value: unknown, init: ResponseInit = {}) { return Response.json(value, {...init, headers:{'Content-Type':'application/vnd.api+json',...init.headers}}) }
 
@@ -44,7 +49,8 @@ it('keeps OAuth selection in a fixed local entry URL', async () => {
 })
 
 it('reads the public WeCom status using the backend fixture', async () => {
-  const { workspace } = await import('../src/modules/wecom-resources')
+  const {createWecomResourcesClient} = await import('../src/modules/wecom-resources')
+  const workspace=createWecomResourcesClient(client)
   const fixture = (await import('../fixtures/wecom-status.json')).default
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json(fixture)))
   expect(await workspace.wecomStatus()).toEqual({id:'current',server_configured:false,oauth_available:false,share_available:false})

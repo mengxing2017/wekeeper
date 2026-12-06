@@ -1,6 +1,9 @@
+import {client} from './transport'
 import {afterEach,expect,it,vi} from 'vitest'
-import {businessDirectory} from '../src/modules/business-directory'
+import {createBusinessDirectoryClient} from '../src/modules/business-directory'
 import fixture from '../fixtures/business-directory.json'
+
+const businessDirectory=createBusinessDirectoryClient(client)
 
 afterEach(()=>vi.unstubAllGlobals())
 

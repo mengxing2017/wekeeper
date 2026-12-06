@@ -1,6 +1,7 @@
 import {expect,it,vi} from 'vitest'
-import {createMessageClient,type PhoneProgress} from '../src/modules/source-access/automation-client'
+import {createMessageClient, type PhoneProgress} from '../src/modules/source-access/automation-client'
 import fixture from '../fixtures/receiving-phone-progress.json'
+
 it('uses project management endpoints without adding fields to external source or phone protocols',async()=>{
  const requestResource=vi.fn().mockResolvedValue(fixture)
  const client=createMessageClient({requestResource})

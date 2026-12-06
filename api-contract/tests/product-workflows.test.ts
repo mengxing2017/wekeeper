@@ -1,8 +1,13 @@
+import {client} from './transport'
 import {afterEach,expect,it,vi} from 'vitest'
-import {product} from '../src/modules/product-workflows'
-import {broadcast} from '../src/modules/wecom-distribution'
+import {createProductClient} from '../src/modules/product-workflows'
+import {createWecomDistributionClient} from '../src/modules/wecom-distribution'
 import fixture from '../fixtures/product-workflows.json'
 import type {UsageInput,MemberPolicyInput,RequestInput,RequestDecision,Confirmation} from '../src/modules/product-workflows/client'
+
+const product=createProductClient(client)
+const broadcast=createWecomDistributionClient(client).broadcast
+
 afterEach(()=>vi.unstubAllGlobals())
 function mock(){const fetch=vi.fn().mockImplementation(async()=>Response.json({data:{type:'business-results',id:'result',attributes:{state:'pending'}}},{headers:{'Content-Type':'application/vnd.api+json'}}));vi.stubGlobal('fetch',fetch);return fetch}
 it('uses the same typed Rust business inputs for all preview and confirm operations',async()=>{

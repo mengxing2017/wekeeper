@@ -1,7 +1,11 @@
+import {client} from './transport'
 import {afterEach,expect,it,vi} from 'vitest'
-import {broadcast} from '../src/modules/wecom-distribution'
+import {createWecomDistributionClient} from '../src/modules/wecom-distribution'
 import task from '../fixtures/broadcast-task.json'
 import target from '../fixtures/broadcast-target.json'
+
+const broadcast=createWecomDistributionClient(client).broadcast
+
 afterEach(()=>vi.unstubAllGlobals())
 it('decodes Rust task and target status facts independently',async()=>{
  const fetch=vi.fn().mockResolvedValueOnce(Response.json(task,{headers:{'Content-Type':'application/vnd.api+json'}})).mockResolvedValueOnce(Response.json({data:[target.data],meta:{page:{number:1,size:100,has_more:false}}},{headers:{'Content-Type':'application/vnd.api+json'}}));vi.stubGlobal('fetch',fetch)
