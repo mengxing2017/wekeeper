@@ -94,24 +94,35 @@ impl MaterialStore for Repository {
         }))
     }
 
-    async fn materials(&self, actor: &Actor, limit: i64, offset: i64) -> Result<Vec<MaterialView>> {
+    async fn materials(
+        &self,
+        actor: &Actor,
+        query: &crate::advertising::domain::management::MaterialQuery,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<crate::advertising::domain::management::MaterialListItem>> {
         let mut tx = self.0.begin().await.map_err(unavailable)?;
         authorize(&mut tx, actor).await?;
-        let rows = sqlx::query("SELECT m.id,m.revision,m.archived,v.id AS version_id,v.name,v.body,v.link FROM ad_materials m JOIN ad_material_versions v ON v.material_id=m.id AND v.id=m.current_version_id ORDER BY m.id LIMIT $1 OFFSET $2")
-            .bind(limit).bind(offset).fetch_all(&mut *tx).await.map_err(unavailable)?;
+        let rows = sqlx::query("SELECT m.id,m.revision,m.archived,v.id AS version_id,v.name,v.body,v.link, (SELECT count(*) FROM ad_placements a WHERE a.material_id=m.id) AS placement_count FROM ad_materials m JOIN ad_material_versions v ON v.material_id=m.id AND v.id=m.current_version_id WHERE ($3::boolean IS NULL OR m.archived=$3) AND ($4::text IS NULL OR strpos(lower(v.name || ' ' || v.body),lower($4))>0) ORDER BY m.id LIMIT $1 OFFSET $2")
+            .bind(limit).bind(offset).bind(query.archived).bind(query.q.as_deref().map(str::trim).filter(|value| !value.is_empty())).fetch_all(&mut *tx).await.map_err(unavailable)?;
         let items = rows
             .into_iter()
-            .map(|r| MaterialView {
-                id: r.get("id"),
-                revision: r.get("revision"),
-                archived: r.get("archived"),
-                content_version: r.get("version_id"),
-                content: Content {
-                    name: r.get("name"),
-                    body: r.get("body"),
-                    link: r.get("link"),
+            .map(
+                |r| crate::advertising::domain::management::MaterialListItem {
+                    placement_count: r.get("placement_count"),
+                    material: MaterialView {
+                        id: r.get("id"),
+                        revision: r.get("revision"),
+                        archived: r.get("archived"),
+                        content_version: r.get("version_id"),
+                        content: Content {
+                            name: r.get("name"),
+                            body: r.get("body"),
+                            link: r.get("link"),
+                        },
+                    },
                 },
-            })
+            )
             .collect();
         tx.commit().await.map_err(unavailable)?;
         Ok(items)
@@ -393,29 +404,68 @@ impl crate::advertising::south::port::AdPlacementStore for Repository {
     async fn placements(
         &self,
         actor: &Actor,
+        query: &crate::advertising::domain::management::PlacementQuery,
+        observed_at: chrono::DateTime<chrono::Utc>,
         limit: i64,
         offset: i64,
-    ) -> Result<Vec<crate::advertising::domain::targeting::AdPlacementView>> {
+    ) -> Result<Vec<crate::advertising::domain::management::PlacementListItem>> {
+        use crate::advertising::domain::management::{
+            Eligibility, MaterialSummary, PlacementListItem,
+        };
         use crate::advertising::domain::targeting::AdPlacementView;
         let mut tx = self.0.begin().await.map_err(unavailable)?;
         authorize(&mut tx, actor).await?;
-        let rows = sqlx::query("SELECT id,material_id,scope_kind,platform_id,unit_id,enabled,valid_from,valid_until,revision FROM ad_placements ORDER BY id LIMIT $1 OFFSET $2")
-            .bind(limit).bind(offset).fetch_all(&mut *tx).await.map_err(unavailable)?;
+        if let (Some(platform), Some(unit)) = (query.platform_id, query.unit_id) {
+            let valid: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM business_units WHERE id=$1 AND platform_id=$2)",
+            )
+            .bind(unit)
+            .bind(platform)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+            if !valid {
+                return Err(AdvertisingError("invalid_ad_scope"));
+            }
+        }
+        let rows = sqlx::query("WITH projected AS (
+            SELECT a.*, v.name AS material_name,m.archived,m.current_version_id,
+              CASE WHEN a.scope_kind='global' THEN '全局' WHEN a.scope_kind='platform' THEN coalesce(p.unit_name,a.platform_id::text) ELSE coalesce(p.unit_name,a.platform_id::text) || ' / ' || coalesce(u.name,a.unit_id::text) END AS scope_label,
+              CASE WHEN m.archived THEN 'material_archived' WHEN NOT a.enabled THEN 'disabled' WHEN a.valid_from>$3 THEN 'scheduled' WHEN a.valid_until<=$3 THEN 'expired' ELSE 'eligible' END AS eligibility
+            FROM ad_placements a JOIN ad_materials m ON m.id=a.material_id
+            JOIN ad_material_versions v ON v.id=m.current_version_id AND v.material_id=m.id
+            LEFT JOIN LATERAL (SELECT unit_name FROM source_credentials WHERE source_id=a.platform_id ORDER BY created_at DESC,key_id LIMIT 1) p ON true LEFT JOIN business_units u ON u.id=a.unit_id
+            WHERE ($4::uuid IS NULL OR a.material_id=$4) AND ($5::text IS NULL OR a.scope_kind=$5)
+              AND ($6::uuid IS NULL OR a.platform_id=$6) AND ($7::uuid IS NULL OR a.unit_id=$7)
+              AND ($8::boolean IS NULL OR a.enabled=$8)
+        ) SELECT * FROM projected WHERE ($9::text IS NULL OR eligibility=$9) ORDER BY id LIMIT $1 OFFSET $2")
+            .bind(limit).bind(offset).bind(observed_at).bind(query.material_id).bind(query.scope_kind.map(|kind|kind.as_str()))
+            .bind(query.platform_id).bind(query.unit_id).bind(query.enabled).bind(query.eligibility.map(|state|state.as_str()))
+            .fetch_all(&mut *tx).await.map_err(unavailable)?;
         let items = rows
             .into_iter()
-            .map(|r| -> Result<AdPlacementView> {
-                Ok(AdPlacementView {
-                    id: r.get("id"),
-                    material_id: r.get("material_id"),
-                    scope: decode_scope(
-                        r.get::<String, _>("scope_kind").as_str(),
-                        r.get("platform_id"),
-                        r.get("unit_id"),
-                    )?,
-                    enabled: r.get("enabled"),
-                    valid_from: r.get("valid_from"),
-                    valid_until: r.get("valid_until"),
-                    revision: r.get("revision"),
+            .map(|r| -> Result<PlacementListItem> {
+                Ok(PlacementListItem {
+                    material_summary: MaterialSummary {
+                        name: r.get("material_name"),
+                        archived: r.get("archived"),
+                        content_version: r.get("current_version_id"),
+                    },
+                    scope_label: r.get("scope_label"),
+                    eligibility: Eligibility::decode(r.get::<String, _>("eligibility").as_str())?,
+                    placement: AdPlacementView {
+                        id: r.get("id"),
+                        material_id: r.get("material_id"),
+                        scope: decode_scope(
+                            r.get::<String, _>("scope_kind").as_str(),
+                            r.get("platform_id"),
+                            r.get("unit_id"),
+                        )?,
+                        enabled: r.get("enabled"),
+                        valid_from: r.get("valid_from"),
+                        valid_until: r.get("valid_until"),
+                        revision: r.get("revision"),
+                    },
                 })
             })
             .collect::<Result<Vec<_>>>()?;

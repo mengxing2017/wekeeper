@@ -48,6 +48,385 @@ async fn placement(
 
 #[tokio::test]
 #[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn management_pages_filter_before_pagination_and_project_current_materials() {
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use tower::ServiceExt;
+    use wekeeper_api::{
+        advertising::{
+            domain::management::{Eligibility, MaterialQuery, PlacementQuery},
+            north::local::{AdPlacementService, MaterialService},
+        },
+        business::Actor,
+    };
+    let url = std::env::var("WEKEEPER_TEST_DATABASE_URL").expect("isolated database required");
+    let base = PgPool::connect(&url).await.unwrap();
+    let schema = format!("ad_management_{}", Uuid::new_v4().simple());
+    sqlx::query(&format!("CREATE SCHEMA {schema}"))
+        .execute(&base)
+        .await
+        .unwrap();
+    let search = format!("SET search_path TO {schema},public");
+    let pool = PgPoolOptions::new()
+        .max_connections(4)
+        .after_connect(move |connection, _| {
+            let sql = search.clone();
+            Box::pin(async move {
+                sqlx::query(&sql).execute(connection).await?;
+                Ok(())
+            })
+        })
+        .connect(&url)
+        .await
+        .unwrap();
+    wekeeper_api::database::migrate(&pool).await.unwrap();
+    let actor = Actor {
+        id: Uuid::new_v4(),
+        username: "ad-management".into(),
+        display_name: "系统管理员".into(),
+        platform_admin: true,
+        csrf: String::new(),
+        session_hash: String::new(),
+        request_id: String::new(),
+        browser: false,
+        wecom_authenticated: false,
+        wecom_binding_revision: 0,
+    };
+    sqlx::query(
+        "INSERT INTO accounts(id,username,display_name,platform_admin) VALUES($1,$2,$2,true)",
+    )
+    .bind(actor.id)
+    .bind(&actor.username)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let platform = Uuid::new_v4();
+    let other_platform = Uuid::new_v4();
+    let unit = Uuid::new_v4();
+    sqlx::query("INSERT INTO source_callers(source_id) VALUES($1),($2)")
+        .bind(platform)
+        .bind(other_platform)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO source_credentials(key_id,source_id,unit_name,encryption_version,status,valid_from,created_by) VALUES('ad-key',$1,'平台甲','test','active',now(),$2)").bind(platform).bind(actor.id).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO business_units(id,platform_id,name,created_by,updated_by) VALUES($1,$2,'单位甲',$3,$3)").bind(unit).bind(platform).bind(actor.id).execute(&pool).await.unwrap();
+    let at = Utc::now();
+    let mut first = None;
+    let mut live_material = None;
+    for index in 0..67 {
+        let name = if index >= 60 {
+            format!("匹配-{index}")
+        } else {
+            format!("seed-{index:03}")
+        };
+        let material = MaterialService(Repository(pool.clone()))
+            .create(
+                &actor,
+                wekeeper_api::advertising::domain::targeting::CreateMaterial {
+                    content: wekeeper_api::advertising::domain::Content {
+                        name,
+                        body: "正文".into(),
+                        link: None,
+                    },
+                },
+            )
+            .await
+            .unwrap()
+            .id;
+        first.get_or_insert(material);
+        if index == 4 {
+            live_material = Some(material);
+        }
+        let mode = index % 5;
+        if mode == 0 {
+            sqlx::query("UPDATE ad_materials SET archived=true WHERE id=$1")
+                .bind(material)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        placement(
+            &pool,
+            actor.id,
+            material,
+            "global",
+            None,
+            None,
+            mode != 1,
+            if mode == 2 {
+                at + Duration::days(1)
+            } else {
+                at - Duration::days(2)
+            },
+            if mode == 3 { Some(at) } else { None },
+        )
+        .await;
+    }
+    let first = first.unwrap();
+    placement(
+        &pool,
+        actor.id,
+        first,
+        "unit",
+        Some(platform),
+        Some(unit),
+        true,
+        at,
+        None,
+    )
+    .await;
+    placement(
+        &pool,
+        actor.id,
+        first,
+        "platform",
+        Some(platform),
+        None,
+        false,
+        at,
+        None,
+    )
+    .await;
+    let material_service = MaterialService(Repository(pool.clone()));
+    let mut matching = Vec::new();
+    for number in 1..=3 {
+        let page = material_service
+            .list(
+                &actor,
+                &MaterialQuery {
+                    number: Some(number),
+                    size: Some(2),
+                    q: Some("匹配".into()),
+                    archived: Some(false),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(page.has_more, number < 3);
+        matching.extend(page.items.into_iter().map(|item| item.material.id));
+    }
+    matching.sort();
+    matching.dedup();
+    assert_eq!(matching.len(), 5);
+    let material = material_service
+        .list(
+            &actor,
+            &MaterialQuery {
+                q: Some("seed-000".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(material.items[0].placement_count, 3);
+    let placement_service = AdPlacementService(Repository(pool.clone()));
+    for (state, expected) in [
+        (Eligibility::MaterialArchived, 16),
+        (Eligibility::Disabled, 14),
+        (Eligibility::Scheduled, 13),
+        (Eligibility::Expired, 13),
+        (Eligibility::Eligible, 13),
+    ] {
+        let page = placement_service
+            .list(
+                &actor,
+                &PlacementQuery {
+                    size: Some(100),
+                    eligibility: Some(state),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(page.items.len(), expected);
+        assert!(page.items.iter().all(|item| item.eligibility == state));
+    }
+    let projected = placement_service
+        .list(
+            &actor,
+            &PlacementQuery {
+                platform_id: Some(platform),
+                unit_id: Some(unit),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(projected.items.len(), 1);
+    assert_eq!(projected.items[0].scope_label, "平台甲 / 单位甲");
+    assert_eq!(projected.items[0].material_summary.name, "seed-000");
+    assert!(
+        placement_service
+            .list(
+                &actor,
+                &PlacementQuery {
+                    platform_id: Some(other_platform),
+                    unit_id: Some(unit),
+                    ..Default::default()
+                }
+            )
+            .await
+            .is_err()
+    );
+    let live_material = live_material.unwrap();
+    let updated = material_service
+        .publish(
+            &actor,
+            live_material,
+            wekeeper_api::advertising::domain::targeting::PublishMaterial {
+                expected_revision: 1,
+                content: wekeeper_api::advertising::domain::Content {
+                    name: "修订后的素材".into(),
+                    body: "新正文".into(),
+                    link: None,
+                },
+            },
+        )
+        .await
+        .unwrap();
+    let current = placement_service
+        .list(
+            &actor,
+            &PlacementQuery {
+                material_id: Some(live_material),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(current.items[0].material_summary.name, "修订后的素材");
+    assert_eq!(
+        current.items[0].material_summary.content_version,
+        updated.content_version
+    );
+    let history = material_service
+        .versions(&actor, live_material, &Default::default())
+        .await
+        .unwrap();
+    assert_eq!(history.items.len(), 2);
+    assert_eq!(history.items[0].content.body, "正文");
+    let boundary = placement(
+        &pool,
+        actor.id,
+        live_material,
+        "platform",
+        Some(other_platform),
+        None,
+        true,
+        at,
+        Some(at + Duration::days(1)),
+    )
+    .await;
+    use wekeeper_api::advertising::south::port::AdPlacementStore;
+    for (instant, expected) in [
+        (at, Eligibility::Eligible),
+        (at + Duration::days(1), Eligibility::Expired),
+    ] {
+        let rows = Repository(pool.clone())
+            .placements(
+                &actor,
+                &PlacementQuery {
+                    material_id: Some(live_material),
+                    ..Default::default()
+                },
+                instant,
+                100,
+                0,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            rows.iter()
+                .find(|row| row.placement.id == boundary)
+                .unwrap()
+                .eligibility,
+            expected
+        );
+    }
+    let app = wekeeper_api::bootstrap::build_application(pool.clone());
+    let (token, _) = app
+        .identity
+        .0
+        .session(actor.id, "browser", false)
+        .await
+        .unwrap();
+    let router = wekeeper_api::http::app_router(app);
+    let request = |path: &str| {
+        Request::builder()
+            .uri(path)
+            .header("cookie", format!("wekeeper_session={token}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+    let response = router
+        .clone()
+        .oneshot(request(
+            "/api/v2/admin/ad-placements?page%5Bsize%5D=2&eligibility=eligible",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(
+        body["data"]["attributes"]["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(body["data"]["attributes"]["has_more"], true);
+    assert!(body["data"]["attributes"]["observed_at"].is_string());
+    assert!(
+        router
+            .clone()
+            .oneshot(request("/api/v2/admin/ad-placements?eligibility=sending"))
+            .await
+            .unwrap()
+            .status()
+            .is_client_error()
+    );
+    sqlx::query("UPDATE accounts SET active=false WHERE id=$1")
+        .bind(actor.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        material_service
+            .list(&actor, &MaterialQuery::default())
+            .await
+            .is_err()
+    );
+    assert!(
+        placement_service
+            .list(&actor, &PlacementQuery::default())
+            .await
+            .is_err()
+    );
+    sqlx::query("UPDATE accounts SET active=true,platform_admin=false WHERE id=$1")
+        .bind(actor.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        material_service
+            .list(&actor, &MaterialQuery::default())
+            .await
+            .is_err()
+    );
+    pool.close().await;
+    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+        .execute(&base)
+        .await
+        .unwrap();
+    base.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
 async fn matches_business_scopes_without_routes_or_selection() {
     let url = std::env::var("WEKEEPER_TEST_DATABASE_URL").expect("isolated database required");
     let base = PgPool::connect(&url).await.unwrap();

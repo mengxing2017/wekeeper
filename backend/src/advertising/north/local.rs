@@ -30,11 +30,12 @@ impl<S: super::super::south::port::MaterialStore> MaterialService<S> {
     pub async fn list(
         &self,
         actor: &Actor,
-        page: &crate::business::Page,
-    ) -> Result<targeting::ManagementPage<targeting::MaterialView>> {
-        let (limit, offset) = management_bounds(actor, page)?;
+        query: &management::MaterialQuery,
+    ) -> Result<targeting::ManagementPage<management::MaterialListItem>> {
+        ensure(actor.platform_admin, "forbidden")?;
+        let (limit, offset) = query.bounds()?;
         Ok(management_page(
-            self.0.materials(actor, limit, offset).await?,
+            self.0.materials(actor, query, limit, offset).await?,
             limit - 1,
         ))
     }
@@ -110,13 +111,22 @@ impl<S: super::super::south::port::AdPlacementStore> AdPlacementService<S> {
     pub async fn list(
         &self,
         actor: &Actor,
-        page: &crate::business::Page,
-    ) -> Result<targeting::ManagementPage<targeting::AdPlacementView>> {
-        let (limit, offset) = management_bounds(actor, page)?;
-        Ok(management_page(
-            self.0.placements(actor, limit, offset).await?,
+        query: &management::PlacementQuery,
+    ) -> Result<management::PlacementPage> {
+        ensure(actor.platform_admin, "forbidden")?;
+        let (limit, offset) = query.bounds()?;
+        let observed_at = chrono::Utc::now();
+        let page = management_page(
+            self.0
+                .placements(actor, query, observed_at, limit, offset)
+                .await?,
             limit - 1,
-        ))
+        );
+        Ok(management::PlacementPage {
+            items: page.items,
+            has_more: page.has_more,
+            observed_at,
+        })
     }
     pub async fn set_state(
         &self,

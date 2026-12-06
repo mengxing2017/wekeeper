@@ -1,6 +1,7 @@
 //! Single-ad composition and direct scope binding.
 use serde::{Deserialize, Serialize};
 pub mod decision;
+pub mod management;
 pub mod targeting;
 #[derive(Debug, PartialEq, Eq)]
 pub struct AdvertisingError(pub &'static str);

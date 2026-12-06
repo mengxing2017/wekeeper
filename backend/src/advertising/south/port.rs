@@ -32,10 +32,11 @@ pub trait MaterialStore: Send + Sync {
     fn materials(
         &self,
         actor: &Actor,
+        query: &crate::advertising::domain::management::MaterialQuery,
         limit: i64,
         offset: i64,
     ) -> impl std::future::Future<
-        Output = Result<Vec<crate::advertising::domain::targeting::MaterialView>>,
+        Output = Result<Vec<crate::advertising::domain::management::MaterialListItem>>,
     > + Send;
     fn material_versions(
         &self,
@@ -82,10 +83,12 @@ pub trait AdPlacementStore: Send + Sync {
     fn placements(
         &self,
         actor: &Actor,
+        query: &crate::advertising::domain::management::PlacementQuery,
+        observed_at: chrono::DateTime<chrono::Utc>,
         limit: i64,
         offset: i64,
     ) -> impl std::future::Future<
-        Output = Result<Vec<crate::advertising::domain::targeting::AdPlacementView>>,
+        Output = Result<Vec<crate::advertising::domain::management::PlacementListItem>>,
     > + Send;
     fn set_placement_state(
         &self,

@@ -49,10 +49,10 @@ type ListQuery = crate::business::Pagination;
 async fn list_materials(
     State(app): State<Application>,
     actor: Actor,
-    Query(query): Query<ListQuery>,
+    Query(query): Query<crate::advertising::domain::management::MaterialQuery>,
 ) -> Result<Response, Response> {
     let result = MaterialService(Repository(app.pool))
-        .list(&actor, &query.page())
+        .list(&actor, &query)
         .await
         .map_err(failure)?;
     Ok(crate::http::jsonapi::singleton("ad-materials", "list", result).into_response())
@@ -60,10 +60,10 @@ async fn list_materials(
 async fn list_placements(
     State(app): State<Application>,
     actor: Actor,
-    Query(query): Query<ListQuery>,
+    Query(query): Query<crate::advertising::domain::management::PlacementQuery>,
 ) -> Result<Response, Response> {
     let result = AdPlacementService(Repository(app.pool))
-        .list(&actor, &query.page())
+        .list(&actor, &query)
         .await
         .map_err(failure)?;
     Ok(crate::http::jsonapi::singleton("ad-placements", "list", result).into_response())
