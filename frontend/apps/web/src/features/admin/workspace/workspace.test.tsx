@@ -6,7 +6,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Workspace } from './index'
 import { identity, workspace } from './api'
 vi.mock('../../../app/shell', () => ({ AppShell: ({children}: {children: React.ReactNode}) => <>{children}</> }))
-vi.mock('../../identity/api', async () => ({ identity: (await import('./api')).identity, subscribeUnauthorized: () => () => {} }))
+vi.mock('../../identity/api', async importOriginal => ({
+  ...await importOriginal<typeof import('../../identity/api')>(),
+  identity: (await import('./api')).identity,
+  subscribeUnauthorized: () => () => {},
+}))
 vi.mock('./api', () => ({ identity: { session: vi.fn(), administrators: vi.fn(), resetAdministrator: vi.fn(), logout: vi.fn() }, workspace: { list: vi.fn(), mutate: vi.fn() } }))
 class TestResizeObserver { observe() {} unobserve() {} disconnect() {} }
 vi.stubGlobal('ResizeObserver', TestResizeObserver)
