@@ -1,14 +1,17 @@
 WITH manual_mobile AS (
  SELECT i.id,i.task_id,i.target_id,t.business_unit_id,t.created_at,
- coalesce(v.target_name,plan.plan->>'target_name',i.target_id::text) AS target_name,
+ coalesce(intake.target_name,plan.plan->>'target_name',i.target_id::text) AS target_name,
  coalesce(plan.plan->>'client_kind','unclassified') AS client_kind,
  CASE WHEN history.sent THEN 'sent' WHEN (t.stopped OR ds.state IN ('stopped','confirmation_expired','dispatch_failed')) AND history.unresolved THEN 'unknown'
- WHEN t.stopped THEN 'failed' ELSE coalesce(v.outcome,CASE WHEN ds.state='completed' THEN 'sent' WHEN ds.state='needs_review' THEN 'unknown'
- WHEN ds.state IN ('stopped','confirmation_expired','dispatch_failed') THEN 'failed' ELSE 'pending' END) END AS outcome,
- coalesce(v.reason_code,ds.reason,'awaiting_dispatch') AS reason_code,coalesce(history.risk,false) AS historical_risk
+ WHEN t.stopped THEN 'failed' WHEN intake.creation_state='rejected' THEN 'failed'
+ WHEN intake.creation_state<>'created' THEN 'pending'
+ WHEN ds.state='completed' THEN 'sent' WHEN ds.state='needs_review' THEN 'unknown'
+ WHEN ds.state IN ('stopped','confirmation_expired','dispatch_failed') THEN 'failed' ELSE 'pending' END AS outcome,
+ coalesce(CASE WHEN intake.creation_state<>'created' THEN coalesce(intake.reason_code,'intake_registered') ELSE ds.reason END,ds.reason,'awaiting_dispatch') AS reason_code,
+ coalesce(history.risk,false) AS historical_risk
  FROM stats_target_keys k JOIN mobile_v9_task_items i ON i.id=k.item_id AND k.source_kind='manual_mobile'
  JOIN mobile_v9_tasks t ON t.id=i.task_id
- LEFT JOIN LATERAL (SELECT v.* FROM mobile_dispatch_record_view v WHERE v.item_id=i.id AND v.source_kind='manual') v ON true
+ LEFT JOIN mobile_dispatch_intakes intake ON intake.item_id=i.id AND intake.source_kind='manual'
  LEFT JOIN mobile_v9_dispatch_state ds ON ds.item_id=i.id
  LEFT JOIN LATERAL (SELECT p.plan FROM mobile_v9_plans p WHERE p.item_id=i.id ORDER BY p.id LIMIT 1) plan ON true
  LEFT JOIN LATERAL (SELECT bool_or(a.state IN ('observed_sent','manually_confirmed_sent') OR g.result_body->>'outcome'='observed_sent') AS sent,
