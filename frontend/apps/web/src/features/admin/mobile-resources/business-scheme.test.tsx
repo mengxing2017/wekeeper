@@ -43,7 +43,7 @@ it('单位编辑使用本单位修订号并将保存限定在该单位',async()=
  expect(vi.mocked(sharedSend.saveBusinessScheme).mock.calls[0]).toEqual([expect.objectContaining({expected_revision:0}),expect.any(String),'unit-a'])
 },20000)
 it('恢复默认必须填写理由和确认并使用单位修订号',async()=>{
- vi.mocked(sharedSend.businessScheme).mockResolvedValue({source:'unit',scope_revision:3,mode:'disabled',timezone:'Asia/Shanghai',limits:{total:{daily_max_calls:10}}} as never)
+ vi.mocked(sharedSend.businessScheme).mockResolvedValue({source:'unit',scope_revision:3,mode:'disabled',timezone:'Asia/Shanghai',allowed_windows:[],limits:{total:{interval_seconds:30,window_seconds:3600,max_calls:30,daily_max_calls:10},device:{interval_seconds:30,window_seconds:3600,max_calls:30,daily_max_calls:10},target:{interval_seconds:30,window_seconds:3600,max_calls:30,daily_max_calls:10}}} as never)
  vi.mocked(sharedSend.inheritBusinessScheme).mockResolvedValue({} as never)
  render(<QueryClientProvider client={new QueryClient()}><BusinessSchemePage unit="unit-b"/></QueryClientProvider>)
  const button=await screen.findByRole('button',{name:'恢复使用默认方案'})

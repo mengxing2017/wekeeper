@@ -145,6 +145,7 @@ it('retries creation with the same key and explicitly edits disabled returned re
   expect(vi.mocked(api.bind).mock.calls[0]).toEqual(vi.mocked(api.bind).mock.calls[1])
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ['mobile-execution'] })
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ['receiving-resources'] })
+  fireEvent.click(screen.getByText(/查看 \d+ 条停用关系/))
   fireEvent.click(screen.getByRole('button', { name: '显式编辑约束：候选手机A' }))
   const drawer = await screen.findByRole('dialog', { name: '编辑候选绑定' })
   expect(within(drawer).getByRole('switch').getAttribute('aria-checked')).toBe('false')
