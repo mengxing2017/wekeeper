@@ -64,6 +64,50 @@ fn actor(id: Uuid) -> Actor {
         wecom_binding_revision: 0,
     }
 }
+async fn seed_mobile_target(pool: &PgPool, actor: &Actor, state: &str, age_days: i64) -> Uuid {
+    let task = Uuid::now_v7();
+    let item = Uuid::now_v7();
+    let target = Uuid::now_v7();
+    let snapshot = Uuid::now_v7();
+    let device = Uuid::now_v7();
+    sqlx::query("INSERT INTO mobile_targets(id,search_text,created_by,updated_by,client_kind) VALUES($1,'冻结群名',$2,$2,'wechat')")
+        .bind(target).bind(actor.id).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO execution_devices(id,name) VALUES($1,'statistics device')")
+        .bind(device)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO distribution_message_snapshots(id,channel,content,content_hash) VALUES($1,'mobile','test','test')")
+        .bind(snapshot).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO mobile_v9_task_drafts(id,intent_id,actor_id,target_ids,message,content_digest,between_targets_seconds,client_kind) VALUES($1,$1,$2,$3,'test','test',1,'wechat')")
+        .bind(task).bind(actor.id).bind(vec![target]).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO mobile_v9_previews(id,draft_id,draft_revision,plan,digest) VALUES($1,$1,1,'{}','test')")
+        .bind(task).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO mobile_v9_tasks(id,draft_id,intent_id,preview_id,confirmed_by,created_at,confirmed_until,scheme_snapshot) VALUES($1,$1,$1,$1,$2,$3,now()+interval '1 hour','{}')")
+        .bind(task).bind(actor.id).bind(Utc::now() - Duration::days(age_days)).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO mobile_v9_task_items(id,task_id,intent_id,target_id,position) VALUES($1,$2,$2,$3,0)")
+        .bind(item).bind(task).bind(target).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO mobile_v9_plans(id,item_id,target_id,device_id,snapshot_id,plan,digest,content_digest) VALUES($1,$2,$3,$4,$5,$6,'test','test')")
+        .bind(Uuid::now_v7()).bind(item).bind(target).bind(device).bind(snapshot).bind(json!({"client_kind":"wechat", "target_name":"计划群名"})).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO mobile_dispatch_intakes(id,source_kind,target_id,target_name,snapshot_id,plan,content,payload_hash,task_id,item_id,creation_state) VALUES($1,'manual',$2,'冻结群名',$3,'{}','test','test',$4,$5,'created')")
+        .bind(Uuid::now_v7()).bind(target).bind(snapshot).bind(task).bind(item).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO mobile_v9_dispatch_scopes(item_id,candidates) VALUES($1,$2)")
+        .bind(item)
+        .bind(json!([device]))
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO mobile_v9_dispatch_state(item_id,state,reason) VALUES($1,$2,'test_reason')",
+    )
+    .bind(item)
+    .bind(state)
+    .execute(pool)
+    .await
+    .unwrap();
+    item
+}
+
 async fn seed(pool: &PgPool, a: &Actor) -> (Uuid, Uuid, Uuid) {
     sqlx::query("INSERT INTO accounts(id,username,display_name,platform_admin) VALUES($1,$2,'统计测试',true)").bind(a.id).bind(a.id.to_string()).execute(pool).await.unwrap();
     let source = Uuid::now_v7();
@@ -321,6 +365,284 @@ async fn official_acceptance_is_not_sent_and_manual_tasks_do_not_create_receipts
     let second = service.create(&a, f).await.unwrap();
     assert_eq!(second.summary.targets.sent, "1");
     assert_eq!(second.summary.responsibilities.sent, "1");
+    cleanup_pool(pool, admin, schema).await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn mobile_statistics_preserves_dispatch_and_historical_result_semantics() {
+    let (pool, admin, schema) = isolated_pool().await;
+    let actor = actor(Uuid::now_v7());
+    sqlx::query(
+        "INSERT INTO accounts(id,username,display_name,platform_admin) VALUES($1,$2,'mobile',true)",
+    )
+    .bind(actor.id)
+    .bind(actor.id.to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut expected = std::collections::BTreeMap::new();
+    for (state, outcome) in [
+        ("scheduling", "pending"),
+        ("assigned", "pending"),
+        ("waiting_resources", "pending"),
+        ("executing", "pending"),
+        ("completed", "sent"),
+        ("needs_review", "unknown"),
+        ("stopped", "failed"),
+        ("confirmation_expired", "failed"),
+        ("dispatch_failed", "failed"),
+    ] {
+        let item = seed_mobile_target(&pool, &actor, state, 1).await;
+        expected.insert(
+            format!("manual:mobile:{item}"),
+            (outcome.to_owned(), "test_reason".to_owned(), false),
+        );
+    }
+    for (state, stopped, creation, attempt_state, current, result, outcome, risk) in [
+        (
+            "scheduling",
+            false,
+            "registered",
+            "queued",
+            true,
+            None,
+            "pending",
+            false,
+        ),
+        (
+            "completed",
+            false,
+            "processing",
+            "queued",
+            true,
+            None,
+            "pending",
+            false,
+        ),
+        (
+            "completed",
+            false,
+            "retrying",
+            "queued",
+            true,
+            None,
+            "pending",
+            false,
+        ),
+        (
+            "scheduling",
+            false,
+            "rejected",
+            "queued",
+            true,
+            None,
+            "failed",
+            false,
+        ),
+        (
+            "scheduling",
+            true,
+            "created",
+            "queued",
+            true,
+            None,
+            "failed",
+            false,
+        ),
+        (
+            "stopped", true, "created", "unknown", true, None, "unknown", false,
+        ),
+        (
+            "dispatch_failed",
+            false,
+            "created",
+            "unknown",
+            false,
+            None,
+            "unknown",
+            true,
+        ),
+        (
+            "confirmation_expired",
+            false,
+            "created",
+            "queued",
+            true,
+            Some("unknown"),
+            "unknown",
+            false,
+        ),
+        (
+            "stopped",
+            true,
+            "created",
+            "observed_sent",
+            true,
+            None,
+            "sent",
+            false,
+        ),
+        (
+            "stopped",
+            true,
+            "created",
+            "manually_confirmed_sent",
+            true,
+            None,
+            "sent",
+            false,
+        ),
+        (
+            "stopped",
+            true,
+            "created",
+            "queued",
+            true,
+            Some("observed_sent"),
+            "sent",
+            false,
+        ),
+        (
+            "scheduling",
+            false,
+            "created",
+            "unknown",
+            false,
+            None,
+            "pending",
+            true,
+        ),
+    ] {
+        let item = seed_mobile_target(&pool, &actor, state, 1).await;
+        sqlx::query("UPDATE mobile_dispatch_intakes SET creation_state=$2 WHERE item_id=$1")
+            .bind(item)
+            .bind(creation)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE mobile_v9_tasks SET stopped=$2 WHERE id=(SELECT task_id FROM mobile_v9_task_items WHERE id=$1)")
+            .bind(item).bind(stopped).execute(&pool).await.unwrap();
+        let attempt = Uuid::now_v7();
+        sqlx::query("INSERT INTO mobile_v9_attempts(id,item_id,plan_id,confirmed_by,attempt_no,state,current) SELECT $1,$2,id,$3,1,$4,$5 FROM mobile_v9_plans WHERE item_id=$2")
+            .bind(attempt).bind(item).bind(actor.id).bind(attempt_state).bind(current).execute(&pool).await.unwrap();
+        if let Some(outcome) = result {
+            sqlx::query("INSERT INTO mobile_execution_grants(id,attempt_id,device_id,credential_generation,kind,result_credential_hash,envelope,result_id,result_body) SELECT $1,$2,p.device_id,1,'send','test',$3,$4,$5 FROM mobile_v9_plans p WHERE item_id=$6")
+                .bind(Uuid::now_v7()).bind(attempt).bind(Vec::<u8>::new()).bind(Uuid::now_v7()).bind(json!({"outcome":outcome})).bind(item).execute(&pool).await.unwrap();
+        }
+        let reason = if creation == "created" {
+            "test_reason"
+        } else {
+            "intake_registered"
+        };
+        expected.insert(
+            format!("manual:mobile:{item}"),
+            (outcome.to_owned(), reason.to_owned(), risk),
+        );
+    }
+    let mut transaction = pool.begin().await.unwrap();
+    sqlx::query("CREATE TEMP TABLE stats_target_keys ON COMMIT DROP AS SELECT 'manual_mobile'::text AS source_kind,id AS item_id FROM mobile_v9_task_items")
+        .execute(&mut *transaction).await.unwrap();
+    let query = format!(
+        "SELECT id,outcome,reason_code,historical_risk FROM ({}) facts",
+        include_str!("../src/message_statistics/south/adapter/postgres/targets_mobile.sql")
+    );
+    let actual: Vec<(String, String, String, bool)> = sqlx::query_as(&query)
+        .fetch_all(&mut *transaction)
+        .await
+        .unwrap();
+    assert_eq!(actual.len(), expected.len());
+    for (id, outcome, reason, risk) in actual {
+        assert_eq!(&(outcome, reason, risk), expected.get(&id).unwrap(), "{id}");
+    }
+    transaction.rollback().await.unwrap();
+    cleanup_pool(pool, admin, schema).await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn empty_period_with_mobile_history_does_not_expand_dispatch_views() {
+    let (pool, admin, schema) = isolated_pool().await;
+    let actor = actor(Uuid::now_v7());
+    sqlx::query(
+        "INSERT INTO accounts(id,username,display_name,platform_admin) VALUES($1,$2,'mobile',true)",
+    )
+    .bind(actor.id)
+    .bind(actor.id.to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    seed_mobile_target(&pool, &actor, "completed", 90).await;
+    let service = Statistics(Repository(pool.clone()));
+    let mut unrelated_lock = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE device_control_sessions IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *unrelated_lock)
+        .await
+        .unwrap();
+    let unlocked = service.create(&actor, Filter::default()).await.unwrap();
+    assert_eq!(unlocked.summary.targets.total, "0");
+    unrelated_lock.rollback().await.unwrap();
+    sqlx::raw_sql("DROP VIEW receiving_task_progress CASCADE")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let empty = service.create(&actor, Filter::default()).await.unwrap();
+    assert_eq!(empty.summary.received, "0");
+    assert_eq!(empty.summary.targets.total, "0");
+    assert_eq!(empty.summary.attention.total, "0");
+    service.overview(&actor, empty.id).await.unwrap();
+    assert!(
+        service
+            .details(&actor, empty.id, DetailFilter::default())
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    service.export(&actor, empty.id).await.unwrap();
+
+    seed_mobile_target(&pool, &actor, "waiting_resources", 90).await;
+    seed_mobile_target(&pool, &actor, "needs_review", 90).await;
+    seed_mobile_target(&pool, &actor, "completed", 1).await;
+    let overview = service.create(&actor, Filter::default()).await.unwrap();
+    assert_eq!(overview.summary.received, "0");
+    assert_eq!(overview.summary.targets.total, "1");
+    assert_eq!(overview.summary.targets.sent, "1");
+    assert_eq!(overview.summary.attention.pending, "1");
+    assert_eq!(overview.summary.attention.unknown, "1");
+    let details = service
+        .details(
+            &actor,
+            overview.id,
+            DetailFilter {
+                object: "target".into(),
+                attention: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(details.items.len(), 2);
+    assert!(
+        details
+            .items
+            .iter()
+            .all(|item| item.target_name.as_deref() == Some("冻结群名")
+                && item.reason_code.as_deref() == Some("test_reason"))
+    );
+    service.export(&actor, overview.id).await.unwrap();
+    let filtered = service
+        .create(
+            &actor,
+            Filter {
+                client_kind: Some("wecom".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(filtered.summary.targets.total, "0");
+    assert_eq!(filtered.summary.attention.total, "0");
     cleanup_pool(pool, admin, schema).await;
 }
 
