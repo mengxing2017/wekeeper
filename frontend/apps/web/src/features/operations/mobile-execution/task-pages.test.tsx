@@ -33,6 +33,27 @@ it('opens a manual list without mounting the editor or the combined overview',as
  client.clear()
 })
 
+it('groups actions and keeps each attempt identity behind the target progress disclosure',async()=>{
+ vi.mocked(sharedSend.task).mockResolvedValue({id:'manual-evidence',authorization_kind:'manual',client_kind:'wecom',created_at:'2026-12-06',status:'needs_review',stopped:false,authorization:{message:'冻结正文\n保留换行'},items:[{id:'target-item',target_id:'target',dispatch:{state:'needs_review',candidates:[],assignments:[]},attempts:[{id:'old-attempt',attempt_no:1,state:'unknown',current:false,plan:{target:{search_query:'业务群'},target_name:'业务群',device_id:'old-phone',device_name:'原手机'}},{id:'current-attempt',attempt_no:2,state:'queued',current:true,plan:{target:{search_query:'业务群'},target_name:'业务群',device_id:'new-phone',device_name:'后继手机'}}]}]} as never)
+ const {client}=mount(<MobileTaskDetail admin taskId="manual-evidence"/>,'/admin?view=mobile-task-detail&return_to=%2Fadmin%3Fview%3Dmobile-manual-tasks')
+ const refresh=await screen.findByRole('button',{name:/^刷\s*新$/})
+ await screen.findByText('后继手机')
+ expect(refresh.parentElement?.contains(screen.getByRole('button',{name:'查看下发诊断'}))).toBe(true)
+ expect(refresh.parentElement?.contains(screen.getByRole('link',{name:'复制为手动草稿'}))).toBe(true)
+ expect(screen.queryByText('old-attempt')).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:/Expand row|展开行/}))
+ expect(screen.getByText('原手机')).toBeTruthy()
+ expect(screen.getByRole('button',{name:'人工核对'})).toBeTruthy()
+ const evidence=screen.getAllByText('尝试证据与时序')[0].closest('details')!
+ expect(evidence.open).toBe(false)
+ fireEvent.click(screen.getAllByText('尝试证据与时序')[0])
+ expect(evidence.open).toBe(true)
+ expect(evidence.textContent).toContain('old-attempt')
+ expect(evidence.textContent).not.toContain('current-attempt')
+ expect(screen.getByText('冻结正文 保留换行',{exact:false})).toBeTruthy()
+ client.clear()
+})
+
 it('passes URL filters and each cursor to the server instead of filtering recent tasks',async()=>{
  const {client}=mount(<ManualTaskList/>,'/admin?view=mobile-manual-tasks&manual_status=completed&manual_client=wecom&manual_search=人工&manual_unit=none')
  await screen.findByText('人工例会通知')
