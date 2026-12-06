@@ -11,6 +11,45 @@ use wekeeper_api::{
         south::adapter::postgres::Repository,
     },
 };
+
+async fn isolated_pool() -> (PgPool, PgPool, String) {
+    let url = std::env::var("WEKEEPER_TEST_DATABASE_URL")
+        .expect("explicit isolated test database required");
+    let admin = PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&url)
+        .await
+        .unwrap();
+    let schema = format!("statistics_{}", Uuid::new_v4().simple());
+    sqlx::query(&format!("CREATE SCHEMA {schema}"))
+        .execute(&admin)
+        .await
+        .unwrap();
+    let search_path = format!("SET search_path TO {schema}, public");
+    let pool = PgPoolOptions::new()
+        .max_connections(4)
+        .after_connect(move |connection, _| {
+            let search_path = search_path.clone();
+            Box::pin(async move {
+                sqlx::query(&search_path).execute(connection).await?;
+                Ok(())
+            })
+        })
+        .connect(&url)
+        .await
+        .unwrap();
+    wekeeper_api::database::migrate(&pool).await.unwrap();
+    (pool, admin, schema)
+}
+
+async fn cleanup_pool(pool: PgPool, admin: PgPool, schema: String) {
+    pool.close().await;
+    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+        .execute(&admin)
+        .await
+        .unwrap();
+    admin.close().await;
+}
 fn actor(id: Uuid) -> Actor {
     Actor {
         id,
@@ -49,14 +88,7 @@ async fn seed(pool: &PgPool, a: &Actor) -> (Uuid, Uuid, Uuid) {
 #[tokio::test]
 #[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
 async fn aggregation_responsibilities_snapshot_export_and_authorization() {
-    let url = std::env::var("WEKEEPER_TEST_DATABASE_URL")
-        .expect("explicit isolated test database required");
-    let pool = PgPoolOptions::new()
-        .max_connections(4)
-        .connect(&url)
-        .await
-        .unwrap();
-    wekeeper_api::database::migrate(&pool).await.unwrap();
+    let (pool, admin, schema) = isolated_pool().await;
     let a = actor(Uuid::now_v7());
     let (source, unit, receipt) = seed(&pool, &a).await;
     let service = Statistics(Repository(pool.clone()));
@@ -219,19 +251,13 @@ async fn aggregation_responsibilities_snapshot_export_and_authorization() {
         .await
         .unwrap();
     assert!(service.create(&a, filter).await.is_err());
+    cleanup_pool(pool, admin, schema).await;
 }
 
 #[tokio::test]
 #[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
 async fn official_acceptance_is_not_sent_and_manual_tasks_do_not_create_receipts() {
-    let pool = PgPoolOptions::new()
-        .connect(
-            &std::env::var("WEKEEPER_TEST_DATABASE_URL")
-                .expect("explicit isolated test database required"),
-        )
-        .await
-        .unwrap();
-    wekeeper_api::database::migrate(&pool).await.unwrap();
+    let (pool, admin, schema) = isolated_pool().await;
     let a = actor(Uuid::now_v7());
     seed(&pool, &a).await;
     let task = Uuid::now_v7();
@@ -258,6 +284,19 @@ async fn official_acceptance_is_not_sent_and_manual_tasks_do_not_create_receipts
     assert_eq!(first.summary.received, "0");
     assert_eq!(first.summary.targets.pending, "1");
     assert_eq!(first.summary.targets.sent, "0");
+    let outside = service
+        .create(
+            &a,
+            Filter {
+                start: Some("2005-01-01".parse().unwrap()),
+                end: Some("2005-01-01".parse().unwrap()),
+                ..f.clone()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(outside.summary.targets.total, "0");
+    assert_eq!(outside.summary.attention.pending, "1");
     assert_eq!(first.units[0].id, "unassigned");
     assert_eq!(first.units[0].received, "0");
     let details = service
@@ -282,4 +321,363 @@ async fn official_acceptance_is_not_sent_and_manual_tasks_do_not_create_receipts
     let second = service.create(&a, f).await.unwrap();
     assert_eq!(second.summary.targets.sent, "1");
     assert_eq!(second.summary.responsibilities.sent, "1");
+    cleanup_pool(pool, admin, schema).await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn empty_database_skips_heavy_views_and_preserves_snapshot_contract() {
+    let (pool, admin, schema) = isolated_pool().await;
+    let actor = actor(Uuid::now_v7());
+    sqlx::query(
+        "INSERT INTO accounts(id,username,display_name,platform_admin) VALUES($1,$2,'empty',true)",
+    )
+    .bind(actor.id)
+    .bind(actor.id.to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::raw_sql("DROP VIEW statistics_targets; DROP VIEW receiving_delivery_progress CASCADE;")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let service = Statistics(Repository(pool.clone()));
+    let first = service.create(&actor, Filter::default()).await.unwrap();
+    assert_eq!(first.summary.received, "0");
+    assert_eq!(first.summary.targets.total, "0");
+    assert_eq!(first.summary.responsibilities.total, "0");
+    assert_eq!(first.trend.len(), 30);
+    assert_eq!(first.channels.len(), 3);
+    assert!(
+        first
+            .cards
+            .iter()
+            .all(|card| card.count == "0" && card.previous == "0")
+    );
+    service.overview(&actor, first.id).await.unwrap();
+    assert!(
+        service
+            .details(&actor, first.id, DetailFilter::default())
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    assert!(
+        service
+            .export(&actor, first.id)
+            .await
+            .unwrap()
+            .content
+            .contains("Asia/Shanghai")
+    );
+    sqlx::query("UPDATE statistics_query_snapshots SET fingerprint='legacy-hash' WHERE id=$1")
+        .bind(first.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(matches!(
+        service.overview(&actor, first.id).await,
+        Err(wekeeper_api::business::Error::Policy(
+            "statistics_snapshot_changed"
+        ))
+    ));
+    let refreshed = service.create(&actor, Filter::default()).await.unwrap();
+    assert_ne!(first.id, refreshed.id);
+    sqlx::query("UPDATE accounts SET active=false WHERE id=$1")
+        .bind(actor.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(matches!(
+        service.create(&actor, Filter::default()).await,
+        Err(wekeeper_api::business::Error::Forbidden)
+    ));
+    cleanup_pool(pool, admin, schema).await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn undispatched_presence_is_cross_channel_and_includes_frozen_plans() {
+    let (pool, admin, schema) = isolated_pool().await;
+    let actor = actor(Uuid::now_v7());
+    let (source, unit, receipt) = seed(&pool, &actor).await;
+    let message = Uuid::now_v7();
+    sqlx::query("INSERT INTO orchestration_messages(id,platform_id,source_event_id,evidence_ref,unit_id,original) VALUES($1,$2,$3,$4,$5,'{}')").bind(message).bind(source).bind(Uuid::now_v7()).bind(receipt).bind(unit).execute(&pool).await.unwrap();
+    let plans = json!([{"id":Uuid::now_v7(),"channel":"wecom","targets":[{"id":Uuid::now_v7(),"name":"其他通道目标"}]}]);
+    sqlx::query(
+        "INSERT INTO orchestration_dispatches(message_id,content,decision,plans,state,content_frozen_at) VALUES($1,'hello',jsonb_build_object('content','hello','reason','no_available_ad','selected_ad',null,'selection_count',null),$2,'failed',clock_timestamp())",
+    )
+    .bind(message)
+    .bind(plans)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE source_receipts SET processing_stage='not_dispatched' WHERE receipt_id=$1")
+        .bind(receipt)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let service = Statistics(Repository(pool.clone()));
+    let filtered = service
+        .create(
+            &actor,
+            Filter {
+                platform_id: Some(source),
+                channel: Some("mobile".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(filtered.summary.received, "1");
+    assert_eq!(filtered.summary.targets.total, "0");
+    assert_eq!(filtered.summary.not_dispatched, "0");
+    let details = service
+        .details(
+            &actor,
+            filtered.id,
+            DetailFilter {
+                object: "message".into(),
+                outcome: Some("not_dispatched".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(details.items.is_empty());
+    sqlx::query("INSERT INTO source_receipts(receipt_id,source_id,event_id,route_id,body_sha256,schema_version,business_unit_id,received_at,processing_stage) SELECT $2,source_id,$3,route_id,body_sha256,schema_version,business_unit_id,received_at,processing_stage FROM source_receipts WHERE receipt_id=$1")
+        .bind(receipt)
+        .bind(Uuid::now_v7())
+        .bind(Uuid::now_v7())
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(service.overview(&actor, filtered.id).await.is_err());
+    let absent = service
+        .create(
+            &actor,
+            Filter {
+                platform_id: Some(source),
+                channel: Some("mobile".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(absent.summary.not_dispatched, "1");
+    cleanup_pool(pool, admin, schema).await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn cards_and_cross_period_attention_survive_bounded_history_fingerprints() {
+    let (pool, admin, schema) = isolated_pool().await;
+    let actor = actor(Uuid::now_v7());
+    let (source, unit, receipt) = seed(&pool, &actor).await;
+    let service = Statistics(Repository(pool.clone()));
+    let filter = Filter {
+        platform_id: Some(source),
+        start: Some("2005-01-01".parse().unwrap()),
+        end: Some("2005-01-01".parse().unwrap()),
+        ..Default::default()
+    };
+    let first = service.create(&actor, filter.clone()).await.unwrap();
+    assert_eq!(first.summary.received, "0");
+    assert_eq!(first.cards[0].count, "1");
+    sqlx::query("INSERT INTO source_receipts(receipt_id,source_id,event_id,route_id,body_sha256,schema_version,business_unit_id,received_at) SELECT gen_random_uuid(),source_id,gen_random_uuid(),route_id,'historical',2,business_unit_id,'2001-01-01'::timestamptz FROM source_receipts CROSS JOIN generate_series(1,10000) WHERE receipt_id=$1").bind(receipt).execute(&pool).await.unwrap();
+    service.overview(&actor, first.id).await.unwrap();
+    sqlx::query("UPDATE source_receipts SET processing_stage='not_dispatched' WHERE received_at<'2002-01-01'").execute(&pool).await.unwrap();
+    service.overview(&actor, first.id).await.unwrap();
+    let old_receipt: Uuid = sqlx::query_scalar(
+        "SELECT receipt_id FROM source_receipts WHERE received_at<'2002-01-01' LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let message = Uuid::now_v7();
+    let configuration = Uuid::now_v7();
+    let decision = Uuid::now_v7();
+    let target = Uuid::now_v7();
+    sqlx::query("INSERT INTO orchestration_messages(id,platform_id,source_event_id,evidence_ref,unit_id,original) VALUES($1,$2,$3,$4,$5,'{}')").bind(message).bind(source).bind(Uuid::now_v7()).bind(old_receipt).bind(unit).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO channel_receiving_configurations(id,business_unit_id,channel,configuration,authorized_by) VALUES($1,$2,'mobile','{}',$3)").bind(configuration).bind(unit).bind(actor.id).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO receiving_dispatch_decisions(id,message_id,configuration_id,channel,configuration,plan) VALUES($1,$2,$3,'mobile','{}','{}')").bind(decision).bind(message).bind(configuration).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO receiving_dispatch_targets(id,decision_id,message_id,channel,target_id,target,plan,expected_count,not_before) VALUES($1,$2,$3,'mobile',$4,$5,'{}',2,now())").bind(target).bind(decision).bind(message).bind(Uuid::now_v7()).bind(json!({"name":"跨期关注","client_kind":"wechat"})).execute(&pool).await.unwrap();
+    assert!(service.overview(&actor, first.id).await.is_err());
+    let attention = service.create(&actor, filter).await.unwrap();
+    assert_eq!(attention.cards[0].count, "1");
+    assert_eq!(attention.summary.targets.total, "0");
+    assert_eq!(attention.summary.attention.pending, "1");
+    let details = service
+        .details(
+            &actor,
+            attention.id,
+            DetailFilter {
+                object: "responsibility".into(),
+                attention: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(details.items.len(), 2);
+    sqlx::query("UPDATE receiving_dispatch_targets SET stopped=true WHERE id=$1")
+        .bind(target)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(service.overview(&actor, attention.id).await.is_err());
+    cleanup_pool(pool, admin, schema).await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn http_authentication_wait_is_bounded_before_statistics_handler_entry() {
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+    let (pool, admin, schema) = isolated_pool().await;
+    let actor = actor(Uuid::now_v7());
+    seed(&pool, &actor).await;
+    let token = "statistics-test-token";
+    sqlx::query("INSERT INTO sessions(token_hash,account_id,csrf,expires_at,kind) VALUES($1,$2,'statistics-test-csrf',now()+interval '1 hour','browser')").bind(wekeeper_api::business::hash(token)).bind(actor.id).execute(&pool).await.unwrap();
+    let mut application = wekeeper_api::bootstrap::build_application(pool.clone());
+    application.options.public_origin = "http://statistics.test".into();
+    let router = wekeeper_api::http::app_router(application.clone());
+    let unauthenticated = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v2/admin/message-statistics/queries")
+                .header("Content-Type", "application/vnd.api+json")
+                .body(Body::from(
+                    r#"{"data":{"type":"message-statistics-queries","attributes":{}}}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unauthenticated.status(), StatusCode::UNAUTHORIZED);
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("UPDATE sessions SET last_seen_at=now() WHERE account_id=$1")
+        .bind(actor.id)
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let started = std::time::Instant::now();
+    let response = router
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v2/admin/message-statistics/queries")
+                .header("Content-Type", "application/vnd.api+json")
+                .header("Origin", "http://statistics.test")
+                .header("Cookie", format!("wekeeper_session={token}"))
+                .header("x-csrf-token", "statistics-test-csrf")
+                .header("x-request-id", "statistics-auth-timeout")
+                .body(Body::from(
+                    r#"{"data":{"type":"message-statistics-queries","attributes":{}}}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        response.headers()["x-request-id"],
+        "statistics-auth-timeout"
+    );
+    let body: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(body["errors"][0]["code"], "statistics_timeout");
+    assert!(started.elapsed() < std::time::Duration::from_secs(8));
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let waiting:i64=sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'UPDATE sessions%'").fetch_one(&admin).await.unwrap();
+    assert_eq!(waiting, 0);
+    lock.rollback().await.unwrap();
+    application
+        .identity
+        .authenticate(token, "browser")
+        .await
+        .unwrap();
+    cleanup_pool(pool, admin, schema).await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn settled_official_history_is_not_materialized_or_fingerprinted() {
+    let (pool, admin, schema) = isolated_pool().await;
+    let actor = actor(Uuid::now_v7());
+    sqlx::query("INSERT INTO accounts(id,username,display_name,platform_admin) VALUES($1,$2,'history',true)").bind(actor.id).bind(actor.id.to_string()).execute(&pool).await.unwrap();
+    let service = Statistics(Repository(pool.clone()));
+    let filter = Filter {
+        start: Some("2005-01-01".parse().unwrap()),
+        end: Some("2005-01-01".parse().unwrap()),
+        ..Default::default()
+    };
+    let first = service.create(&actor, filter.clone()).await.unwrap();
+    let group = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO wecom_groups(id,corp_id,chat_id,name) VALUES($1,'history','history','历史群')",
+    )
+    .bind(group)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("CREATE TEMP TABLE history_seed ON COMMIT DROP AS SELECT gen_random_uuid() task_id,gen_random_uuid() batch_id FROM generate_series(1,5000)").execute(&mut *tx).await.unwrap();
+    sqlx::query("INSERT INTO broadcast_tasks(id,creator_id,content,content_hash,state,corp_id,generation,confirmed_by,confirmed_at,draft_input) SELECT task_id,$1,'history','history','confirmed','history',1,$1,'2001-01-01','{}' FROM history_seed").bind(actor.id).execute(&mut *tx).await.unwrap();
+    sqlx::query("INSERT INTO broadcast_batches(id,task_id,ordinal,sender,sender_account,binding_revision,state,corp_id) SELECT batch_id,task_id,1,'official',$1,1,'created','history' FROM history_seed").bind(actor.id).execute(&mut *tx).await.unwrap();
+    sqlx::query("INSERT INTO broadcast_targets(id,task_id,batch_id,group_id,chat_id,group_name,group_revision,official_status) SELECT gen_random_uuid(),task_id,batch_id,$1,'history','历史群',1,1 FROM history_seed").bind(group).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    sqlx::raw_sql("DROP VIEW receiving_delivery_progress CASCADE;")
+        .execute(&pool)
+        .await
+        .unwrap();
+    service.overview(&actor, first.id).await.unwrap();
+    let next = service.create(&actor, filter).await.unwrap();
+    assert_eq!(next.summary.targets.total, "0");
+    assert_eq!(next.summary.attention.total, "0");
+    cleanup_pool(pool, admin, schema).await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn profile_empty_statistics_queries_and_two_way_concurrency() {
+    let (pool, admin, schema) = isolated_pool().await;
+    let actor = actor(Uuid::now_v7());
+    sqlx::query("INSERT INTO accounts(id,username,display_name,platform_admin) VALUES($1,$2,'profile',true)").bind(actor.id).bind(actor.id.to_string()).execute(&pool).await.unwrap();
+    let service = Statistics(Repository(pool.clone()));
+    let version: String = sqlx::query_scalar("SELECT version()")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let jit_available: bool = sqlx::query_scalar("SELECT pg_jit_available()")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let mut samples = Vec::new();
+    for _ in 0..30 {
+        let started = std::time::Instant::now();
+        let result = service.create(&actor, Filter::default()).await.unwrap();
+        assert_eq!(result.summary.targets.total, "0");
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    let cold_ms = samples[0];
+    samples.sort_by(f64::total_cmp);
+    let started = std::time::Instant::now();
+    let (first, second) = tokio::join!(
+        service.create(&actor, Filter::default()),
+        service.create(&actor, Filter::default())
+    );
+    first.unwrap();
+    second.unwrap();
+    println!(
+        "STATISTICS_PROFILE {}",
+        json!({"postgres":version,"jit_available":jit_available,"samples":samples.len(),"cold_ms":cold_ms,"p50_ms":samples[14],"p95_ms":samples[28],"two_concurrent_total_ms":started.elapsed().as_secs_f64()*1000.0,"scope":"repository operation, excludes HTTP authentication and network"})
+    );
+    cleanup_pool(pool, admin, schema).await;
 }
