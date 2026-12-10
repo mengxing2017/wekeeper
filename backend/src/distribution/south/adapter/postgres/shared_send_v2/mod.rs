@@ -96,7 +96,7 @@ async fn task(tx: &mut Tx<'_>, id: Uuid) -> Result<Value> {
     .map_err(|_| Error::Conflict)?;
     value["authorization"] = serde_json::to_value(authorization).map_err(|_| Error::Conflict)?;
     // attempt_id is UNIQUE on mobile_execution_grants; never borrow a successor's facts.
-    let executions: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('attempt_id',g.attempt_id,'observation',jsonb_build_object('execution_id',g.id,'execution_accepted_at',g.accepted_at,'result_received_at',g.result_received_at,'device_started_at',g.device_started_at,'device_finished_at',g.device_finished_at)) FROM mobile_execution_grants g JOIN mobile_v9_attempts a ON a.id=g.attempt_id JOIN mobile_v9_task_items i ON i.id=a.item_id WHERE i.task_id=$1").bind(id).fetch_all(&mut **tx).await?;
+    let executions: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('attempt_id',g.attempt_id,'observation',jsonb_build_object('execution_id',g.id,'execution_assigned_at',g.assigned_at,'execute_before',g.execute_before,'result_deadline_at',g.result_deadline_at,'execution_accepted_at',g.accepted_at,'result_received_at',g.result_received_at,'device_started_at',g.device_started_at,'device_finished_at',g.device_finished_at)) FROM mobile_execution_grants g JOIN mobile_v9_attempts a ON a.id=g.attempt_id JOIN mobile_v9_task_items i ON i.id=a.item_id WHERE i.task_id=$1").bind(id).fetch_all(&mut **tx).await?;
     if let Some(items) = value["items"].as_array_mut() {
         for item in items {
             if let Some(attempts) = item["attempts"].as_array_mut() {

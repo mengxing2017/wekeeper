@@ -98,7 +98,7 @@ impl Observation {
                 "设备执行",
                 "设备已接收，等待最终执行结果；尚未证明具体本地步骤",
                 "device",
-                "等待设备回报；接收后五分钟无最终结果自动换机",
+                "等待设备回报；新发送包接收后十分钟无最终结果自动换机，以本次结果截止为准",
             ),
             "official_queue" => (
                 "企业微信排队",
@@ -283,6 +283,26 @@ pub fn message_state(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn execution_diagnostic_uses_the_persisted_deadline_and_ten_minute_policy() {
+        let deadline = "2026-12-10T00:10:00Z".parse().unwrap();
+        let observation = Observation {
+            channel: Some("mobile".into()),
+            stage: "device_execution".into(),
+            severity: "info".into(),
+            outcome: "pending".into(),
+            count: 1,
+            reason: None,
+            since: None,
+            retry_at: None,
+            deadline_at: Some(deadline),
+            historical_risk: false,
+        };
+        let diagnostic = observation.diagnose();
+        assert_eq!(diagnostic.deadline_at, Some(deadline));
+        assert!(diagnostic.next_action.contains("十分钟"));
+        assert!(diagnostic.next_action.contains("以本次结果截止为准"));
+    }
     #[test]
     fn delegation_is_not_the_message_outcome() {
         let mut counts = crate::message_orchestration::domain::MessageCounts {

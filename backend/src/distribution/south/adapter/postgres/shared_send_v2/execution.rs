@@ -1,7 +1,8 @@
 //! Durable grants and completion facts; the fixed-rate dispatcher applies results.
 use super::*;
 use crate::distribution::domain::shared_mobile::execution::{
-    Completion, ExecutionReceipt, GrantRequest,
+    Completion, DELIVERY_RECEIPT_WAIT_SECONDS, ExecutionReceipt, ExecutionTimingPolicy,
+    GrantRequest, SEND_ISSUANCE_POLICY,
 };
 pub(super) async fn context(repo: &Repository, c: &Credential) -> Result<Value> {
     let mut tx = repo.0.begin().await?;
@@ -67,7 +68,12 @@ pub(super) async fn grant(tx: &mut Tx<'_>, c: &Credential, v: GrantRequest) -> R
         v.eligible_attempt_ids.len() <= 100 && !v.runtime_epoch.is_nil(),
         "execution_request_invalid",
     )?;
-    require(sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM device_credentials WHERE token_hash=$1 AND expires_at>clock_timestamp()+interval '210 seconds')").bind(&c.token_hash).fetch_one(&mut **tx).await?,"execution_credential_renewal_required")?;
+    let policy = if v.inspection_id.is_some() {
+        ExecutionTimingPolicy::INSPECTION
+    } else {
+        SEND_ISSUANCE_POLICY
+    };
+    require(sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM device_credentials WHERE token_hash=$1 AND expires_at>clock_timestamp()+make_interval(secs=>$2::int))").bind(&c.token_hash).bind(policy.grant_window_seconds).fetch_one(&mut **tx).await?,"execution_credential_renewal_required")?;
     let busy:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mobile_execution_grants WHERE device_id=$1 AND NOT session_closed)").bind(c.device_id).fetch_one(&mut **tx).await?;
     if busy {
         return Ok(json!({"id":c.device_id,"state":"waiting","reason":"device_busy"}));
@@ -95,8 +101,8 @@ pub(super) async fn grant(tx: &mut Tx<'_>, c: &Credential, v: GrantRequest) -> R
         }
         let id = Uuid::now_v7();
         let secret = secrets::token();
-        let timing:Value=sqlx::query_scalar("SELECT jsonb_build_object('server_time',statement_timestamp(),'not_before',statement_timestamp(),'execute_before',statement_timestamp()+interval '210 seconds')").fetch_one(&mut **tx).await?;
-        let mut envelope = json!({"id":id,"execution_id":id,"capability_id":id,"schema":"durable_execution/1","protocol_version":10,"kind":"inspection","state":"granted","max_calls":0,"local_budget_ms":210000,"inspection_id":binding,"device_id":c.device_id,"credential_generation":c.generation,"plan":plan,"plan_digest":digest(&plan)?,"timing":timing,"result_credential":secret});
+        let timing:Value=sqlx::query_scalar("SELECT jsonb_build_object('server_time',statement_timestamp(),'not_before',statement_timestamp(),'execute_before',statement_timestamp()+make_interval(secs=>$1::int))").bind(policy.grant_window_seconds).fetch_one(&mut **tx).await?;
+        let mut envelope = json!({"id":id,"execution_id":id,"capability_id":id,"schema":"durable_execution/1","protocol_version":10,"kind":"inspection","state":"granted","max_calls":0,"local_budget_ms":policy.local_budget_ms,"inspection_id":binding,"device_id":c.device_id,"credential_generation":c.generation,"plan":plan,"plan_digest":digest(&plan)?,"timing":timing,"result_credential":secret});
         let (public_key, signature) =
             secrets::sign(&envelope).map_err(|_| Error::Policy("signature_failed"))?;
         envelope["signature"] = json!(signature);
@@ -185,7 +191,7 @@ pub(super) async fn grant(tx: &mut Tx<'_>, c: &Credential, v: GrantRequest) -> R
         if !device::quota(tx, c.device_id, uid(&row, "target_id")?, aid, true).await? {
             continue;
         }
-        let mut envelope = json!({"id":id,"execution_id":id,"capability_id":id,"schema":"durable_execution/1","protocol_version":10,"kind":"send","state":"granted","max_calls":1,"local_budget_ms":210000,"attempt_id":aid,"task_id":row["task_id"],"target_id":row["target_id"],"device_id":c.device_id,"credential_generation":c.generation,"assignment_revision":row["revision"],"runtime_epoch":v.runtime_epoch,"plan":row["plan"],"plan_digest":digest(&row["plan"])?,"content_digest":row["content_digest"],"timing":timing,"result_credential":secret});
+        let mut envelope = json!({"id":id,"execution_id":id,"capability_id":id,"schema":"durable_execution/1","protocol_version":10,"kind":"send","state":"granted","max_calls":1,"local_budget_ms":policy.local_budget_ms,"attempt_id":aid,"task_id":row["task_id"],"target_id":row["target_id"],"device_id":c.device_id,"credential_generation":c.generation,"assignment_revision":row["revision"],"runtime_epoch":v.runtime_epoch,"plan":row["plan"],"plan_digest":digest(&row["plan"])?,"content_digest":row["content_digest"],"timing":timing,"result_credential":secret});
         let (public_key, signature) =
             secrets::sign(&envelope).map_err(|_| Error::Policy("signature_failed"))?;
         envelope["signature"] = json!(signature);
@@ -198,7 +204,7 @@ pub(super) async fn grant(tx: &mut Tx<'_>, c: &Credential, v: GrantRequest) -> R
                     - 262144,
             "execution_delivery_too_large",
         )?;
-        sqlx::query("INSERT INTO mobile_execution_grants(id,attempt_id,device_id,credential_generation,kind,execute_before,result_credential_hash,envelope) VALUES($1,$2,$3,$4,'send',$5::text::timestamptz,$6,$7)").bind(id).bind(aid).bind(c.device_id).bind(c.generation).bind(timing["execute_before"].as_str().ok_or(Error::Conflict)?).bind(hash(&secret)).bind(secrets::seal(&envelope).map_err(|_|Error::Policy("encryption_failed"))?).execute(&mut **tx).await?;
+        sqlx::query("WITH clock AS MATERIALIZED (SELECT clock_timestamp() AS now) INSERT INTO mobile_execution_grants(id,attempt_id,device_id,credential_generation,kind,execute_before,result_credential_hash,envelope,assigned_at,result_deadline_at,receipt_deadline_at) SELECT $1,$2,$3,$4,'send',$5::text::timestamptz,$6,$7,now,now+make_interval(secs=>$8::int),now+make_interval(secs=>$9::int) FROM clock").bind(id).bind(aid).bind(c.device_id).bind(c.generation).bind(timing["execute_before"].as_str().ok_or(Error::Conflict)?).bind(hash(&secret)).bind(secrets::seal(&envelope).map_err(|_|Error::Policy("encryption_failed"))?).bind(policy.result_wait_seconds).bind(DELIVERY_RECEIPT_WAIT_SECONDS).execute(&mut **tx).await?;
         resource_budgets::record(tx, id, uid(&row["plan"], "binding_id")?).await?;
         sqlx::query("UPDATE mobile_v9_attempts SET state='leased',revision=revision+1 WHERE id=$1")
             .bind(aid)
@@ -225,7 +231,19 @@ async fn reject_attempt(tx: &mut Tx<'_>, attempt: Uuid, reason: &str) -> Result<
     Ok(())
 }
 pub(crate) async fn receipt(tx: &mut Tx<'_>, c: &Credential, v: ExecutionReceipt) -> Result<Value> {
-    let count=sqlx::query("UPDATE mobile_execution_grants SET accepted_at=clock_timestamp(),state=CASE WHEN state='active' AND receipt_deadline_at<=clock_timestamp() AND result_id IS NULL THEN 'superseded' ELSE state END,superseded_reason=CASE WHEN state='active' AND receipt_deadline_at<=clock_timestamp() AND result_id IS NULL THEN 'receipt_timeout' ELSE superseded_reason END,result_deadline_at=CASE WHEN state='active' AND receipt_deadline_at>clock_timestamp() AND result_id IS NULL THEN clock_timestamp()+interval '5 minutes' ELSE result_deadline_at END WHERE id=$1 AND device_id=$2 AND credential_generation=$3 AND accepted_at IS NULL").bind(v.execution_id).bind(c.device_id).bind(c.generation).execute(&mut **tx).await?.rows_affected();
+    let envelope: Option<Vec<u8>> = sqlx::query_scalar("SELECT envelope FROM mobile_execution_grants WHERE id=$1 AND device_id=$2 AND credential_generation=$3 AND accepted_at IS NULL FOR UPDATE")
+        .bind(v.execution_id).bind(c.device_id).bind(c.generation).fetch_optional(&mut **tx).await?;
+    let count = if let Some(encrypted) = envelope {
+        let signed = secrets::open(&encrypted)?;
+        let policy = ExecutionTimingPolicy::from_signed_budget(
+            signed["kind"].as_str().ok_or(Error::Conflict)?,
+            signed["local_budget_ms"].as_u64().ok_or(Error::Conflict)?,
+        )
+        .ok_or(Error::Conflict)?;
+        sqlx::query("WITH clock AS MATERIALIZED (SELECT clock_timestamp() AS now) UPDATE mobile_execution_grants SET accepted_at=clock.now,state=CASE WHEN state='active' AND receipt_deadline_at<=clock.now AND result_id IS NULL THEN 'superseded' ELSE state END,superseded_reason=CASE WHEN state='active' AND receipt_deadline_at<=clock.now AND result_id IS NULL THEN 'receipt_timeout' ELSE superseded_reason END,result_deadline_at=CASE WHEN state='active' AND receipt_deadline_at>clock.now AND result_id IS NULL THEN clock.now+make_interval(secs=>$4::int) ELSE result_deadline_at END FROM clock WHERE id=$1 AND device_id=$2 AND credential_generation=$3 AND accepted_at IS NULL").bind(v.execution_id).bind(c.device_id).bind(c.generation).bind(policy.result_wait_seconds).execute(&mut **tx).await?.rows_affected()
+    } else {
+        0
+    };
     sqlx::query("UPDATE mobile_v9_dispatch_state ds SET next_retry_at=clock_timestamp() FROM mobile_v9_attempts a JOIN mobile_execution_grants g ON g.attempt_id=a.id WHERE g.id=$1 AND ds.item_id=a.item_id AND ds.state NOT IN ('completed','stopped','confirmation_expired','dispatch_failed')").bind(v.execution_id).execute(&mut **tx).await?;
     let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mobile_execution_grants WHERE id=$1 AND device_id=$2 AND credential_generation=$3)").bind(v.execution_id).bind(c.device_id).bind(c.generation).fetch_one(&mut **tx).await?;
     require(exists, "execution_identity_mismatch")?;
@@ -287,7 +305,8 @@ async fn timing(tx: &mut Tx<'_>, row: &Value, device: Uuid) -> Result<Value> {
     let now: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
         .fetch_one(&mut **tx)
         .await?;
-    let mut until = now + chrono::Duration::seconds(210);
+    let mut until =
+        now + chrono::Duration::seconds(i64::from(SEND_ISSUANCE_POLICY.grant_window_seconds));
     let confirmed: chrono::DateTime<chrono::Utc> =
         serde_json::from_value(row["confirmed_until"].clone()).map_err(|_| Error::Conflict)?;
     until = until.min(confirmed);

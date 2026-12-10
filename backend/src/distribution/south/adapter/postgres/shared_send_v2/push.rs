@@ -10,8 +10,8 @@ pub(super) async fn prepare(tx: &mut Tx<'_>, attempt: Uuid) -> Result<Option<&'s
         .bind(device.to_string())
         .execute(&mut **tx)
         .await?;
-    let identity: Option<(String,i64,Uuid)> = sqlx::query_as("SELECT c.token_hash,c.generation,s.runtime_epoch FROM device_control_sessions s JOIN device_credentials c ON c.device_id=s.device_id AND c.generation=s.credential_generation JOIN execution_devices d ON d.id=s.device_id AND d.credential_generation=c.generation WHERE s.device_id=$1 AND s.connected AND s.transport='wss' AND s.runtime_epoch IS NOT NULL AND d.enabled AND c.revoked_at IS NULL AND c.expires_at>clock_timestamp()+interval '210 seconds' ORDER BY c.expires_at DESC LIMIT 1")
-        .bind(device).fetch_optional(&mut **tx).await?;
+    let identity: Option<(String,i64,Uuid)> = sqlx::query_as("SELECT c.token_hash,c.generation,s.runtime_epoch FROM device_control_sessions s JOIN device_credentials c ON c.device_id=s.device_id AND c.generation=s.credential_generation JOIN execution_devices d ON d.id=s.device_id AND d.credential_generation=c.generation WHERE s.device_id=$1 AND s.connected AND s.transport='wss' AND s.runtime_epoch IS NOT NULL AND d.enabled AND c.revoked_at IS NULL AND c.expires_at>clock_timestamp()+make_interval(secs=>$2::int) ORDER BY c.expires_at DESC LIMIT 1")
+        .bind(device).bind(crate::distribution::domain::shared_mobile::execution::SEND_ISSUANCE_POLICY.grant_window_seconds).fetch_optional(&mut **tx).await?;
     let Some((token_hash, generation, runtime_epoch)) = identity else {
         records::check(
             tx,

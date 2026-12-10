@@ -309,10 +309,10 @@ impl Repository {
         }
         let mut qb = sqlx::QueryBuilder::<Postgres>::new(match kind {
             "intakes" => {
-                "SELECT to_jsonb(v) AS value FROM mobile_dispatch_record_view v WHERE true"
+                "SELECT to_jsonb(v)||jsonb_build_object('execute_before',(SELECT g.execute_before FROM mobile_execution_grants g WHERE g.id=v.execution_id)) AS value FROM mobile_dispatch_record_view v WHERE true"
             }
             "detail" => {
-                "SELECT to_jsonb(v)||jsonb_build_object('content',i.content) AS value FROM mobile_dispatch_record_view v JOIN mobile_dispatch_intakes i ON i.id=v.id WHERE true"
+                "SELECT to_jsonb(v)||jsonb_build_object('content',i.content,'execute_before',(SELECT g.execute_before FROM mobile_execution_grants g WHERE g.id=v.execution_id)) AS value FROM mobile_dispatch_record_view v JOIN mobile_dispatch_intakes i ON i.id=v.id WHERE true"
             }
             "operations" => {
                 "SELECT to_jsonb(v) AS value FROM mobile_dispatch_operations v WHERE true"
@@ -322,7 +322,7 @@ impl Repository {
             }
             "events" => "SELECT to_jsonb(v) AS value FROM mobile_v9_dispatch_events v WHERE true",
             "exchanges" | "exchange" => {
-                "SELECT to_jsonb(v) AS value FROM mobile_delivery_exchange_view v WHERE true"
+                "SELECT to_jsonb(v)||jsonb_build_object('execute_before',(SELECT g.execute_before FROM mobile_execution_grants g WHERE g.id=v.execution_id)) AS value FROM mobile_delivery_exchange_view v WHERE true"
             }
             _ => return Err(Error::NotFound),
         });
