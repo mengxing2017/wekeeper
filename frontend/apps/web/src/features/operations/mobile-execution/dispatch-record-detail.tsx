@@ -1,4 +1,5 @@
 import { Alert, Button, Card, Descriptions, Space, Tabs, Tag } from 'antd'
+import { dispatchReasonLabel } from './task-model'
 import {
   dispatchRecords,
   type DeliveryExchange,
@@ -48,7 +49,7 @@ function Checks({ id, exchange = false }: { id: string; exchange?: boolean }) {
           title: '具体原因',
           render: (_, row) => (
             <>
-              <div>{row.reason_label || row.reason_code}</div>
+              <div>{dispatchReasonLabel(row.reason_code, row.reason_label)}</div>
               <small>{row.reason_code}</small>
             </>
           ),
@@ -123,7 +124,7 @@ function Operations({ id }: { id: string }) {
           title: '具体原因',
           render: (_, row) => (
             <>
-              {row.reason_label || row.reason_code}
+              {dispatchReasonLabel(row.reason_code, row.reason_label)}
               <div>
                 <small>{row.reason_code}</small>
               </div>
@@ -202,7 +203,7 @@ function Events({ id }: { id: string }) {
           title: '原因',
           render: (_, row) => (
             <>
-              {row.reason_label || row.reason}
+              {dispatchReasonLabel(row.reason, row.reason_label)}
               <div>
                 <small>{row.reason}</small>
               </div>
@@ -338,7 +339,7 @@ export function DispatchRecordDetail({
             description={
               <>
                 <div>
-                  {record.reason_label || record.reason_code}（{record.reason_code}）
+                  {dispatchReasonLabel(record.reason_code, record.reason_label)}（{record.reason_code}）
                 </div>
                 <div>
                   下一步：{record.next_action}（
@@ -355,7 +356,7 @@ export function DispatchRecordDetail({
                     {record.candidate_reasons.map((candidate, index) => (
                       <div key={index}>
                         {candidate.device_name ?? candidate.device_id ?? '候选手机'}：
-                        {candidate.reason_label}（{candidate.reason_code}）
+                        {dispatchReasonLabel(candidate.reason_code, candidate.reason_label)}（{candidate.reason_code}）
                       </div>
                     ))}
                   </details>
@@ -433,7 +434,7 @@ export function DeliveryExchangeDetail({ id }: { id: string }) {
       {query.isPending && <p role="status">正在读取执行包记录…</p>}
       {query.data && (
         <>
-          <p>{query.data.reason_label || query.data.reason_code}</p>
+          <p>{dispatchReasonLabel(query.data.reason_code, query.data.reason_label)}</p>
           {query.data.intake_id ? (
             <IntakeLink id={query.data.intake_id} />
           ) : (

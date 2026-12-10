@@ -44,6 +44,15 @@ it('normalizes empty values and rejects invalid identifiers and dates', () => {
     '开始时间不能晚于结束时间',
   )
 })
+it.each(['device_capacity_wait', 'fairness_queue_wait', 'device_busy'])(
+  'accepts resource reason %s without introducing a reason whitelist',
+  (reason) => {
+    const params = new URLSearchParams({ reason })
+    expect(recordQuery(params, 'intakes')).toEqual({ source_kind: 'source_route', reason })
+    expect(recordQuery(params, 'exchanges')).toEqual({ reason })
+    expect(recordQueryError({ reason })).toBeUndefined()
+  },
+)
 it('builds narrowly scoped cross-page links and falls back to the overview for unknown tabs', () => {
   const link = new URL(exchangeRecordHref({ intake_id: identity }), 'http://localhost')
   expect([...link.searchParams.keys()]).toEqual(['view', 'intake_id'])

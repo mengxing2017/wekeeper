@@ -52,10 +52,24 @@ it('忽略排序、无关目标、离线变化；只对原依赖失效要求更�
  expect(previewResourcesChanged(preview,overview)).toBe(false)
 })
 
-it('下发失败不假定已耗尽三轮，资源等待说明轮次上限',()=>{
+it('下发失败不假定已耗尽三轮，未分类资源等待不误报故障耗轮',()=>{
  expect(dispatchLabel('dispatch_failed')).not.toContain('3 轮')
  expect(dispatchLabel('dispatch_failed')).toContain('已停止自动下发')
- expect(dispatchLabel('waiting_resources')).toContain('轮次上限')
+ expect(dispatchLabel('waiting_resources')).toBe('等待资源，平台将自动重评')
+ expect(dispatchLabel('waiting_resources','future_reason')).toBe('等待资源，平台将自动重评')
+})
+
+it.each([
+ ['device_capacity_wait','等待授权手机空闲'],
+ ['fairness_queue_wait','等待更早合法目标先取得同手机'],
+])('资源排队 %s 展示自动继续且持续轮询，不掩盖终态', (reason, label)=>{
+ expect(dispatchLabel('waiting_resources',reason)).toContain(label)
+ expect(dispatchLabel('waiting_resources',reason)).toContain('排队不消耗目标共享轮次')
+ expect(dispatchLabel('waiting_resources',reason)).not.toMatch(/轮次上限|重新确认|已停止|失败/)
+ const task={stopped:false,items:[{dispatch:{state:'waiting_resources',reason}}]} as unknown as Parameters<typeof taskNeedsPolling>[0]
+ expect(taskNeedsPolling(task)).toBe(true)
+ expect(dispatchLabel('dispatch_failed',reason)).toContain('已停止自动下发')
+ expect(dispatchLabel('confirmation_expired',reason)).toBe('业务确认已到期')
 })
 
 it('所有目标终止后停止自动轮询，有其他活动目标时继续轮询',()=>{

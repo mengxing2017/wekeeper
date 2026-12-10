@@ -13,6 +13,7 @@ import {
   Tag,
 } from 'antd'
 import { dispatchRecords, type DispatchIntake, type DispatchQuery } from './api'
+import { dispatchReasonLabel } from './task-model'
 import {
   DispatchReadBoundary,
   RecordError,
@@ -176,7 +177,7 @@ function RecordSummary({ record }: { record: DispatchIntake }) {
   return (
     <>
       <strong>{stageLabels[record.stage] ?? record.stage}</strong>
-      <div>{record.reason_label || record.reason_code}</div>
+      <div>{dispatchReasonLabel(record.reason_code, record.reason_label)}</div>
       <small>{record.reason_code}</small>
     </>
   )

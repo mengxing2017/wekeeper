@@ -13,6 +13,7 @@ export const stageLabels: Record<string, string> = {
   retrying: '创建异常，等待重试',
   rejected: '任务创建失败',
   round_wait: '候选耗尽，等待轮次重评',
+  waiting_resources: '等待资源，平台将自动重评',
   awaiting_dispatch: '等待平台选择并直接交付',
   awaiting_receipt: '包已生成，尚无落盘接收确认',
   executing: '手机已接收，等待最终结果',

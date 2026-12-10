@@ -1,5 +1,17 @@
 import type { SharedCandidate } from './api'
 
+const resourceReasonLabels: Record<string, string> = {
+  device_capacity_wait: '等待授权手机空闲，将自动继续；排队不消耗目标共享轮次',
+  fairness_queue_wait: '等待更早合法目标先取得同手机，将自动继续；排队不消耗目标共享轮次',
+  device_busy: '手机正被其他任务占用，本次跳过并检查下一授权候选；不消耗目标共享轮次，不关闭该手机后续资格',
+}
+
+export function dispatchReasonLabel(reason: string | null | undefined, label?: string | null): string {
+  return reason && Object.prototype.hasOwnProperty.call(resourceReasonLabels, reason)
+    ? resourceReasonLabels[reason]
+    : label || reason || '未提供具体原因'
+}
+
 export function candidateGroupName(candidate: SharedCandidate): string {
   return candidate.target.search_query
 }
@@ -19,6 +31,7 @@ export function taskError(error: unknown): string {
 
 export function attemptFailureReason(reason:string | null | undefined):string {
   const messages:Record<string,string>={
+    ...resourceReasonLabels,
     adapter_unavailable:'手机本地适配资源缺失',
     adapter_budget:'手机本地适配资源超出预算',
     unsupported_adapter_schema:'手机不支持当前适配资源格式',

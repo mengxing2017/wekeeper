@@ -309,6 +309,22 @@ it('页面识别失败显示实际原因，授权候选继续处理且不要求�
  client.clear()
 },60000)
 
+it.each([
+ ['device_capacity_wait','等待授权手机空闲'],
+ ['fairness_queue_wait','等待更早合法目标先取得同手机'],
+])('任务详情展示资源排队 %s，保留历史轮数且不要求重新确认',async(reason,label)=>{
+ const task={authorization_kind:'manual',client_kind:'wecom',business_unit_id:null,scheme_snapshot:scheme,id:'task',intent_id:'intent',revision:1,stopped:false,created_at:'2026-12-10',items:[{id:'item',target_id:'target',position:0,dispatch:{state:'waiting_resources',reason,max_rounds:3,completed_rounds:1,candidates:[],assignments:[]},attempts:[]}]} as unknown as Awaited<ReturnType<typeof sharedSend.task>>
+ vi.mocked(sharedSend.task).mockResolvedValue(task)
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}})
+ render(<QueryClientProvider client={client}><MemoryRouter><MobileTaskDetail admin taskId="task"/></MemoryRouter></QueryClientProvider>)
+ expect((await screen.findAllByText(new RegExp(label))).length).toBeGreaterThan(0)
+ expect(screen.getAllByText('排队不消耗目标共享轮次',{exact:false}).length).toBeGreaterThan(0)
+ expect(screen.getByText('第 2/3 轮')).toBeTruthy()
+ expect(screen.queryByText(/轮次上限内重试|手机未完成本次执行/)).toBeNull()
+ expect(sharedSend.confirm).not.toHaveBeenCalled()
+ client.clear()
+},60000)
+
 it.each([[3,'dispatch_round_limit_exceeded'],[0,'authorized_candidates_failed']] as const)('下发失败（%i轮，%s）停止自动轮询，手动刷新仍可获取迟到结果',async(rounds,reason)=>{
  vi.useFakeTimers({toFake:['setInterval','clearInterval']})
  const running={authorization_kind:'manual',client_kind:'wecom',business_unit_id:null,scheme_snapshot:scheme,id:'task',intent_id:'intent',revision:1,stopped:false,created_at:'2026-11-08',next_eligible_at:'2026-11-08T00:00:00Z',items:[{id:'item',target_id:'target',position:0,dispatch:{state:'executing',max_rounds:3,completed_rounds:2,candidates:[],assignments:[]},attempts:[{id:'attempt',state:'leased',revision:1,current:true,attempt_no:3,plan:{target:{search_query:'冻结群名'},target_name:'冻结群名',device_name:'测试手机',device_id:'phone',message,between_targets_seconds:30}}]}]} as unknown as Awaited<ReturnType<typeof sharedSend.task>>

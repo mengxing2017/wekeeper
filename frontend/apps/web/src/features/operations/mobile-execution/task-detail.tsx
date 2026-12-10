@@ -79,10 +79,10 @@ export function MobileTaskDetail({admin,taskId,backHref}: {admin:boolean;taskId:
         {automatic&&<p>此处展示当前任务的责任与尝试，不代表来源消息所有群均已完成。全部手机模式下各指定手机独立负责，请在来源消息中核对逐手机结果。配置变更只影响后续新消息。</p>}
         <Card title="目标进度"><Table rowKey="id" tableLayout="fixed" scroll={{x:800}} dataSource={detail.items??[]} pagination={{pageSize:20,hideOnSinglePage:true}} columns={[
           {title:'目标群',width:180,render:(_,item)=>item.attempts.find(attempt=>attempt.current)?.plan.target_name || (item.attempts.length?candidateGroupName(item.attempts[0].plan):'目标群已移除')},
-          {title:'目标调度',width:170,render:(_,item)=>dispatchLabel(item.dispatch.state)},
+          {title:'目标调度',width:170,render:(_,item)=>dispatchLabel(item.dispatch.state,item.dispatch.reason)},
           {title:'轮次',width:120,render:(_,item)=>item.dispatch.max_rounds?(['completed','stopped','confirmation_expired','dispatch_failed'].includes(item.dispatch.state)||item.dispatch.completed_rounds===item.dispatch.max_rounds?`已完成 ${item.dispatch.completed_rounds}/${item.dispatch.max_rounds} 轮`:`第 ${item.dispatch.completed_rounds+1}/${item.dispatch.max_rounds} 轮`):'—'},
           {title:'最近设备',width:150,render:(_,item)=>{const attempt=item.attempts.find(attempt=>attempt.current)??item.attempts.reduce<SharedAttempt|undefined>((latest,candidate)=>!latest||candidate.attempt_no>latest.attempt_no?candidate:latest,undefined);return attempt?.plan.device_name??attempt?.plan.device_id??'尚未安排'}},
-          {title:'下发原因',render:(_,item)=>item.dispatch.state==='dispatch_failed'&&item.dispatch.reason?attemptFailureReason(item.dispatch.reason):'—'},
+          {title:'下发原因',render:(_,item)=>['dispatch_failed','waiting_resources'].includes(item.dispatch.state)&&item.dispatch.reason?attemptFailureReason(item.dispatch.reason):'—'},
         ]} expandable={{expandedRowRender:item=><div className="page-stack">
           <details className="evidence-disclosure"><summary>授权候选与换机记录</summary><p>授权候选：{item.dispatch.candidates.map(candidate=>`${candidate.device_name}（${candidateGroupName(candidate)}）`).join('、')}</p>{item.dispatch.assignments.map(assignment=><p key={assignment.id}>{assignment.source==='automatic'?'自动换机':'人工改派'}：{assignment.from_device_name??'原手机'} → {assignment.to_device_name??'候选手机'}（{formatDate(assignment.created_at)}）</p>)}</details>
           <Table rowKey="id" dataSource={item.attempts} pagination={{pageSize:10,hideOnSinglePage:true}} columns={[

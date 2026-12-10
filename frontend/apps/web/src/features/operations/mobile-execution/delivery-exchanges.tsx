@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 import { Alert, Button, Card, Drawer, Grid, Space, Table } from 'antd'
 import { dispatchRecords, type DeliveryExchange } from './api'
+import { dispatchReasonLabel } from './task-model'
 import {
   DispatchReadBoundary,
   receptionLabels,
@@ -64,7 +65,7 @@ function DeliveryExchanges() {
         <>
           <strong>{receptionLabels[row.reception_state] ?? row.reception_state}</strong>
           <div>
-            {resultLabels[row.result] ?? row.result} · {row.reason_label || row.reason_code}
+            {resultLabels[row.result] ?? row.result} · {dispatchReasonLabel(row.reason_code, row.reason_label)}
           </div>
           <small>{responseLabels[row.response_state] ?? row.response_state}</small>
         </>
@@ -123,7 +124,7 @@ function DeliveryExchanges() {
                     <p>目标关联：{row.intake_id ?? '未关联目标'}</p>
                     <p>执行包：{row.execution_id ?? '未生成'}</p>
                     <p>{receptionLabels[row.reception_state] ?? row.reception_state}</p>
-                    <p>{row.reason_label || row.reason_code}</p>
+                    <p>{dispatchReasonLabel(row.reason_code, row.reason_label)}</p>
                     <small>{responseLabels[row.response_state] ?? row.response_state}</small>
                   </Card>
                 ))

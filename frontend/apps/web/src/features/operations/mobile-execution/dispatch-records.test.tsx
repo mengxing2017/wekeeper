@@ -126,6 +126,24 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+it.each([
+  ['device_capacity_wait', '等待授权手机空闲'],
+  ['fairness_queue_wait', '等待更早合法目标先取得同手机'],
+  ['device_busy', '本次跳过并检查下一授权候选'],
+])('shows resource reason %s in the list and detail without a false failure label', async (reason, label) => {
+  const waiting = { ...intake, creation_state: 'created', stage: 'waiting_resources', outcome: 'pending', reason_code: reason, reason_label: '旧的故障说明', completed_rounds: 1, max_rounds: 3 }
+  vi.mocked(dispatchRecords.list).mockResolvedValue({ ...empty, items: [waiting] })
+  vi.mocked(dispatchRecords.detail).mockResolvedValue({ ...waiting, content: '冻结正文' })
+  show()
+  expect(await screen.findByText(new RegExp(label))).toBeTruthy()
+  expect(screen.queryByText('旧的故障说明')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '查看详情' }))
+  await waitFor(() => expect(screen.getAllByText(new RegExp(label)).length).toBeGreaterThan(1))
+  expect(screen.queryByText('旧的故障说明')).toBeNull()
+  expect(screen.getByText('2/3')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '确认发送' })).toBeNull()
+})
+
 it('loads only automatic responsibility items, not device transport or hidden evidence', async () => {
   show(`/admin?view=mobile-dispatch-records&receipt_id=${receiptId}`)
   await screen.findByText('冻结授权候选为空')

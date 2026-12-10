@@ -1,4 +1,5 @@
 import type { SharedPreview, SharedOverview, SharedReadiness, SharedTask, SharedAttempt } from './api'
+import { dispatchReasonLabel } from './task-model'
 
 export function previewSelections(items: SharedPreview['plan']['items'], target: string, device: string) {
   return [...items.filter(i=>i.selected && i.target_id!==target).map(i=>({target_id:i.target_id,device_id:i.selected!.device_id})),{target_id:target,device_id:device}]
@@ -28,8 +29,9 @@ export function currentReadiness(snapshot:SharedReadiness,overview:SharedOvervie
   return synchronized ? overview?.readiness.find(r=>r.binding_id===snapshot.binding_id) : undefined
 }
 
-export function dispatchLabel(state:string) {
-  return ({scheduling:'平台已受理，正在调度',assigned:'已分配可用候选手机',waiting_resources:'本轮暂无可用候选，将在轮次上限内重试',dispatch_failed:'任务下发失败，已停止自动下发',executing:'手机正在处理本次尝试',completed:'目标结果已记录',needs_review:'本目标结果待核对，其他目标继续调度',stopped:'已停止调度',confirmation_expired:'业务确认已到期'} as Record<string,string>)[state]??'正在同步调度状态'
+export function dispatchLabel(state:string, reason?:string | null) {
+  if (state === 'waiting_resources' && (reason === 'device_capacity_wait' || reason === 'fairness_queue_wait')) return dispatchReasonLabel(reason)
+  return ({scheduling:'平台已受理，正在调度',assigned:'已分配可用候选手机',waiting_resources:'等待资源，平台将自动重评',dispatch_failed:'任务下发失败，已停止自动下发',executing:'手机正在处理本次尝试',completed:'目标结果已记录',needs_review:'本目标结果待核对，其他目标继续调度',stopped:'已停止调度',confirmation_expired:'业务确认已到期'} as Record<string,string>)[state]??'正在同步调度状态'
 }
 
 export function taskNeedsPolling(task:Pick<SharedTask,'status'|'stopped'|'items'>|undefined):boolean {
