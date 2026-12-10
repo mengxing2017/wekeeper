@@ -1,0 +1,112 @@
+{
+  "verification_key": "04cba4fb8e7f4879238e59b599e5e3e7a87d028b2ea66acf4e2e6875fb50d9194d6c345408afae84ee37e628226d4a49f79fcbe482774d22ed267b02103617c4fd",
+  "grant": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "execution_id": "00000000-0000-4000-8000-000000000001",
+    "capability_id": "00000000-0000-4000-8000-000000000001",
+    "schema": "durable_execution/1",
+    "protocol_version": 10,
+    "kind": "send",
+    "state": "granted",
+    "max_calls": 1,
+    "local_budget_ms": 600000,
+    "attempt_id": "00000000-0000-4000-8000-000000000003",
+    "task_id": "00000000-0000-4000-8000-000000000004",
+    "target_id": "00000000-0000-4000-8000-000000000005",
+    "device_id": "00000000-0000-4000-8000-000000000002",
+    "credential_generation": 1,
+    "assignment_revision": 1,
+    "runtime_epoch": "00000000-0000-4000-8000-000000000007",
+    "plan": {
+      "execution": {
+        "contract": "device_owned/2",
+        "capability": "wecom.group_text",
+        "client_kind": "wecom"
+      },
+      "message": "合成正文🙂",
+      "device_id": "00000000-0000-4000-8000-000000000002",
+      "attempt_id": "00000000-0000-4000-8000-000000000003",
+      "target": {
+        "kind": "group",
+        "search_query": "合成测试群🙂",
+        "match_policy": "exact_unique",
+        "identity_constraints": []
+      },
+      "client_kind": "wecom",
+      "schema": "shared_mobile_send/3"
+    },
+    "plan_digest": "00a5fb2e1ef467736e8b4ddc3206f38d67d3413f9535e530c5d720541a577eb7",
+    "content_digest": "4cd4bedec47f46f7dc41b2fc6df520a0bdc173703f0d160cc6355ed8e0ffd9c3",
+    "timing": {
+      "server_time": "2026-11-06T00:00:00Z",
+      "not_before": "2026-11-06T00:00:00Z",
+      "execute_before": "2026-11-06T00:10:00Z"
+    },
+    "result_credential": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "signature": "30440220636ecb1fa5e59d7edb03354a1c5d5b3bef8f9ec95ad8cec69420f60ff8ea7c6102200486f9a0254777d8e0af86f4de0376e31592ca388fbddbe5f5c88c9a740f244f",
+    "key_id": "2b51f0e4377fc5ab27342ecda5dc12dccf54e3d113afdafaffa751fb61394ee9"
+  },
+  "completion": {
+    "result_id": "00000000-0000-4000-8000-000000000008",
+    "execution_id": "00000000-0000-4000-8000-000000000001",
+    "result_credential": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "outcome": "observed_sent",
+    "reason": "new_outgoing_observed",
+    "evidence": "synthetic_evidence",
+    "consumed": true,
+    "calling_marked": true
+  },
+  "delivery": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "schema": "task_delivery/1",
+    "state": "granted",
+    "reason": null,
+    "verification_key": "04cba4fb8e7f4879238e59b599e5e3e7a87d028b2ea66acf4e2e6875fb50d9194d6c345408afae84ee37e628226d4a49f79fcbe482774d22ed267b02103617c4fd",
+    "execution": {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "execution_id": "00000000-0000-4000-8000-000000000001",
+      "capability_id": "00000000-0000-4000-8000-000000000001",
+      "schema": "durable_execution/1",
+      "protocol_version": 10,
+      "kind": "send",
+      "state": "granted",
+      "max_calls": 1,
+      "local_budget_ms": 600000,
+      "attempt_id": "00000000-0000-4000-8000-000000000003",
+      "task_id": "00000000-0000-4000-8000-000000000004",
+      "target_id": "00000000-0000-4000-8000-000000000005",
+      "device_id": "00000000-0000-4000-8000-000000000002",
+      "credential_generation": 1,
+      "assignment_revision": 1,
+      "runtime_epoch": "00000000-0000-4000-8000-000000000007",
+      "plan": {
+        "execution": {
+          "contract": "device_owned/2",
+          "capability": "wecom.group_text",
+          "client_kind": "wecom"
+        },
+        "message": "合成正文🙂",
+        "device_id": "00000000-0000-4000-8000-000000000002",
+        "attempt_id": "00000000-0000-4000-8000-000000000003",
+        "target": {
+          "kind": "group",
+          "search_query": "合成测试群🙂",
+          "match_policy": "exact_unique",
+          "identity_constraints": []
+        },
+        "client_kind": "wecom",
+        "schema": "shared_mobile_send/3"
+      },
+      "plan_digest": "00a5fb2e1ef467736e8b4ddc3206f38d67d3413f9535e530c5d720541a577eb7",
+      "content_digest": "4cd4bedec47f46f7dc41b2fc6df520a0bdc173703f0d160cc6355ed8e0ffd9c3",
+      "timing": {
+        "server_time": "2026-11-06T00:00:00Z",
+        "not_before": "2026-11-06T00:00:00Z",
+        "execute_before": "2026-11-06T00:10:00Z"
+      },
+      "result_credential": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "signature": "30440220636ecb1fa5e59d7edb03354a1c5d5b3bef8f9ec95ad8cec69420f60ff8ea7c6102200486f9a0254777d8e0af86f4de0376e31592ca388fbddbe5f5c88c9a740f244f",
+      "key_id": "2b51f0e4377fc5ab27342ecda5dc12dccf54e3d113afdafaffa751fb61394ee9"
+    }
+  }
+}

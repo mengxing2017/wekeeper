@@ -55,6 +55,7 @@ export interface DispatchIntake {
   attempt_no: number | null;
   execution_id: string | null;
   generated_at: string | null;
+  execute_before: string | null;
   received_at: string | null;
   result_deadline_at: string | null;
   round_deadline_at: string | null;
@@ -117,6 +118,7 @@ export interface DispatchEvent {
   reason_label?: string;
 }
 export interface DeliveryExchange {
+  execute_before: string | null;
   transport:'wss';connection_id:string|null;connection_epoch:number|null;
   accepted_at:string|null;receipt_deadline_at:string|null;result_deadline_at:string|null;result_received_at:string|null;
   superseded_reason:string|null;reception_state:string;
