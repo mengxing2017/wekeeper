@@ -2,7 +2,7 @@
 use super::*;
 use crate::distribution::domain::shared_mobile::execution::{
     Completion, DELIVERY_RECEIPT_WAIT_SECONDS, ExecutionReceipt, ExecutionTimingPolicy,
-    GrantRequest, SEND_ISSUANCE_POLICY,
+    GrantRequest,
 };
 pub(super) async fn context(repo: &Repository, c: &Credential) -> Result<Value> {
     let mut tx = repo.0.begin().await?;
@@ -71,7 +71,7 @@ pub(super) async fn grant(tx: &mut Tx<'_>, c: &Credential, v: GrantRequest) -> R
     let policy = if v.inspection_id.is_some() {
         ExecutionTimingPolicy::INSPECTION
     } else {
-        SEND_ISSUANCE_POLICY
+        ExecutionTimingPolicy::SEND
     };
     require(sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM device_credentials WHERE token_hash=$1 AND expires_at>clock_timestamp()+make_interval(secs=>$2::int))").bind(&c.token_hash).bind(policy.grant_window_seconds).fetch_one(&mut **tx).await?,"execution_credential_renewal_required")?;
     let busy:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mobile_execution_grants WHERE device_id=$1 AND NOT session_closed)").bind(c.device_id).fetch_one(&mut **tx).await?;
@@ -231,19 +231,11 @@ async fn reject_attempt(tx: &mut Tx<'_>, attempt: Uuid, reason: &str) -> Result<
     Ok(())
 }
 pub(crate) async fn receipt(tx: &mut Tx<'_>, c: &Credential, v: ExecutionReceipt) -> Result<Value> {
-    let envelope: Option<Vec<u8>> = sqlx::query_scalar("SELECT envelope FROM mobile_execution_grants WHERE id=$1 AND device_id=$2 AND credential_generation=$3 AND accepted_at IS NULL FOR UPDATE")
-        .bind(v.execution_id).bind(c.device_id).bind(c.generation).fetch_optional(&mut **tx).await?;
-    let count = if let Some(encrypted) = envelope {
-        let signed = secrets::open(&encrypted)?;
-        let policy = ExecutionTimingPolicy::from_signed_budget(
-            signed["kind"].as_str().ok_or(Error::Conflict)?,
-            signed["local_budget_ms"].as_u64().ok_or(Error::Conflict)?,
-        )
-        .ok_or(Error::Conflict)?;
-        sqlx::query("WITH clock AS MATERIALIZED (SELECT clock_timestamp() AS now) UPDATE mobile_execution_grants SET accepted_at=clock.now,state=CASE WHEN state='active' AND receipt_deadline_at<=clock.now AND result_id IS NULL THEN 'superseded' ELSE state END,superseded_reason=CASE WHEN state='active' AND receipt_deadline_at<=clock.now AND result_id IS NULL THEN 'receipt_timeout' ELSE superseded_reason END,result_deadline_at=CASE WHEN state='active' AND receipt_deadline_at>clock.now AND result_id IS NULL THEN clock.now+make_interval(secs=>$4::int) ELSE result_deadline_at END FROM clock WHERE id=$1 AND device_id=$2 AND credential_generation=$3 AND accepted_at IS NULL").bind(v.execution_id).bind(c.device_id).bind(c.generation).bind(policy.result_wait_seconds).execute(&mut **tx).await?.rows_affected()
-    } else {
-        0
-    };
+    let count = sqlx::query("WITH clock AS MATERIALIZED (SELECT clock_timestamp() AS now) UPDATE mobile_execution_grants SET accepted_at=clock.now,state=CASE WHEN state='active' AND receipt_deadline_at<=clock.now AND result_id IS NULL THEN 'superseded' ELSE state END,superseded_reason=CASE WHEN state='active' AND receipt_deadline_at<=clock.now AND result_id IS NULL THEN 'receipt_timeout' ELSE superseded_reason END,result_deadline_at=CASE WHEN state='active' AND receipt_deadline_at>clock.now AND result_id IS NULL THEN clock.now+make_interval(secs=>CASE kind WHEN 'send' THEN $4::int ELSE $5::int END) ELSE result_deadline_at END FROM clock WHERE id=$1 AND device_id=$2 AND credential_generation=$3 AND accepted_at IS NULL")
+        .bind(v.execution_id).bind(c.device_id).bind(c.generation)
+        .bind(ExecutionTimingPolicy::SEND.result_wait_seconds)
+        .bind(ExecutionTimingPolicy::INSPECTION.result_wait_seconds)
+        .execute(&mut **tx).await?.rows_affected();
     sqlx::query("UPDATE mobile_v9_dispatch_state ds SET next_retry_at=clock_timestamp() FROM mobile_v9_attempts a JOIN mobile_execution_grants g ON g.attempt_id=a.id WHERE g.id=$1 AND ds.item_id=a.item_id AND ds.state NOT IN ('completed','stopped','confirmation_expired','dispatch_failed')").bind(v.execution_id).execute(&mut **tx).await?;
     let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mobile_execution_grants WHERE id=$1 AND device_id=$2 AND credential_generation=$3)").bind(v.execution_id).bind(c.device_id).bind(c.generation).fetch_one(&mut **tx).await?;
     require(exists, "execution_identity_mismatch")?;
@@ -305,8 +297,8 @@ async fn timing(tx: &mut Tx<'_>, row: &Value, device: Uuid) -> Result<Value> {
     let now: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
         .fetch_one(&mut **tx)
         .await?;
-    let mut until =
-        now + chrono::Duration::seconds(i64::from(SEND_ISSUANCE_POLICY.grant_window_seconds));
+    let mut until = now
+        + chrono::Duration::seconds(i64::from(ExecutionTimingPolicy::SEND.grant_window_seconds));
     let confirmed: chrono::DateTime<chrono::Utc> =
         serde_json::from_value(row["confirmed_until"].clone()).map_err(|_| Error::Conflict)?;
     until = until.min(confirmed);

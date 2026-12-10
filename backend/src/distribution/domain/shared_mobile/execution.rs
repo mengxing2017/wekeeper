@@ -47,17 +47,7 @@ impl ExecutionTimingPolicy {
         local_budget_ms: 210000,
         result_wait_seconds: 300,
     };
-    pub const LEGACY_SEND: Self = Self::INSPECTION;
-    pub fn from_signed_budget(kind: &str, local_budget_ms: u64) -> Option<Self> {
-        match (kind, local_budget_ms) {
-            ("send", 600000) => Some(Self::SEND),
-            ("send", 210000) => Some(Self::LEGACY_SEND),
-            ("inspection", 210000) => Some(Self::INSPECTION),
-            _ => None,
-        }
-    }
 }
-pub const SEND_ISSUANCE_POLICY: ExecutionTimingPolicy = ExecutionTimingPolicy::SEND;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExecutionDelivery {
@@ -164,23 +154,14 @@ pub fn replacement_reason(
 mod tests {
     use super::*;
     #[test]
-    fn execution_timing_preserves_inspections_and_old_signed_budgets() {
+    fn execution_timing_keeps_send_and_inspection_independent() {
         assert_eq!(ExecutionTimingPolicy::SEND.grant_window_seconds, 600);
         assert_eq!(ExecutionTimingPolicy::SEND.local_budget_ms, 600000);
         assert_eq!(ExecutionTimingPolicy::SEND.result_wait_seconds, 600);
+        assert_eq!(ExecutionTimingPolicy::INSPECTION.grant_window_seconds, 210);
+        assert_eq!(ExecutionTimingPolicy::INSPECTION.local_budget_ms, 210000);
+        assert_eq!(ExecutionTimingPolicy::INSPECTION.result_wait_seconds, 300);
         assert_eq!(DELIVERY_RECEIPT_WAIT_SECONDS, 60);
-        for kind in ["send", "inspection"] {
-            let old = ExecutionTimingPolicy::from_signed_budget(kind, 210000).unwrap();
-            assert_eq!(old.grant_window_seconds, 210);
-            assert_eq!(old.result_wait_seconds, 300);
-        }
-        assert_eq!(
-            ExecutionTimingPolicy::from_signed_budget("send", 600000),
-            Some(ExecutionTimingPolicy::SEND)
-        );
-        for (kind, budget) in [("inspection", 600000), ("send", 0), ("send", 600001)] {
-            assert!(ExecutionTimingPolicy::from_signed_budget(kind, budget).is_none());
-        }
     }
     #[test]
     fn only_explicit_final_failures_close_the_target_candidate() {
@@ -288,65 +269,58 @@ mod wire_tests {
     }
     #[test]
     fn fixture_preserves_result_identity_and_authenticates_the_full_grant() {
-        for raw in [
-            include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../api-contract/fixtures/durable-execution.json"
-            )),
-            include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../api-contract/fixtures/durable-execution-600.json"
-            )),
-        ] {
-            let f: Value = serde_json::from_str(raw).unwrap();
-            let policy = ExecutionTimingPolicy::from_signed_budget(
-                f["grant"]["kind"].as_str().unwrap(),
-                f["grant"]["local_budget_ms"].as_u64().unwrap(),
-            )
+        let fixture: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../api-contract/fixtures/durable-execution.json"
+        )))
+        .unwrap();
+        assert_eq!(fixture["grant"]["kind"], "send");
+        assert_eq!(
+            fixture["grant"]["local_budget_ms"],
+            ExecutionTimingPolicy::SEND.local_budget_ms
+        );
+        let start: chrono::DateTime<chrono::Utc> =
+            serde_json::from_value(fixture["grant"]["timing"]["server_time"].clone()).unwrap();
+        let end: chrono::DateTime<chrono::Utc> =
+            serde_json::from_value(fixture["grant"]["timing"]["execute_before"].clone()).unwrap();
+        assert_eq!(
+            (end - start).num_seconds(),
+            i64::from(ExecutionTimingPolicy::SEND.grant_window_seconds)
+        );
+        let delivery: TaskDelivery = serde_json::from_value(fixture["delivery"].clone()).unwrap();
+        assert_eq!(delivery.schema, "task_delivery/1");
+        assert_eq!(delivery.execution.as_ref().unwrap(), &fixture["grant"]);
+        assert_eq!(delivery.verification_key, fixture["verification_key"]);
+        assert_eq!(serde_json::to_value(delivery).unwrap(), fixture["delivery"]);
+        let event: Completion = serde_json::from_value(fixture["completion"].clone()).unwrap();
+        event.validate().unwrap();
+        assert_eq!(serde_json::to_value(event).unwrap(), fixture["completion"]);
+        let decode = |s: &str| {
+            (0..s.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let key = decode(fixture["verification_key"].as_str().unwrap());
+        let signature = decode(fixture["grant"]["signature"].as_str().unwrap());
+        let mut grant = fixture["grant"].clone();
+        grant.as_object_mut().unwrap().remove("signature");
+        grant.as_object_mut().unwrap().remove("key_id");
+        let body = super::super::shared_send_v2::canonical(&grant).unwrap();
+        UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, &key)
+            .verify(body.as_bytes(), &signature)
             .unwrap();
-            let start: chrono::DateTime<chrono::Utc> =
-                serde_json::from_value(f["grant"]["timing"]["server_time"].clone()).unwrap();
-            let end: chrono::DateTime<chrono::Utc> =
-                serde_json::from_value(f["grant"]["timing"]["execute_before"].clone()).unwrap();
-            assert_eq!(
-                (end - start).num_seconds(),
-                i64::from(policy.grant_window_seconds)
-            );
-            let delivery: TaskDelivery = serde_json::from_value(f["delivery"].clone()).unwrap();
-            assert_eq!(delivery.schema, "task_delivery/1");
-            assert_eq!(delivery.execution.as_ref().unwrap(), &f["grant"]);
-            assert_eq!(delivery.verification_key, f["verification_key"]);
-            assert_eq!(serde_json::to_value(delivery).unwrap(), f["delivery"]);
-            let event: Completion = serde_json::from_value(f["completion"].clone()).unwrap();
-            event.validate().unwrap();
-            assert_eq!(serde_json::to_value(event).unwrap(), f["completion"]);
-            let decode = |s: &str| {
-                (0..s.len())
-                    .step_by(2)
-                    .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
-                    .collect::<Vec<_>>()
-            };
-            let key = decode(f["verification_key"].as_str().unwrap());
-            let signature = decode(f["grant"]["signature"].as_str().unwrap());
-            let mut grant = f["grant"].clone();
-            grant.as_object_mut().unwrap().remove("signature");
-            grant.as_object_mut().unwrap().remove("key_id");
-            let body = super::super::shared_send_v2::canonical(&grant).unwrap();
+        grant["local_budget_ms"] = serde_json::json!(300000);
+        assert!(
             UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, &key)
-                .verify(body.as_bytes(), &signature)
-                .unwrap();
-            grant["local_budget_ms"] = serde_json::json!(300000);
-            assert!(
-                UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, &key)
-                    .verify(
-                        super::super::shared_send_v2::canonical(&grant)
-                            .unwrap()
-                            .as_bytes(),
-                        &signature
-                    )
-                    .is_err()
-            );
-        }
+                .verify(
+                    super::super::shared_send_v2::canonical(&grant)
+                        .unwrap()
+                        .as_bytes(),
+                    &signature
+                )
+                .is_err()
+        );
     }
 }
 
