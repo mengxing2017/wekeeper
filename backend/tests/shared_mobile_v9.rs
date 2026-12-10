@@ -851,11 +851,14 @@ async fn pool_delivery(
         .pending_deliveries(c, connection, epoch)
         .await
         .unwrap();
-    deliveries
+    let grant = deliveries
         .into_iter()
         .map(|v| v.delivery.execution.unwrap())
         .find(|v| v["attempt_id"] == json!(aid))
-        .expect("dispatcher must prepare the selected attempt before delivery")
+        .expect("dispatcher must prepare the selected attempt before delivery");
+    assert_eq!(grant["local_budget_ms"], 600000);
+    assert_eq!(grant["max_calls"], 1);
+    grant
 }
 
 // Internal scheduler columns must not enter the strict public DispatchSnapshot.
@@ -1985,6 +1988,11 @@ async fn direct_timeouts_and_late_receipt_preserve_original_attempt_facts() {
     let next = pool_delivery(&f, &cb, eb, aid2).await;
     let next_id: Uuid = serde_json::from_value(next["id"].clone()).unwrap();
     let accepted = acknowledge_execution(&f, &cb, next_id).await;
+    let accepted_at: chrono::DateTime<chrono::Utc> =
+        serde_json::from_value(accepted["accepted_at"].clone()).unwrap();
+    let deadline: chrono::DateTime<chrono::Utc> =
+        serde_json::from_value(accepted["result_deadline_at"].clone()).unwrap();
+    assert_eq!((deadline - accepted_at).num_milliseconds(), 600000);
     let duplicate = acknowledge_execution(&f, &cb, next_id).await;
     assert_eq!(
         accepted["result_deadline_at"],
@@ -2019,6 +2027,198 @@ async fn direct_timeouts_and_late_receipt_preserve_original_attempt_facts() {
     assert!(first["result_received_at"].is_string());
     assert!(second["result_received_at"].is_null());
     f.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn send_grants_and_first_receipts_share_the_ten_minute_policy() {
+    let fixture = Fixture::new().await;
+    let (credential, epoch) = pool_ready(&fixture, fixture.device).await;
+    let task = pool_confirm(&fixture, vec![fixture.targets[0]]).await;
+    pool_tick(&fixture).await;
+    let detail = pool_detail(&fixture, &task).await;
+    let attempt = serde_json::from_value(pool_current(&detail["items"][0])["id"].clone()).unwrap();
+    let grant = pool_delivery(&fixture, &credential, epoch, attempt).await;
+    assert_eq!(grant["local_budget_ms"], 600000);
+    assert_eq!(grant["max_calls"], 1);
+    let signed_at: chrono::DateTime<chrono::Utc> =
+        serde_json::from_value(grant["timing"]["server_time"].clone()).unwrap();
+    let execute_before: chrono::DateTime<chrono::Utc> =
+        serde_json::from_value(grant["timing"]["execute_before"].clone()).unwrap();
+    assert_eq!((execute_before - signed_at).num_milliseconds(), 600000);
+    let id: Uuid = serde_json::from_value(grant["id"].clone()).unwrap();
+    let durations: (f64, f64) = sqlx::query_as("SELECT extract(epoch FROM result_deadline_at-assigned_at)::float8,extract(epoch FROM receipt_deadline_at-assigned_at)::float8 FROM mobile_execution_grants WHERE id=$1")
+        .bind(id).fetch_one(&fixture.pool).await.unwrap();
+    assert_eq!(durations, (600.0, 60.0));
+    let accepted = acknowledge_execution(&fixture, &credential, id).await;
+    let duplicate = acknowledge_execution(&fixture, &credential, id).await;
+    assert_eq!(accepted["accepted_at"], duplicate["accepted_at"]);
+    assert_eq!(
+        accepted["result_deadline_at"],
+        duplicate["result_deadline_at"]
+    );
+    let durations: f64 = sqlx::query_scalar("SELECT extract(epoch FROM result_deadline_at-accepted_at)::float8 FROM mobile_execution_grants WHERE id=$1")
+        .bind(id).fetch_one(&fixture.pool).await.unwrap();
+    assert_eq!(durations, 600.0);
+    let detail = pool_detail(&fixture, &task).await;
+    let observed = pool_current(&detail["items"][0]);
+    assert_eq!(observed["execute_before"], json!(execute_before));
+    let observed_deadline: chrono::DateTime<chrono::Utc> =
+        serde_json::from_value(observed["result_deadline_at"].clone()).unwrap();
+    let accepted_deadline: chrono::DateTime<chrono::Utc> =
+        serde_json::from_value(accepted["result_deadline_at"].clone()).unwrap();
+    assert_eq!(observed_deadline, accepted_deadline);
+    assert!(!observed["execution_assigned_at"].is_null());
+    let exchanges = fixture
+        .repo()
+        .records_read(
+            &fixture.actor,
+            "exchanges",
+            None,
+            serde_json::from_value(json!({"execution_id":id})).unwrap(),
+        )
+        .await
+        .unwrap();
+    let exchange_execute_before: chrono::DateTime<chrono::Utc> =
+        serde_json::from_value(exchanges["items"][0]["execute_before"].clone()).unwrap();
+    assert_eq!(exchange_execute_before, execute_before);
+    assert_eq!(
+        exchanges["items"][0]["result_deadline_at"],
+        accepted["result_deadline_at"]
+    );
+    fixture.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn five_minute_round_never_preempts_an_accepted_ten_minute_execution() {
+    let fixture = Fixture::new().await;
+    let next_device = pool_phone(&fixture, "next").await;
+    let (credential, epoch) = pool_ready(&fixture, fixture.device).await;
+    pool_ready(&fixture, next_device).await;
+    let task = pool_confirm(&fixture, vec![fixture.targets[0]]).await;
+    pool_tick(&fixture).await;
+    let detail = pool_detail(&fixture, &task).await;
+    let attempt: Uuid =
+        serde_json::from_value(pool_current(&detail["items"][0])["id"].clone()).unwrap();
+    let grant = pool_delivery(&fixture, &credential, epoch, attempt).await;
+    let id: Uuid = serde_json::from_value(grant["id"].clone()).unwrap();
+    acknowledge_execution(&fixture, &credential, id).await;
+    for elapsed in [300, 599] {
+        sqlx::query("WITH clock AS MATERIALIZED (SELECT clock_timestamp()-make_interval(secs=>$2::int) AS accepted) UPDATE mobile_execution_grants SET accepted_at=clock.accepted,result_deadline_at=clock.accepted+interval '600 seconds' FROM clock WHERE id=$1")
+            .bind(id).bind(elapsed).execute(&fixture.pool).await.unwrap();
+        pool_expire_round(&fixture).await;
+        let detail = pool_detail(&fixture, &task).await;
+        assert_eq!(pool_current(&detail["items"][0])["id"], json!(attempt));
+        assert_eq!(detail["items"][0]["dispatch"]["completed_rounds"], 0);
+        assert_eq!(detail["items"][0]["dispatch"]["reason"], "awaiting_result");
+    }
+    sqlx::query(
+        "UPDATE mobile_execution_grants SET result_deadline_at=clock_timestamp() WHERE id=$1",
+    )
+    .bind(id)
+    .execute(&fixture.pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE mobile_v9_quota_reservations SET recorded_at=clock_timestamp()-interval '31 seconds'")
+        .execute(&fixture.pool).await.unwrap();
+    pool_tick(&fixture).await;
+    let detail = pool_detail(&fixture, &task).await;
+    assert_ne!(pool_current(&detail["items"][0])["id"], json!(attempt));
+    assert_eq!(
+        pool_current(&detail["items"][0])["plan"]["device_id"],
+        json!(next_device)
+    );
+    let reason: String =
+        sqlx::query_scalar("SELECT superseded_reason FROM mobile_execution_grants WHERE id=$1")
+            .bind(id)
+            .fetch_one(&fixture.pool)
+            .await
+            .unwrap();
+    assert_eq!(reason, "result_timeout");
+    fixture.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn send_credential_protection_does_not_extend_inspection_timing() {
+    use wekeeper_api::distribution::domain::shared_mobile::execution::InspectionRequest;
+    let fixture = Fixture::new().await;
+    let (credential, epoch) = pool_ready(&fixture, fixture.device).await;
+    sqlx::query("UPDATE device_credentials SET expires_at=clock_timestamp()+interval '400 seconds' WHERE device_id=$1")
+        .bind(fixture.device).execute(&fixture.pool).await.unwrap();
+    let task = pool_confirm(&fixture, vec![fixture.targets[0]]).await;
+    pool_tick(&fixture).await;
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM mobile_execution_grants WHERE kind='send'")
+            .fetch_one(&fixture.pool)
+            .await
+            .unwrap();
+    assert_eq!(count, 0);
+    let binding: Uuid = sqlx::query_scalar(
+        "SELECT id FROM mobile_device_target_bindings WHERE device_id=$1 AND target_id=$2",
+    )
+    .bind(fixture.device)
+    .bind(fixture.targets[0])
+    .fetch_one(&fixture.pool)
+    .await
+    .unwrap();
+    let result = fixture
+        .repo()
+        .inspection_execution(
+            &credential,
+            "inspection-timing",
+            InspectionRequest {
+                runtime_epoch: epoch,
+                inspection_id: binding,
+            },
+        )
+        .await
+        .unwrap();
+    let grant = &result["execution"];
+    assert_eq!(grant["kind"], "inspection");
+    assert_eq!(grant["max_calls"], 0);
+    assert_eq!(grant["local_budget_ms"], 210000);
+    let start: chrono::DateTime<chrono::Utc> =
+        serde_json::from_value(grant["timing"]["server_time"].clone()).unwrap();
+    let end: chrono::DateTime<chrono::Utc> =
+        serde_json::from_value(grant["timing"]["execute_before"].clone()).unwrap();
+    assert_eq!((end - start).num_seconds(), 210);
+    let id: Uuid = serde_json::from_value(grant["id"].clone()).unwrap();
+    acknowledge_execution(&fixture, &credential, id).await;
+    let seconds: f64 = sqlx::query_scalar("SELECT extract(epoch FROM result_deadline_at-accepted_at)::float8 FROM mobile_execution_grants WHERE id=$1")
+        .bind(id).fetch_one(&fixture.pool).await.unwrap();
+    assert_eq!(seconds, 300.0);
+    assert_eq!(pool_detail(&fixture, &task).await["id"], task["id"]);
+    fixture.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn short_business_expiry_does_not_misclassify_a_new_send_as_an_old_grant() {
+    let fixture = Fixture::new().await;
+    let task = pool_confirm(&fixture, vec![fixture.targets[0]]).await;
+    let task_id: Uuid = serde_json::from_value(task["id"].clone()).unwrap();
+    sqlx::query("UPDATE mobile_v9_tasks SET confirmed_until=clock_timestamp()+interval '120 seconds' WHERE id=$1")
+        .bind(task_id).execute(&fixture.pool).await.unwrap();
+    let (credential, epoch) = pool_ready(&fixture, fixture.device).await;
+    pool_expire_round(&fixture).await;
+    pool_tick(&fixture).await;
+    let detail = pool_detail(&fixture, &task).await;
+    let attempt = serde_json::from_value(pool_current(&detail["items"][0])["id"].clone()).unwrap();
+    let grant = pool_delivery(&fixture, &credential, epoch, attempt).await;
+    let start: chrono::DateTime<chrono::Utc> =
+        serde_json::from_value(grant["timing"]["server_time"].clone()).unwrap();
+    let end: chrono::DateTime<chrono::Utc> =
+        serde_json::from_value(grant["timing"]["execute_before"].clone()).unwrap();
+    assert!((end - start).num_seconds() <= 120);
+    assert!(end > start);
+    let id: Uuid = serde_json::from_value(grant["id"].clone()).unwrap();
+    acknowledge_execution(&fixture, &credential, id).await;
+    let seconds: f64 = sqlx::query_scalar("SELECT extract(epoch FROM result_deadline_at-accepted_at)::float8 FROM mobile_execution_grants WHERE id=$1")
+        .bind(id).fetch_one(&fixture.pool).await.unwrap();
+    assert_eq!(seconds, 600.0);
+    fixture.close().await;
 }
 
 #[tokio::test]
