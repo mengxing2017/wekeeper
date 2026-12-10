@@ -12,3 +12,13 @@ it('does not turn a later inbox receipt into an execution receipt', () => {
   expect(screen.queryByText(/执行包落盘确认（平台记录）/)).toBeNull()
   expect(screen.getByText(/execution-A/)).toBeTruthy()
 })
+it('shows persisted signing and result deadlines separately without extending old attempts', () => {
+  const attempt = { id: 'attempt-deadlines', execution_assigned_at: '2026-12-10T00:00:00Z', execute_before: '2026-12-10T00:03:30Z', result_deadline_at: '2026-12-10T00:05:02Z' } as SharedAttempt
+  render(<AttemptObservation attempt={attempt}/>)
+  expect(screen.getByText(/执行包签发（平台记录）/)).toBeTruthy()
+  expect(screen.getByText(/签名执行截止/)).toBeTruthy()
+  expect(screen.getByText(/结果等待截止/)).toBeTruthy()
+  expect(screen.getByText(/5 秒安全余量/)).toBeTruthy()
+  expect(screen.getByText(/08:03:30/)).toBeTruthy()
+  expect(screen.getByText(/08:05:02/)).toBeTruthy()
+})

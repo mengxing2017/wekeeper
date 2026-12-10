@@ -226,7 +226,8 @@ export function IntakeList({
         <>
           {row.next_action}
           {row.next_evaluation_at && <div>重评：{formatDate(row.next_evaluation_at)}</div>}
-          {row.result_deadline_at && <div>结果截止：{formatDate(row.result_deadline_at)}</div>}
+          {row.execute_before && <div>签名执行截止：{formatDate(row.execute_before)}</div>}
+          {row.result_deadline_at && <div>结果等待截止：{formatDate(row.result_deadline_at)}</div>}
         </>
       ),
     },
@@ -276,8 +277,9 @@ export function IntakeList({
                         {row.next_evaluation_at && (
                           <div>重评：{formatDate(row.next_evaluation_at)}</div>
                         )}
+                        {row.execute_before && <div>签名执行截止：{formatDate(row.execute_before)}</div>}
                         {row.result_deadline_at && (
-                          <div>结果截止：{formatDate(row.result_deadline_at)}</div>
+                          <div>结果等待截止：{formatDate(row.result_deadline_at)}</div>
                         )}
                       </>
                     ),

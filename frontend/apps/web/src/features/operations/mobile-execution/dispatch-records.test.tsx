@@ -50,6 +50,7 @@ const intake: DispatchIntake = {
   attempt_no: null,
   execution_id: null,
   generated_at: null,
+  execute_before: null,
   received_at: null,
   result_deadline_at: null,
   round_deadline_at: null,
@@ -68,6 +69,7 @@ const intake: DispatchIntake = {
   next_action: '查看具体校验原因；不自动重放旧消息',
 }
 const exchange: DeliveryExchange = {
+  execute_before: null,
   id: exchangeId,
   device_id: deviceId,
   generation: 1,

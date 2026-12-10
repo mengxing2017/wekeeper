@@ -76,7 +76,8 @@ export function ExchangeFacts({ exchange }: { exchange: DeliveryExchange }) {
     ['推送时间', formatDate(exchange.created_at)],
     ['落盘接收确认', formatDate(exchange.accepted_at, '未观察到独立接收回执')],
     ['接收截止', formatDate(exchange.receipt_deadline_at, '未提供')],
-    ['结果截止', formatDate(exchange.result_deadline_at, '未提供')],
+    ['签名执行截止', formatDate(exchange.execute_before, '未提供')],
+    ['结果等待截止', formatDate(exchange.result_deadline_at, '未提供')],
     ['结果收报', formatDate(exchange.result_received_at, '未观察到')],
     ['原改派原因', exchange.superseded_reason ?? '无'],
   ]
@@ -257,8 +258,9 @@ function Overview({ record }: { record: DispatchIntake }) {
         : '尚未调度',
     ],
     ['轮次截止', formatDate(record.round_deadline_at)],
+    ['签名执行截止', formatDate(record.execute_before)],
     ['下次重评', formatDate(record.next_evaluation_at)],
-    ['结果截止', formatDate(record.result_deadline_at)],
+    ['结果等待截止', formatDate(record.result_deadline_at)],
   ]
   return (
     <Space orientation="vertical" className="dispatch-stack">
