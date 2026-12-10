@@ -1,0 +1,40 @@
+[
+  {
+    "phase": "waiting",
+    "observed_at": "2026-12-10T08:00:00Z",
+    "device_state_observed_at": null,
+    "conditions": [{
+      "code": "device_capacity_wait",
+      "category": "execution",
+      "affected_action": "delivery",
+      "scope_type": "device",
+      "scope_id": "22222222-2222-4222-8222-222222222222",
+      "owner": "system",
+      "message": "等待授权手机空闲，将自动继续",
+      "automatic": true,
+      "next_action": "等待系统自动处理",
+      "observed_at": "2026-12-10T08:00:00Z",
+      "valid_until": null,
+      "retry_at": "2026-12-10T08:00:05Z"
+    }]
+  },
+  {
+    "phase": "waiting",
+    "observed_at": "2026-12-10T08:00:00Z",
+    "device_state_observed_at": null,
+    "conditions": [{
+      "code": "fairness_queue_wait",
+      "category": "execution",
+      "affected_action": "delivery",
+      "scope_type": "device",
+      "scope_id": "22222222-2222-4222-8222-222222222222",
+      "owner": "system",
+      "message": "等待更早的合法任务取得手机，将自动继续",
+      "automatic": true,
+      "next_action": "等待系统自动处理",
+      "observed_at": "2026-12-10T08:00:00Z",
+      "valid_until": null,
+      "retry_at": "2026-12-10T08:00:05Z"
+    }]
+  }
+]
