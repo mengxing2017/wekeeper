@@ -1,5 +1,5 @@
 {
-  "verification_key": "04ac32ffc5364eb729168b8205b78a1e981610ad1f7e8f8913b7c6f97915665be1209ccbe4a0f4d4afbcb36ef038fc6bdc3591a24efc2bb4d5478e5032877fdaa9",
+  "verification_key": "04cba4fb8e7f4879238e59b599e5e3e7a87d028b2ea66acf4e2e6875fb50d9194d6c345408afae84ee37e628226d4a49f79fcbe482774d22ed267b02103617c4fd",
   "grant": {
     "id": "00000000-0000-4000-8000-000000000001",
     "execution_id": "00000000-0000-4000-8000-000000000001",
@@ -9,7 +9,7 @@
     "kind": "send",
     "state": "granted",
     "max_calls": 1,
-    "local_budget_ms": 210000,
+    "local_budget_ms": 600000,
     "attempt_id": "00000000-0000-4000-8000-000000000003",
     "task_id": "00000000-0000-4000-8000-000000000004",
     "target_id": "00000000-0000-4000-8000-000000000005",
@@ -40,11 +40,11 @@
     "timing": {
       "server_time": "2026-11-06T00:00:00Z",
       "not_before": "2026-11-06T00:00:00Z",
-      "execute_before": "2026-11-06T00:03:30Z"
+      "execute_before": "2026-11-06T00:10:00Z"
     },
     "result_credential": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-    "key_id": "f35ac016e715cc49bf631738ba3ac3262bdb649ec36cb332f88251f2a00f1c23",
-    "signature": "3045022100d52fb909b6667d34285f65078b6bec52b0c779eeb5155ef4a74941d89b0168d40220517efb96ab8cf56d4490d2c4c0c82b0c37b99244aa60ed1be7dec2ca4e1fa065"
+    "signature": "30440220636ecb1fa5e59d7edb03354a1c5d5b3bef8f9ec95ad8cec69420f60ff8ea7c6102200486f9a0254777d8e0af86f4de0376e31592ca388fbddbe5f5c88c9a740f244f",
+    "key_id": "2b51f0e4377fc5ab27342ecda5dc12dccf54e3d113afdafaffa751fb61394ee9"
   },
   "completion": {
     "result_id": "00000000-0000-4000-8000-000000000008",
@@ -61,7 +61,7 @@
     "schema": "task_delivery/1",
     "state": "granted",
     "reason": null,
-    "verification_key": "04ac32ffc5364eb729168b8205b78a1e981610ad1f7e8f8913b7c6f97915665be1209ccbe4a0f4d4afbcb36ef038fc6bdc3591a24efc2bb4d5478e5032877fdaa9",
+    "verification_key": "04cba4fb8e7f4879238e59b599e5e3e7a87d028b2ea66acf4e2e6875fb50d9194d6c345408afae84ee37e628226d4a49f79fcbe482774d22ed267b02103617c4fd",
     "execution": {
       "id": "00000000-0000-4000-8000-000000000001",
       "execution_id": "00000000-0000-4000-8000-000000000001",
@@ -71,7 +71,7 @@
       "kind": "send",
       "state": "granted",
       "max_calls": 1,
-      "local_budget_ms": 210000,
+      "local_budget_ms": 600000,
       "attempt_id": "00000000-0000-4000-8000-000000000003",
       "task_id": "00000000-0000-4000-8000-000000000004",
       "target_id": "00000000-0000-4000-8000-000000000005",
@@ -102,11 +102,11 @@
       "timing": {
         "server_time": "2026-11-06T00:00:00Z",
         "not_before": "2026-11-06T00:00:00Z",
-        "execute_before": "2026-11-06T00:03:30Z"
+        "execute_before": "2026-11-06T00:10:00Z"
       },
       "result_credential": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-      "key_id": "f35ac016e715cc49bf631738ba3ac3262bdb649ec36cb332f88251f2a00f1c23",
-      "signature": "3045022100d52fb909b6667d34285f65078b6bec52b0c779eeb5155ef4a74941d89b0168d40220517efb96ab8cf56d4490d2c4c0c82b0c37b99244aa60ed1be7dec2ca4e1fa065"
+      "signature": "30440220636ecb1fa5e59d7edb03354a1c5d5b3bef8f9ec95ad8cec69420f60ff8ea7c6102200486f9a0254777d8e0af86f4de0376e31592ca388fbddbe5f5c88c9a740f244f",
+      "key_id": "2b51f0e4377fc5ab27342ecda5dc12dccf54e3d113afdafaffa751fb61394ee9"
     }
   }
 }
