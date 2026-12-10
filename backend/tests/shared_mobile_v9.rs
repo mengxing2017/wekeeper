@@ -2195,7 +2195,7 @@ async fn send_credential_protection_does_not_extend_inspection_timing() {
 
 #[tokio::test]
 #[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
-async fn short_business_expiry_does_not_misclassify_a_new_send_as_an_old_grant() {
+async fn short_business_expiry_preserves_the_send_result_wait() {
     let fixture = Fixture::new().await;
     let task = pool_confirm(&fixture, vec![fixture.targets[0]]).await;
     let task_id: Uuid = serde_json::from_value(task["id"].clone()).unwrap();
