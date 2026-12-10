@@ -740,11 +740,14 @@ async fn pool_confirm(f: &Fixture, targets: Vec<Uuid>) -> Value {
     pool_confirm_keyed(f, targets, "pool").await
 }
 async fn pool_confirm_keyed(f: &Fixture, targets: Vec<Uuid>, key: &str) -> Value {
+    pool_confirm_on(f, targets, key, f.device).await
+}
+async fn pool_confirm_on(fixture: &Fixture, targets: Vec<Uuid>, key: &str, device: Uuid) -> Value {
     use wekeeper_api::distribution::domain::shared_mobile::business_scheme::*;
-    let r = f.repo();
-    let p = r
+    let repository = fixture.repo();
+    let p = repository
         .preview_task(
-            &f.actor,
+            &fixture.actor,
             &format!("{key}-preview"),
             TaskPreviewInput {
                 client_kind: wekeeper_api::distribution::domain::shared_mobile::MobileClient::Wecom,
@@ -755,7 +758,7 @@ async fn pool_confirm_keyed(f: &Fixture, targets: Vec<Uuid>, key: &str) -> Value
                     .iter()
                     .map(|t| Selection {
                         target_id: *t,
-                        device_id: f.device,
+                        device_id: device,
                     })
                     .collect(),
                 target_ids: targets,
@@ -765,17 +768,18 @@ async fn pool_confirm_keyed(f: &Fixture, targets: Vec<Uuid>, key: &str) -> Value
         )
         .await
         .unwrap();
-    r.task_write(
-        &f.actor,
-        &format!("{key}-confirm"),
-        TaskCommand::Confirm(Confirmation {
-            preview_id: serde_json::from_value(p["preview"]["id"].clone()).unwrap(),
-            preview_digest: p["preview"]["digest"].as_str().unwrap().into(),
-            confirmed: true,
-        }),
-    )
-    .await
-    .unwrap()
+    repository
+        .task_write(
+            &fixture.actor,
+            &format!("{key}-confirm"),
+            TaskCommand::Confirm(Confirmation {
+                preview_id: serde_json::from_value(p["preview"]["id"].clone()).unwrap(),
+                preview_digest: p["preview"]["digest"].as_str().unwrap().into(),
+                confirmed: true,
+            }),
+        )
+        .await
+        .unwrap()
 }
 async fn pool_tick(f: &Fixture) {
     sqlx::query(
@@ -802,7 +806,7 @@ async fn pool_tick(f: &Fixture) {
 }
 // Advance persisted round time explicitly; pool_tick itself never advances time.
 async fn pool_expire_round(f: &Fixture) {
-    sqlx::query("UPDATE mobile_v9_dispatch_state SET round_started_at=clock_timestamp()-interval '5 minutes 1 second' WHERE state NOT IN ('completed','stopped','confirmation_expired','dispatch_failed')")
+    sqlx::query("UPDATE mobile_v9_dispatch_state SET round_started_at=clock_timestamp()-interval '5 minutes 1 second',round_charge_started_at=clock_timestamp()-interval '5 minutes 1 second' WHERE state NOT IN ('completed','stopped','confirmation_expired','dispatch_failed')")
         .execute(&f.pool).await.unwrap();
     // Advancing five minutes also advances the task's business interval.
     pool_business_due(f).await;
@@ -1388,7 +1392,7 @@ async fn dispatch_receipt_timeout_and_business_interval_do_not_refresh_budget() 
     .unwrap();
     pool_tick(&f).await;
     sqlx::query(
-        "UPDATE mobile_v9_dispatch_state SET assigned_at=clock_timestamp()-interval '6 minutes',round_started_at=clock_timestamp()-interval '6 minutes'",
+        "UPDATE mobile_v9_dispatch_state SET assigned_at=clock_timestamp()-interval '6 minutes',round_started_at=clock_timestamp()-interval '6 minutes',round_charge_started_at=clock_timestamp()-interval '6 minutes'",
     )
     .execute(&f.pool)
     .await
@@ -1446,7 +1450,7 @@ async fn dispatch_exhausted_target_does_not_block_other_targets() {
     let (credential, epoch) = pool_ready(&f, f.device).await;
     let task = pool_confirm(&f, f.targets.clone()).await;
     let first = serde_json::from_value::<Uuid>(task["items"][0]["id"].clone()).unwrap();
-    sqlx::query("UPDATE mobile_v9_dispatch_state SET completed_rounds=2,round_started_at=clock_timestamp()-interval '5 minutes 1 second' WHERE item_id=$1")
+    sqlx::query("UPDATE mobile_v9_dispatch_state SET completed_rounds=2,round_started_at=clock_timestamp()-interval '5 minutes 1 second',round_charge_started_at=clock_timestamp()-interval '5 minutes 1 second' WHERE item_id=$1")
         .bind(first)
         .execute(&f.pool)
         .await
@@ -1518,7 +1522,7 @@ async fn offline_scans_cannot_consume_a_five_minute_round() {
         for _ in 0..3 {
             pool_tick(&f).await;
         }
-        sqlx::query("UPDATE mobile_v9_dispatch_state SET round_started_at=clock_timestamp()-interval '4 minutes 50 seconds'")
+        sqlx::query("UPDATE mobile_v9_dispatch_state SET round_started_at=clock_timestamp()-interval '4 minutes 50 seconds',round_charge_started_at=clock_timestamp()-interval '4 minutes 50 seconds'")
             .execute(&f.pool).await.unwrap();
         pool_tick(&f).await;
         let before = pool_detail(&f, &task).await;
@@ -1534,6 +1538,755 @@ async fn offline_scans_cannot_consume_a_five_minute_round() {
     assert_eq!(failed["items"][0]["dispatch"]["state"], "dispatch_failed");
     assert!(failed["items"][0]["dispatch"]["next_retry_at"].is_null());
     f.close().await;
+}
+
+async fn pool_capacity_due(fixture: &Fixture) {
+    sqlx::query("UPDATE mobile_v9_quota_reservations SET recorded_at=clock_timestamp()-interval '2 minutes'")
+        .execute(&fixture.pool).await.unwrap();
+    pool_business_due(fixture).await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn failed_execution_waiting_for_another_phone_keeps_its_place_ahead_of_new_confirmations() {
+    let fixture = Fixture::new().await;
+    let replacement = pool_phone(&fixture, "Busy replacement").await;
+    let (first_credential, first_epoch) = pool_ready(&fixture, fixture.device).await;
+    let (replacement_credential, replacement_epoch) = pool_ready(&fixture, replacement).await;
+    let owner = pool_confirm_on(
+        &fixture,
+        vec![fixture.targets[1]],
+        "failover-owner",
+        replacement,
+    )
+    .await;
+    let owner_grant =
+        pool_task_delivery(&fixture, &owner, &replacement_credential, replacement_epoch).await;
+    pool_capacity_due(&fixture).await;
+    let older = pool_confirm_keyed(&fixture, vec![fixture.targets[0]], "failover-older").await;
+    let failed_grant = pool_task_delivery(&fixture, &older, &first_credential, first_epoch).await;
+    fixture
+        .repo()
+        .complete_execution(completion(&failed_grant, "not_called"))
+        .await
+        .unwrap();
+    pool_capacity_due(&fixture).await;
+    pool_tick(&fixture).await;
+    let waiting = pool_detail(&fixture, &older).await;
+    assert_eq!(
+        waiting["items"][0]["dispatch"]["reason"],
+        "device_capacity_wait"
+    );
+    assert_eq!(
+        pool_current(&waiting["items"][0])["id"],
+        failed_grant["attempt_id"]
+    );
+    sqlx::query("UPDATE mobile_device_target_bindings SET enabled=false WHERE device_id=$1 AND target_id=$2")
+        .bind(fixture.device).bind(fixture.targets[0]).execute(&fixture.pool).await.unwrap();
+    fixture
+        .repo()
+        .complete_execution(completion(&owner_grant, "observed_sent"))
+        .await
+        .unwrap();
+    pool_capacity_due(&fixture).await;
+    let newer = pool_confirm_on(
+        &fixture,
+        vec![fixture.targets[0]],
+        "failover-newer",
+        replacement,
+    )
+    .await;
+    assert_eq!(
+        newer["items"][0]["dispatch"]["reason"],
+        "fairness_queue_wait"
+    );
+    pool_tick(&fixture).await;
+    let detail = pool_detail(&fixture, &older).await;
+    assert_eq!(detail["items"][0]["dispatch"]["state"], "executing");
+    assert_eq!(
+        pool_current(&detail["items"][0])["plan"]["device_id"],
+        json!(replacement)
+    );
+    assert_eq!(detail["items"][0]["dispatch"]["completed_rounds"], 0);
+    let later = pool_detail(&fixture, &newer).await;
+    assert_eq!(later["items"][0]["dispatch"]["state"], "waiting_resources");
+    assert_eq!(later["items"][0]["dispatch"]["completed_rounds"], 0);
+    fixture.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn fair_selection_preserves_earlier_unissued_candidates_for_failover() {
+    let fixture = Fixture::new().await;
+    let second = pool_phone(&fixture, "Previously used phone").await;
+    let third = pool_phone(&fixture, "Unused phone").await;
+    let (first_credential, first_epoch) = pool_ready(&fixture, fixture.device).await;
+    let (second_credential, second_epoch) = pool_ready(&fixture, second).await;
+    let (third_credential, third_epoch) = pool_ready(&fixture, third).await;
+    let owner = pool_confirm_keyed(&fixture, vec![fixture.targets[1]], "deferred-owner").await;
+    pool_task_delivery(&fixture, &owner, &first_credential, first_epoch).await;
+    pool_capacity_due(&fixture).await;
+    let warmup = pool_confirm_on(
+        &fixture,
+        vec![fixture.targets[1]],
+        "deferred-warmup",
+        second,
+    )
+    .await;
+    let warmup_grant =
+        pool_task_delivery(&fixture, &warmup, &second_credential, second_epoch).await;
+    fixture
+        .repo()
+        .complete_execution(completion(&warmup_grant, "observed_sent"))
+        .await
+        .unwrap();
+    pool_capacity_due(&fixture).await;
+    let task = pool_confirm_keyed(&fixture, vec![fixture.targets[0]], "deferred-task").await;
+    assert_eq!(
+        pool_current(&task["items"][0])["plan"]["device_id"],
+        json!(third)
+    );
+    let grant = pool_task_delivery(&fixture, &task, &third_credential, third_epoch).await;
+    fixture
+        .repo()
+        .complete_execution(completion(&grant, "not_called"))
+        .await
+        .unwrap();
+    pool_capacity_due(&fixture).await;
+    pool_tick(&fixture).await;
+    let detail = pool_detail(&fixture, &task).await;
+    assert_eq!(
+        pool_current(&detail["items"][0])["plan"]["device_id"],
+        json!(second)
+    );
+    assert_eq!(detail["items"][0]["dispatch"]["completed_rounds"], 0);
+    fixture.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn capacity_queue_covers_more_than_one_scan_batch_without_losing_older_messages() {
+    let fixture = Fixture::new().await;
+    let (credential, epoch) = pool_ready(&fixture, fixture.device).await;
+    let owner = pool_confirm_keyed(&fixture, vec![fixture.targets[0]], "batch-owner").await;
+    let owner_grant = pool_task_delivery(&fixture, &owner, &credential, epoch).await;
+    pool_capacity_due(&fixture).await;
+    let mut oldest = None;
+    for position in 0..105 {
+        let queued = pool_confirm_keyed(
+            &fixture,
+            vec![fixture.targets[0]],
+            &format!("batch-{position}"),
+        )
+        .await;
+        assert_eq!(
+            queued["items"][0]["dispatch"]["reason"],
+            "device_capacity_wait"
+        );
+        oldest.get_or_insert(queued);
+    }
+    let evaluated_after: chrono::DateTime<chrono::Utc> =
+        sqlx::query_scalar("SELECT clock_timestamp()")
+            .fetch_one(&fixture.pool)
+            .await
+            .unwrap();
+    sqlx::query("UPDATE mobile_v9_dispatch_state SET next_retry_at=clock_timestamp()-interval '1 second' WHERE state='waiting_resources'")
+        .execute(&fixture.pool).await.unwrap();
+    for _ in 0..3 {
+        fixture.repo().reconcile_dispatch().await.unwrap();
+    }
+    let covered: i64 = sqlx::query_scalar("SELECT count(*) FROM mobile_v9_dispatch_state ds WHERE state='waiting_resources' AND completed_rounds=0 AND round_charge_started_at IS NULL AND EXISTS(SELECT 1 FROM mobile_dispatch_operations o JOIN mobile_dispatch_intakes i ON i.id=o.intake_id WHERE i.item_id=ds.item_id AND o.started_at>=$1 AND o.kind='evaluate' AND o.result<>'started')")
+        .bind(evaluated_after).fetch_one(&fixture.pool).await.unwrap();
+    assert_eq!(covered, 105);
+    fixture
+        .repo()
+        .complete_execution(completion(&owner_grant, "observed_sent"))
+        .await
+        .unwrap();
+    pool_capacity_due(&fixture).await;
+    sqlx::query("UPDATE mobile_v9_dispatch_state SET next_retry_at=clock_timestamp()-interval '1 second' WHERE state='waiting_resources'")
+        .execute(&fixture.pool).await.unwrap();
+    for _ in 0..3 {
+        fixture.repo().reconcile_dispatch().await.unwrap();
+    }
+    let oldest = pool_detail(&fixture, &oldest.unwrap()).await;
+    assert_eq!(oldest["items"][0]["dispatch"]["state"], "executing");
+    let grants: i64 = sqlx::query_scalar("SELECT count(*) FROM mobile_execution_grants")
+        .fetch_one(&fixture.pool)
+        .await
+        .unwrap();
+    assert_eq!(grants, 2);
+    fixture.close().await;
+}
+
+async fn pool_task_delivery(
+    fixture: &Fixture,
+    task: &Value,
+    credential: &wekeeper_api::distribution::domain::device_control::Credential,
+    epoch: Uuid,
+) -> Value {
+    let detail = pool_detail(fixture, task).await;
+    let attempt = serde_json::from_value(pool_current(&detail["items"][0])["id"].clone()).unwrap();
+    let grant = pool_delivery(fixture, credential, epoch, attempt).await;
+    acknowledge_execution(
+        fixture,
+        credential,
+        serde_json::from_value(grant["id"].clone()).unwrap(),
+    )
+    .await;
+    grant
+}
+
+async fn pool_capacity_counts(fixture: &Fixture) -> Value {
+    sqlx::query_scalar("SELECT jsonb_build_object('attempts',(SELECT count(*) FROM mobile_v9_attempts),'grants',(SELECT count(*) FROM mobile_execution_grants),'outbox',(SELECT count(*) FROM mobile_execution_delivery_outbox),'quota',(SELECT count(*) FROM mobile_v9_quota_reservations),'charges',(SELECT count(*) FROM mobile_execution_resource_charges))")
+        .fetch_one(&fixture.pool).await.unwrap()
+}
+
+async fn pool_assert_capacity_wait(fixture: &Fixture, task: &Value, busy: Uuid, rounds: i64) {
+    pool_capacity_due(fixture).await;
+    pool_tick(fixture).await;
+    let detail = pool_detail(fixture, task).await;
+    let item = &detail["items"][0];
+    assert_eq!(item["dispatch"]["state"], "waiting_resources");
+    assert_eq!(item["dispatch"]["reason"], "device_capacity_wait");
+    assert_eq!(item["dispatch"]["completed_rounds"], rounds);
+    assert!(!item["dispatch"]["next_retry_at"].is_null());
+    let item_id: Uuid = serde_json::from_value(item["id"].clone()).unwrap();
+    let (paused, deferred): (bool, Vec<Uuid>) = sqlx::query_as("SELECT round_charge_started_at IS NULL,deferred_candidate_ids FROM mobile_v9_dispatch_state WHERE item_id=$1")
+        .bind(item_id).fetch_one(&fixture.pool).await.unwrap();
+    assert!(paused, "capacity waiting must pause the fault clock");
+    assert!(
+        deferred.contains(&busy),
+        "the busy phone must remain eligible"
+    );
+    let grants: i64 = sqlx::query_scalar("SELECT count(*) FROM mobile_execution_grants g JOIN mobile_v9_attempts a ON a.id=g.attempt_id WHERE a.item_id=$1")
+        .bind(item_id).fetch_one(&fixture.pool).await.unwrap();
+    assert_eq!(
+        grants, 0,
+        "queued work must not reserve an execution package"
+    );
+    let failures: i64 = sqlx::query_scalar("SELECT count(*) FROM mobile_v9_dispatch_events WHERE item_id=$1 AND kind IN ('round_exhausted','assignment_failed','candidate_execution_finished','dispatch_failed')")
+        .bind(item_id).fetch_one(&fixture.pool).await.unwrap();
+    assert_eq!(
+        failures, 0,
+        "capacity contention is not an execution failure"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn singleton_busy_queue_preserves_rounds_and_executes_as_soon_as_capacity_returns() {
+    for wait_cycles in [0, 4] {
+        let fixture = Fixture::new().await;
+        let (credential, epoch) = pool_ready(&fixture, fixture.device).await;
+        let owner = pool_confirm_keyed(&fixture, vec![fixture.targets[0]], "capacity-owner").await;
+        let owner_grant = pool_task_delivery(&fixture, &owner, &credential, epoch).await;
+        pool_capacity_due(&fixture).await;
+        let first = pool_confirm_keyed(&fixture, vec![fixture.targets[0]], "capacity-first").await;
+        let second =
+            pool_confirm_keyed(&fixture, vec![fixture.targets[0]], "capacity-second").await;
+        pool_assert_capacity_wait(&fixture, &first, fixture.device, 0).await;
+        pool_assert_capacity_wait(&fixture, &second, fixture.device, 0).await;
+        let initial_attempt = pool_current(&first["items"][0])["id"].clone();
+        let counts = pool_capacity_counts(&fixture).await;
+        for _ in 0..wait_cycles {
+            sqlx::query("UPDATE mobile_v9_dispatch_state SET round_started_at=round_started_at-interval '5 minutes 1 second',round_charge_started_at=round_charge_started_at-interval '5 minutes 1 second',assigned_at=assigned_at-interval '5 minutes 1 second' WHERE item_id IN ($1,$2)")
+            .bind(serde_json::from_value::<Uuid>(first["items"][0]["id"].clone()).unwrap())
+            .bind(serde_json::from_value::<Uuid>(second["items"][0]["id"].clone()).unwrap())
+            .execute(&fixture.pool).await.unwrap();
+            pool_tick(&fixture).await;
+            pool_assert_capacity_wait(&fixture, &first, fixture.device, 0).await;
+            pool_assert_capacity_wait(&fixture, &second, fixture.device, 0).await;
+            assert_eq!(pool_capacity_counts(&fixture).await, counts);
+            assert_eq!(
+                pool_current(&pool_detail(&fixture, &first).await["items"][0])["id"],
+                initial_attempt
+            );
+            assert_eq!(
+                pool_current(&pool_detail(&fixture, &owner).await["items"][0])["id"],
+                owner_grant["attempt_id"]
+            );
+        }
+        fixture
+            .repo()
+            .complete_execution(completion(&owner_grant, "observed_sent"))
+            .await
+            .unwrap();
+        pool_capacity_due(&fixture).await;
+        pool_tick(&fixture).await;
+        let detail = pool_detail(&fixture, &first).await;
+        assert_eq!(detail["items"][0]["dispatch"]["state"], "executing");
+        assert_eq!(detail["items"][0]["dispatch"]["completed_rounds"], 0);
+        pool_assert_capacity_wait(&fixture, &second, fixture.device, 0).await;
+        let grant = pool_task_delivery(&fixture, &first, &credential, epoch).await;
+        fixture
+            .repo()
+            .complete_execution(completion(&grant, "observed_sent"))
+            .await
+            .unwrap();
+        pool_capacity_due(&fixture).await;
+        pool_tick(&fixture).await;
+        let detail = pool_detail(&fixture, &second).await;
+        assert_eq!(detail["items"][0]["dispatch"]["state"], "executing");
+        assert_eq!(detail["items"][0]["dispatch"]["completed_rounds"], 0);
+        let grant = pool_task_delivery(&fixture, &second, &credential, epoch).await;
+        fixture
+            .repo()
+            .complete_execution(completion(&grant, "observed_sent"))
+            .await
+            .unwrap();
+        pool_tick(&fixture).await;
+        assert_eq!(
+            pool_detail(&fixture, &second).await["items"][0]["dispatch"]["state"],
+            "completed"
+        );
+        fixture.close().await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn busy_preference_uses_next_authorized_phone_without_charging_a_round() {
+    let fixture = Fixture::new().await;
+    let (credential, epoch) = pool_ready(&fixture, fixture.device).await;
+    let owner =
+        pool_confirm_keyed(&fixture, vec![fixture.targets[0]], "busy-preference-owner").await;
+    let owner_grant = pool_task_delivery(&fixture, &owner, &credential, epoch).await;
+    let next = pool_phone(&fixture, "Next authorized phone").await;
+    let (next_credential, next_epoch) = pool_ready(&fixture, next).await;
+    pool_capacity_due(&fixture).await;
+    let task = pool_confirm_keyed(&fixture, vec![fixture.targets[0]], "busy-preference-next").await;
+    assert_eq!(task["items"][0]["dispatch"]["state"], "executing");
+    assert_eq!(task["items"][0]["dispatch"]["completed_rounds"], 0);
+    assert_eq!(
+        pool_current(&task["items"][0])["plan"]["device_id"],
+        json!(next)
+    );
+    assert_eq!(
+        task["items"][0]["dispatch"]["candidates"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let grant = pool_task_delivery(&fixture, &task, &next_credential, next_epoch).await;
+    assert_ne!(grant["execution_id"], owner_grant["execution_id"]);
+    let outsider = pool_phone(&fixture, "Not in the frozen scope").await;
+    pool_ready(&fixture, outsider).await;
+    fixture
+        .repo()
+        .complete_execution(completion(&owner_grant, "observed_sent"))
+        .await
+        .unwrap();
+    pool_tick(&fixture).await;
+    let detail = pool_detail(&fixture, &task).await;
+    assert_eq!(pool_current(&detail["items"][0])["id"], grant["attempt_id"]);
+    assert_eq!(detail["items"][0]["dispatch"]["completed_rounds"], 0);
+    assert_eq!(
+        detail["items"][0]["dispatch"]["candidates"],
+        task["items"][0]["dispatch"]["candidates"]
+    );
+    let failures: i64 = sqlx::query_scalar("SELECT count(*) FROM mobile_v9_dispatch_events WHERE item_id=$1 AND kind IN ('round_exhausted','assignment_failed','candidate_execution_finished')")
+        .bind(serde_json::from_value::<Uuid>(task["items"][0]["id"].clone()).unwrap())
+        .fetch_one(&fixture.pool).await.unwrap();
+    assert_eq!(failures, 0);
+    fixture.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn offline_and_busy_candidates_wait_without_exhausting_the_target_budget() {
+    let fixture = Fixture::new().await;
+    pool_ready(&fixture, fixture.device).await;
+    sqlx::query("UPDATE device_control_sessions SET connected=false,last_heartbeat_at=clock_timestamp()-interval '191 seconds' WHERE device_id=$1")
+        .bind(fixture.device).execute(&fixture.pool).await.unwrap();
+    let busy = pool_phone(&fixture, "Busy authorized phone").await;
+    let (credential, epoch) = pool_ready(&fixture, busy).await;
+    let owner = pool_confirm_on(&fixture, vec![fixture.targets[0]], "mixed-owner", busy).await;
+    let grant = pool_task_delivery(&fixture, &owner, &credential, epoch).await;
+    pool_capacity_due(&fixture).await;
+    let task = pool_confirm_keyed(&fixture, vec![fixture.targets[0]], "mixed-queue").await;
+    let item: Uuid = serde_json::from_value(task["items"][0]["id"].clone()).unwrap();
+    for _ in 0..4 {
+        sqlx::query("UPDATE mobile_v9_dispatch_state SET round_started_at=round_started_at-interval '5 minutes 1 second',round_charge_started_at=round_charge_started_at-interval '5 minutes 1 second' WHERE item_id=$1")
+            .bind(item).execute(&fixture.pool).await.unwrap();
+        pool_tick(&fixture).await;
+        pool_assert_capacity_wait(&fixture, &task, busy, 0).await;
+    }
+    for (device, reason) in [(fixture.device, "device_offline"), (busy, "device_busy")] {
+        let evidence: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mobile_dispatch_checks c JOIN mobile_dispatch_intakes i ON i.id=c.intake_id WHERE i.item_id=$1 AND c.device_id=$2 AND c.reason_code=$3)")
+            .bind(item).bind(device).bind(reason).fetch_one(&fixture.pool).await.unwrap();
+        assert!(evidence, "candidate evidence must retain {reason}");
+    }
+    fixture
+        .repo()
+        .complete_execution(completion(&grant, "observed_sent"))
+        .await
+        .unwrap();
+    pool_capacity_due(&fixture).await;
+    pool_tick(&fixture).await;
+    let detail = pool_detail(&fixture, &task).await;
+    assert_eq!(detail["items"][0]["dispatch"]["state"], "executing");
+    assert_eq!(detail["items"][0]["dispatch"]["completed_rounds"], 0);
+    assert_eq!(
+        pool_current(&detail["items"][0])["plan"]["device_id"],
+        json!(busy)
+    );
+    pool_task_delivery(&fixture, &task, &credential, epoch).await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn capacity_queue_survives_new_connections_reconnect_and_duplicate_scans() {
+    let fixture = Fixture::new().await;
+    let (credential, epoch) = pool_ready(&fixture, fixture.device).await;
+    let owner = pool_confirm_keyed(&fixture, vec![fixture.targets[0]], "restart-owner").await;
+    let grant = pool_task_delivery(&fixture, &owner, &credential, epoch).await;
+    pool_capacity_due(&fixture).await;
+    let task = pool_confirm_keyed(&fixture, vec![fixture.targets[0]], "restart-queue").await;
+    let later = pool_confirm_keyed(&fixture, vec![fixture.targets[0]], "restart-later").await;
+    let item: Uuid = serde_json::from_value(task["items"][0]["id"].clone()).unwrap();
+    pool_assert_capacity_wait(&fixture, &task, fixture.device, 0).await;
+    sqlx::query("UPDATE mobile_v9_dispatch_state SET completed_rounds=1,round_chargeable_ms=42000 WHERE item_id=$1")
+        .bind(item).execute(&fixture.pool).await.unwrap();
+    let counts = pool_capacity_counts(&fixture).await;
+    let search = format!("SET search_path TO {},public", fixture.schema);
+    let restarted_pool = PgPoolOptions::new()
+        .max_connections(2)
+        .after_connect(move |connection, _| {
+            let search = search.clone();
+            Box::pin(async move {
+                sqlx::query(&search).execute(connection).await?;
+                Ok(())
+            })
+        })
+        .connect(&std::env::var("WEKEEPER_TEST_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    for _ in 0..4 {
+        let first = Repository(restarted_pool.clone());
+        let second = fixture.repo();
+        let (left, right) = tokio::join!(first.reconcile_dispatch(), second.reconcile_dispatch());
+        left.unwrap();
+        right.unwrap();
+        pool_tick(&fixture).await;
+        pool_assert_capacity_wait(&fixture, &task, fixture.device, 1).await;
+        pool_assert_capacity_wait(&fixture, &later, fixture.device, 0).await;
+        let charged: i64 = sqlx::query_scalar(
+            "SELECT round_chargeable_ms FROM mobile_v9_dispatch_state WHERE item_id=$1",
+        )
+        .bind(item)
+        .fetch_one(&fixture.pool)
+        .await
+        .unwrap();
+        assert_eq!(charged, 42000);
+        assert_eq!(pool_capacity_counts(&fixture).await, counts);
+    }
+    sqlx::query("UPDATE device_control_sessions SET connected=false WHERE device_id=$1")
+        .bind(fixture.device)
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    let (reconnected, reconnected_epoch) = pool_ready(&fixture, fixture.device).await;
+    pool_tick(&fixture).await;
+    assert_eq!(pool_capacity_counts(&fixture).await, counts);
+    fixture
+        .repo()
+        .complete_execution(completion(&grant, "observed_sent"))
+        .await
+        .unwrap();
+    pool_capacity_due(&fixture).await;
+    pool_tick(&fixture).await;
+    let detail = pool_detail(&fixture, &task).await;
+    assert_eq!(detail["items"][0]["dispatch"]["state"], "executing");
+    assert_eq!(detail["items"][0]["dispatch"]["completed_rounds"], 1);
+    pool_assert_capacity_wait(&fixture, &later, fixture.device, 0).await;
+    let delivered = pool_task_delivery(&fixture, &task, &reconnected, reconnected_epoch).await;
+    let after_delivery = pool_capacity_counts(&fixture).await;
+    let (connection, session_epoch): (Uuid, i64) = sqlx::query_as(
+        "SELECT connection_id,epoch FROM device_control_sessions WHERE device_id=$1",
+    )
+    .bind(fixture.device)
+    .fetch_one(&fixture.pool)
+    .await
+    .unwrap();
+    for _ in 0..3 {
+        pool_tick(&fixture).await;
+        let pending = fixture
+            .repo()
+            .pending_deliveries(&reconnected, connection, session_epoch)
+            .await
+            .unwrap();
+        assert!(
+            pending.is_empty(),
+            "a received package must not be delivered again"
+        );
+        assert_eq!(
+            pool_current(&pool_detail(&fixture, &task).await["items"][0])["id"],
+            delivered["attempt_id"]
+        );
+        assert_eq!(pool_capacity_counts(&fixture).await, after_delivery);
+    }
+    let issued: i64 = sqlx::query_scalar("SELECT count(*) FROM mobile_execution_grants g JOIN mobile_v9_attempts a ON a.id=g.attempt_id WHERE a.item_id=$1")
+        .bind(item).fetch_one(&fixture.pool).await.unwrap();
+    assert_eq!(issued, 1);
+    restarted_pool.close().await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn capacity_wait_preserves_spent_round_and_resumes_only_remaining_fault_seconds() {
+    let fixture = Fixture::new().await;
+    let (credential, epoch) = pool_ready(&fixture, fixture.device).await;
+    let owner = pool_confirm_keyed(&fixture, vec![fixture.targets[0]], "paused-clock-owner").await;
+    let grant = pool_task_delivery(&fixture, &owner, &credential, epoch).await;
+    let task = pool_confirm_keyed(&fixture, vec![fixture.targets[0]], "paused-clock-queue").await;
+    pool_assert_capacity_wait(&fixture, &task, fixture.device, 0).await;
+    let item: Uuid = serde_json::from_value(task["items"][0]["id"].clone()).unwrap();
+    sqlx::query("UPDATE mobile_v9_dispatch_state SET completed_rounds=1,round_chargeable_ms=290000,round_charge_started_at=NULL,round_started_at=clock_timestamp()-interval '20 minutes' WHERE item_id=$1")
+        .bind(item).execute(&fixture.pool).await.unwrap();
+    let counts = pool_capacity_counts(&fixture).await;
+    for _ in 0..3 {
+        pool_assert_capacity_wait(&fixture, &task, fixture.device, 1).await;
+        let charged: i64 = sqlx::query_scalar(
+            "SELECT round_chargeable_ms FROM mobile_v9_dispatch_state WHERE item_id=$1",
+        )
+        .bind(item)
+        .fetch_one(&fixture.pool)
+        .await
+        .unwrap();
+        assert_eq!(charged, 290000);
+        assert_eq!(pool_capacity_counts(&fixture).await, counts);
+    }
+    sqlx::query("UPDATE device_control_sessions SET connected=false,last_heartbeat_at=clock_timestamp()-interval '191 seconds' WHERE device_id=$1")
+        .bind(fixture.device).execute(&fixture.pool).await.unwrap();
+    fixture
+        .repo()
+        .complete_execution(completion(&grant, "observed_sent"))
+        .await
+        .unwrap();
+    pool_capacity_due(&fixture).await;
+    pool_tick(&fixture).await;
+    let detail = pool_detail(&fixture, &task).await;
+    assert_eq!(detail["items"][0]["dispatch"]["state"], "waiting_resources");
+    assert_eq!(
+        detail["items"][0]["dispatch"]["reason"],
+        "awaiting_round_deadline"
+    );
+    assert_eq!(detail["items"][0]["dispatch"]["completed_rounds"], 1);
+    let (charged, resumed, remaining): (i64, bool, i64) = sqlx::query_as("SELECT round_chargeable_ms,round_charge_started_at IS NOT NULL,floor(extract(epoch FROM next_retry_at-round_charge_started_at)*1000)::bigint FROM mobile_v9_dispatch_state WHERE item_id=$1")
+        .bind(item).fetch_one(&fixture.pool).await.unwrap();
+    assert_eq!(charged, 290000);
+    assert!(resumed);
+    assert!(
+        (9000..=11000).contains(&remaining),
+        "expected about ten seconds, got {remaining}ms"
+    );
+    sqlx::query("UPDATE mobile_v9_dispatch_state SET round_started_at=round_started_at-interval '11 seconds',round_charge_started_at=round_charge_started_at-interval '11 seconds' WHERE item_id=$1")
+        .bind(item).execute(&fixture.pool).await.unwrap();
+    pool_tick(&fixture).await;
+    let detail = pool_detail(&fixture, &task).await;
+    assert_eq!(detail["items"][0]["dispatch"]["completed_rounds"], 2);
+    assert_ne!(detail["items"][0]["dispatch"]["state"], "dispatch_failed");
+    let charged: i64 = sqlx::query_scalar(
+        "SELECT round_chargeable_ms FROM mobile_v9_dispatch_state WHERE item_id=$1",
+    )
+    .bind(item)
+    .fetch_one(&fixture.pool)
+    .await
+    .unwrap();
+    assert_eq!(charged, 0);
+    pool_expire_round(&fixture).await;
+    let detail = pool_detail(&fixture, &task).await;
+    assert_eq!(detail["items"][0]["dispatch"]["completed_rounds"], 3);
+    assert_eq!(detail["items"][0]["dispatch"]["state"], "dispatch_failed");
+    assert_eq!(
+        detail["items"][0]["dispatch"]["reason"],
+        "dispatch_round_limit_exceeded"
+    );
+    let issued: i64 = sqlx::query_scalar("SELECT count(*) FROM mobile_execution_grants g JOIN mobile_v9_attempts a ON a.id=g.attempt_id WHERE a.item_id=$1")
+        .bind(item).fetch_one(&fixture.pool).await.unwrap();
+    assert_eq!(issued, 0);
+    fixture.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn stopped_or_expired_capacity_wait_never_issues_after_the_phone_is_released() {
+    for terminal in ["stopped", "confirmation_expired"] {
+        let fixture = Fixture::new().await;
+        let (credential, epoch) = pool_ready(&fixture, fixture.device).await;
+        let owner = pool_confirm_keyed(&fixture, vec![fixture.targets[0]], "terminal-owner").await;
+        let grant = pool_task_delivery(&fixture, &owner, &credential, epoch).await;
+        let task = pool_confirm_keyed(&fixture, vec![fixture.targets[0]], "terminal-queue").await;
+        pool_assert_capacity_wait(&fixture, &task, fixture.device, 0).await;
+        let task_id: Uuid = serde_json::from_value(task["id"].clone()).unwrap();
+        let item: Uuid = serde_json::from_value(task["items"][0]["id"].clone()).unwrap();
+        if terminal == "stopped" {
+            let detail = pool_detail(&fixture, &task).await;
+            fixture
+                .repo()
+                .task_write(
+                    &fixture.actor,
+                    "stop-capacity-wait",
+                    TaskCommand::Stop(
+                        task_id,
+                        Mutation {
+                            expected_revision: detail["revision"].as_i64().unwrap(),
+                            reason: "停止尚未签发的排队任务".into(),
+                        },
+                    ),
+                )
+                .await
+                .unwrap();
+        } else {
+            sqlx::query("UPDATE mobile_v9_tasks SET confirmed_until=clock_timestamp()-interval '1 second' WHERE id=$1")
+                .bind(task_id).execute(&fixture.pool).await.unwrap();
+        }
+        pool_tick(&fixture).await;
+        let detail = pool_detail(&fixture, &task).await;
+        assert_eq!(detail["items"][0]["dispatch"]["state"], terminal);
+        assert_eq!(detail["items"][0]["dispatch"]["completed_rounds"], 0);
+        assert!(detail["items"][0]["dispatch"]["next_retry_at"].is_null());
+        fixture
+            .repo()
+            .complete_execution(completion(&grant, "observed_sent"))
+            .await
+            .unwrap();
+        pool_capacity_due(&fixture).await;
+        let counts = pool_capacity_counts(&fixture).await;
+        for _ in 0..3 {
+            pool_tick(&fixture).await;
+            let detail = pool_detail(&fixture, &task).await;
+            assert_eq!(detail["items"][0]["dispatch"]["state"], terminal);
+            assert_eq!(detail["items"][0]["dispatch"]["completed_rounds"], 0);
+            assert_eq!(pool_capacity_counts(&fixture).await, counts);
+        }
+        let effects: (i64, i64, i64) = sqlx::query_as("SELECT (SELECT count(*) FROM mobile_execution_grants g JOIN mobile_v9_attempts a ON a.id=g.attempt_id WHERE a.item_id=$1),(SELECT count(*) FROM mobile_execution_delivery_outbox o JOIN mobile_execution_grants g ON g.id=o.execution_id JOIN mobile_v9_attempts a ON a.id=g.attempt_id WHERE a.item_id=$1),(SELECT count(*) FROM mobile_v9_quota_reservations q JOIN mobile_v9_attempts a ON a.id=q.attempt_id WHERE a.item_id=$1)")
+            .bind(item).fetch_one(&fixture.pool).await.unwrap();
+        assert_eq!(effects, (0, 0, 0));
+        fixture.close().await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn comparable_phones_follow_persisted_send_fairness_instead_of_fixed_order() {
+    let fixture = Fixture::new().await;
+    let first = pool_phone(&fixture, "A comparable phone").await;
+    let second = pool_phone(&fixture, "B comparable phone").await;
+    let (first_credential, first_epoch) = pool_ready(&fixture, first).await;
+    let (second_credential, second_epoch) = pool_ready(&fixture, second).await;
+    let older = pool_confirm_on(&fixture, vec![fixture.targets[0]], "fairness-older", second).await;
+    let older_grant = pool_task_delivery(&fixture, &older, &second_credential, second_epoch).await;
+    pool_capacity_due(&fixture).await;
+    let newer = pool_confirm_on(&fixture, vec![fixture.targets[0]], "fairness-newer", first).await;
+    let newer_grant = pool_task_delivery(&fixture, &newer, &first_credential, first_epoch).await;
+    pool_capacity_due(&fixture).await;
+    let mut task = pool_confirm_keyed(&fixture, vec![fixture.targets[0]], "fairness-queued").await;
+    pool_assert_capacity_wait(&fixture, &task, first, 0).await;
+    pool_assert_capacity_wait(&fixture, &task, second, 0).await;
+    for grant in [&older_grant, &newer_grant] {
+        fixture
+            .repo()
+            .complete_execution(completion(grant, "observed_sent"))
+            .await
+            .unwrap();
+    }
+    for index in 0..6 {
+        pool_capacity_due(&fixture).await;
+        if index > 0 {
+            task = pool_confirm_keyed(
+                &fixture,
+                vec![fixture.targets[0]],
+                &format!("fairness-{index}"),
+            )
+            .await;
+        }
+        pool_tick(&fixture).await;
+        let detail = pool_detail(&fixture, &task).await;
+        let (expected, credential, epoch) = if index % 2 == 0 {
+            (second, &second_credential, second_epoch)
+        } else {
+            (first, &first_credential, first_epoch)
+        };
+        assert_eq!(detail["items"][0]["dispatch"]["state"], "executing");
+        assert_eq!(detail["items"][0]["dispatch"]["completed_rounds"], 0);
+        assert_eq!(
+            pool_current(&detail["items"][0])["plan"]["device_id"],
+            json!(expected),
+            "the least recently issued comparable phone must win"
+        );
+        let grant = pool_task_delivery(&fixture, &task, credential, epoch).await;
+        fixture
+            .repo()
+            .complete_execution(completion(&grant, "observed_sent"))
+            .await
+            .unwrap();
+    }
+    fixture.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn capacity_queue_avoids_head_of_line_blocking_and_new_confirmation_cannot_overtake() {
+    let fixture = Fixture::new().await;
+    let other = pool_phone(&fixture, "Independent phone").await;
+    sqlx::query("UPDATE mobile_device_target_bindings SET enabled=false WHERE device_id=$1 AND target_id=$2")
+        .bind(other).bind(fixture.targets[0]).execute(&fixture.pool).await.unwrap();
+    let (credential, epoch) = pool_ready(&fixture, fixture.device).await;
+    let (other_credential, other_epoch) = pool_ready(&fixture, other).await;
+    let owner = pool_confirm_keyed(&fixture, vec![fixture.targets[0]], "ordering-owner").await;
+    let owner_grant = pool_task_delivery(&fixture, &owner, &credential, epoch).await;
+    pool_capacity_due(&fixture).await;
+    let older = pool_confirm_keyed(&fixture, vec![fixture.targets[0]], "ordering-older").await;
+    pool_assert_capacity_wait(&fixture, &older, fixture.device, 0).await;
+    let independent =
+        pool_confirm_keyed(&fixture, vec![fixture.targets[1]], "ordering-independent").await;
+    assert_eq!(independent["items"][0]["dispatch"]["state"], "executing");
+    assert_eq!(
+        pool_current(&independent["items"][0])["plan"]["device_id"],
+        json!(other)
+    );
+    pool_task_delivery(&fixture, &independent, &other_credential, other_epoch).await;
+    pool_assert_capacity_wait(&fixture, &older, fixture.device, 0).await;
+    fixture
+        .repo()
+        .complete_execution(completion(&owner_grant, "observed_sent"))
+        .await
+        .unwrap();
+    pool_capacity_due(&fixture).await;
+    sqlx::query("UPDATE mobile_v9_dispatch_state SET next_retry_at=clock_timestamp()+interval '4 seconds' WHERE item_id=$1")
+        .bind(serde_json::from_value::<Uuid>(older["items"][0]["id"].clone()).unwrap())
+        .execute(&fixture.pool).await.unwrap();
+    let newest = pool_confirm_keyed(&fixture, vec![fixture.targets[0]], "ordering-newest").await;
+    assert_eq!(newest["items"][0]["dispatch"]["state"], "waiting_resources");
+    assert_eq!(
+        newest["items"][0]["dispatch"]["reason"],
+        "fairness_queue_wait"
+    );
+    assert_eq!(newest["items"][0]["dispatch"]["completed_rounds"], 0);
+    pool_tick(&fixture).await;
+    let detail = pool_detail(&fixture, &older).await;
+    assert_eq!(detail["items"][0]["dispatch"]["state"], "executing");
+    assert_eq!(detail["items"][0]["dispatch"]["completed_rounds"], 0);
+    pool_assert_capacity_wait(&fixture, &newest, fixture.device, 0).await;
+    let grant = pool_task_delivery(&fixture, &older, &credential, epoch).await;
+    fixture
+        .repo()
+        .complete_execution(completion(&grant, "observed_sent"))
+        .await
+        .unwrap();
+    pool_capacity_due(&fixture).await;
+    pool_tick(&fixture).await;
+    assert_eq!(
+        pool_detail(&fixture, &newest).await["items"][0]["dispatch"]["state"],
+        "executing"
+    );
+    pool_task_delivery(&fixture, &newest, &credential, epoch).await;
+    fixture.close().await;
 }
 
 #[tokio::test]
