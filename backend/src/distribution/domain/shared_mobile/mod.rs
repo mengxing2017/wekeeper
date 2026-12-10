@@ -200,6 +200,7 @@ mod shared_binding_tests {
 pub mod shared_send_v2;
 
 pub mod business_scheme;
+pub mod candidate_scheduling;
 
 pub mod execution;
 

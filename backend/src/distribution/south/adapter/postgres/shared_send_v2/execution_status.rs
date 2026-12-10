@@ -169,15 +169,19 @@ pub(super) async fn assess(
         {
             add(
                 &mut conditions,
-                if d["reason"] == "awaiting_round_deadline" {
-                    "awaiting_round_deadline"
-                } else {
-                    "waiting_resources"
+                match d["reason"].as_str() {
+                    Some("awaiting_round_deadline") => "awaiting_round_deadline",
+                    Some("device_capacity_wait") => "device_capacity_wait",
+                    Some("fairness_queue_wait") => "fairness_queue_wait",
+                    _ => "waiting_resources",
                 },
-                if d["reason"] == "awaiting_round_deadline" {
-                    "本轮候选已遍历，等待本轮截止后按剩余轮次重评"
-                } else {
-                    "平台正在已授权候选范围内自动选择可用手机"
+                match d["reason"].as_str() {
+                    Some("awaiting_round_deadline") => {
+                        "本轮候选已遍历，等待本轮截止后按剩余轮次重评"
+                    }
+                    Some("device_capacity_wait") => "等待授权手机空闲，将自动继续",
+                    Some("fairness_queue_wait") => "等待更早的合法任务取得手机，将自动继续",
+                    _ => "平台正在已授权候选范围内自动选择可用手机",
                 },
                 "system",
                 true,

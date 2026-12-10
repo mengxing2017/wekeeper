@@ -1,7 +1,8 @@
 //! Fixed-rate database reconciliation; no task owns a waiting thread or connection.
 use super::*;
+use crate::distribution::domain::shared_mobile::candidate_scheduling::CandidateReadiness;
 use crate::distribution::domain::shared_mobile::execution::{
-    dispatch_terminal, replacement_reason, round_exhausted,
+    dispatch_terminal, replacement_reason,
 };
 impl Repository {
     pub async fn reconcile_dispatch(&self) -> Result<()> {
@@ -54,12 +55,9 @@ impl Repository {
         Ok(())
     }
 }
-async fn status(tx: &mut Tx<'_>, item: Uuid, state: &str, reason: &str) -> Result<()> {
+pub(super) async fn status(tx: &mut Tx<'_>, item: Uuid, state: &str, reason: &str) -> Result<()> {
     sqlx::query("UPDATE mobile_v9_dispatch_state SET revision=revision+CASE WHEN (state,reason) IS DISTINCT FROM ($2,$3) THEN 1 ELSE 0 END,state=$2,reason=$3,infrastructure_failures=0,next_retry_at=CASE WHEN $2 IN ('completed','stopped','confirmation_expired','dispatch_failed') THEN NULL ELSE clock_timestamp()+interval '5 seconds' END,finished_at=CASE WHEN $2 IN ('completed','stopped','confirmation_expired','dispatch_failed') THEN coalesce(finished_at,clock_timestamp()) ELSE finished_at END,updated_at=clock_timestamp() WHERE item_id=$1").bind(item).bind(state).bind(reason).execute(&mut **tx).await?;
     Ok(())
-}
-async fn candidate_available(tx: &mut Tx<'_>, candidate: &Value) -> Result<bool> {
-    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM device_control_presence cp JOIN execution_devices d ON d.id=cp.id WHERE cp.id=$1 AND cp.state IN ('online','suspect') AND d.enabled AND d.credential_generation=$2)").bind(uid(candidate,"device_id")?).bind(candidate["credential_generation"].as_i64().ok_or(Error::Conflict)?).fetch_one(&mut **tx).await?)
 }
 async fn presence_offline(tx: &mut Tx<'_>, device: Uuid) -> Result<bool> {
     Ok(sqlx::query_scalar(
@@ -69,29 +67,40 @@ async fn presence_offline(tx: &mut Tx<'_>, device: Uuid) -> Result<bool> {
     .fetch_one(&mut **tx)
     .await?)
 }
-async fn ready(tx: &mut Tx<'_>, candidate: &Value) -> Result<bool> {
+pub(super) async fn ready(
+    tx: &mut Tx<'_>,
+    candidate: &Value,
+    item: Uuid,
+) -> Result<CandidateReadiness> {
     let facts:Value=sqlx::query_scalar("SELECT jsonb_build_object('presence',(SELECT state FROM device_control_presence WHERE id=$1),'enabled',d.enabled,'generation',d.credential_generation,'expected_generation',$2::bigint,'connection_available',EXISTS(SELECT 1 FROM device_control_sessions s JOIN device_credentials c ON c.device_id=s.device_id AND c.generation=s.credential_generation WHERE s.device_id=d.id AND s.connected AND s.transport='wss' AND s.runtime_epoch IS NOT NULL AND c.revoked_at IS NULL AND c.expires_at>clock_timestamp()+make_interval(secs=>$3::int)),'busy',(SELECT jsonb_build_object('execution_id',id,'attempt_id',attempt_id,'execute_before',execute_before) FROM mobile_execution_grants WHERE device_id=$1 AND NOT session_closed ORDER BY assigned_at LIMIT 1)) FROM execution_devices d WHERE id=$1")
         .bind(uid(candidate,"device_id")?).bind(candidate["credential_generation"].as_i64()).bind(crate::distribution::domain::shared_mobile::execution::ExecutionTimingPolicy::SEND.grant_window_seconds).fetch_optional(&mut **tx).await?.unwrap_or(json!({}));
     let reason =
         crate::distribution::domain::shared_mobile::dispatch_records::candidate_reason(&facts);
-    let reason = if reason == "passed"
+    let reason = if matches!(reason, "passed" | "device_busy")
         && !resource_budgets::check(tx, uid(candidate, "binding_id")?).await?
     {
         "resource_budget_unavailable"
-    } else if reason == "passed" && facts["connection_available"] != true {
+    } else if matches!(reason, "passed" | "device_busy") && facts["connection_available"] != true {
         "delivery_connection_unavailable"
     } else {
         reason
     };
+    let other_execution = if let Some(execution) = facts["busy"]["execution_id"].as_str() {
+        sqlx::query_scalar::<_, bool>("SELECT NOT EXISTS(SELECT 1 FROM mobile_execution_grants g JOIN mobile_v9_attempts a ON a.id=g.attempt_id WHERE g.id=$1 AND a.item_id=$2)")
+            .bind(execution.parse::<Uuid>().map_err(|_| Error::Conflict)?).bind(item).fetch_one(&mut **tx).await?
+    } else {
+        false
+    };
+    let readiness = CandidateReadiness::from_reason(reason, other_execution);
     records::check(
         tx,
         uid(candidate, "device_id")?,
         "candidate_readiness",
-        reason,
+        readiness.reason(),
         facts,
     )
     .await?;
-    Ok(reason == "passed")
+    Ok(readiness)
 }
 pub(super) async fn reconcile(tx: &mut Tx<'_>, item: Uuid) -> Result<()> {
     let previous: Option<String> =
@@ -125,7 +134,7 @@ pub(super) async fn reconcile(tx: &mut Tx<'_>, item: Uuid) -> Result<()> {
     Ok(())
 }
 async fn reconcile_inner(tx: &mut Tx<'_>, item: Uuid) -> Result<()> {
-    let row:Value=sqlx::query_scalar("SELECT to_jsonb(a)||jsonb_build_object('plan',p.plan,'snapshot_id',p.snapshot_id,'target_id',i.target_id,'task_id',t.id,'stopped',t.stopped,'authorization_kind',t.authorization_kind,'expired',t.confirmed_until<=clock_timestamp(),'candidates',sc.candidates,'candidate_cursor',ds.candidate_cursor,'dispatch_state',ds.state,'completed_rounds',ds.completed_rounds,'round_origin',ds.round_origin,'due',ds.next_retry_at<=clock_timestamp(),'eligible',a.not_before<=clock_timestamp() AND t.next_eligible_at<=clock_timestamp(),'delivery_expired',ds.assigned_at+interval '5 minutes'<=clock_timestamp()) FROM mobile_v9_task_items i JOIN mobile_v9_tasks t ON t.id=i.task_id JOIN mobile_v9_attempts a ON a.item_id=i.id AND a.current JOIN mobile_v9_plans p ON p.id=a.plan_id JOIN mobile_v9_dispatch_scopes sc ON sc.item_id=i.id JOIN mobile_v9_dispatch_state ds ON ds.item_id=i.id WHERE i.id=$1 FOR UPDATE OF a,ds").bind(item).fetch_one(&mut **tx).await?;
+    let row:Value=sqlx::query_scalar("SELECT to_jsonb(a)||jsonb_build_object('plan',p.plan,'snapshot_id',p.snapshot_id,'target_id',i.target_id,'task_id',t.id,'stopped',t.stopped,'authorization_kind',t.authorization_kind,'expired',t.confirmed_until<=clock_timestamp(),'candidates',sc.candidates,'candidate_cursor',ds.candidate_cursor,'dispatch_state',ds.state,'dispatch_reason',ds.reason,'deferred_candidate_ids',ds.deferred_candidate_ids,'completed_rounds',ds.completed_rounds,'round_origin',ds.round_origin,'due',ds.next_retry_at<=clock_timestamp(),'eligible',a.not_before<=clock_timestamp() AND t.next_eligible_at<=clock_timestamp()) FROM mobile_v9_task_items i JOIN mobile_v9_tasks t ON t.id=i.task_id JOIN mobile_v9_attempts a ON a.item_id=i.id AND a.current JOIN mobile_v9_plans p ON p.id=a.plan_id JOIN mobile_v9_dispatch_scopes sc ON sc.item_id=i.id JOIN mobile_v9_dispatch_state ds ON ds.item_id=i.id WHERE i.id=$1 FOR UPDATE OF a,ds").bind(item).fetch_one(&mut **tx).await?;
     if dispatch_terminal(row["dispatch_state"].as_str().unwrap_or("")) || row["due"] != true {
         return Ok(());
     }
@@ -164,35 +173,24 @@ async fn reconcile_inner(tx: &mut Tx<'_>, item: Uuid) -> Result<()> {
         }
     }
     if row["eligible"] != true && !issued && !current_closed {
-        sqlx::query("UPDATE mobile_v9_dispatch_state SET assigned_at=NULL,round_started_at=NULL WHERE item_id=$1")
-            .bind(item)
-            .execute(&mut **tx)
-            .await?;
+        dispatch_candidates::pause_round(tx, item).await?;
         return status(tx, item, "scheduling", "business_interval").await;
     }
-    sqlx::query("UPDATE mobile_v9_dispatch_state SET assigned_at=coalesce(assigned_at,clock_timestamp()),round_started_at=coalesce(round_started_at,clock_timestamp()) WHERE item_id=$1").bind(item).execute(&mut **tx).await?;
-    let grant:Option<Value>=sqlx::query_scalar("SELECT (to_jsonb(g)-'envelope')||jsonb_build_object('deadline_reached',CASE WHEN accepted_at IS NULL AND result_id IS NULL THEN receipt_deadline_at ELSE result_deadline_at END<=clock_timestamp()) FROM mobile_execution_grants g WHERE attempt_id=$1").bind(aid).fetch_optional(&mut **tx).await?;
-    if grant.is_none()
-        && !current_closed
-        && device::business_wait(
-            tx,
-            uid(&row["plan"], "device_id")?,
-            uid(&row, "target_id")?,
-            aid,
+    if issued
+        && !matches!(
+            row["dispatch_reason"].as_str(),
+            Some(
+                "device_capacity_wait"
+                    | "fairness_queue_wait"
+                    | "business_interval"
+                    | "business_scheme_wait"
+                    | "quota_wait"
+            )
         )
-        .await?
     {
-        sqlx::query("UPDATE mobile_v9_dispatch_state SET round_started_at=clock_timestamp(),next_retry_at=clock_timestamp()+interval '5 seconds',reason='business_scheme_wait' WHERE item_id=$1").bind(item).execute(&mut **tx).await?;
-        return Ok(());
+        dispatch_candidates::resume_round(tx, item).await?;
     }
-    // Record the current candidate too: an offline singleton never enters the successor loop.
-    if grant.is_none() {
-        let current_choices = tasks::raw_candidates(tx, uid(&row, "target_id")?).await?;
-        let current = current_choices
-            .iter()
-            .find(|c| tasks::dependencies(c) == tasks::dependencies(&row["plan"]));
-        ready(tx, current.unwrap_or(&row["plan"])).await?;
-    }
+    let grant:Option<Value>=sqlx::query_scalar("SELECT (to_jsonb(g)-'envelope')||jsonb_build_object('deadline_reached',CASE WHEN accepted_at IS NULL AND result_id IS NULL THEN receipt_deadline_at ELSE result_deadline_at END<=clock_timestamp()) FROM mobile_execution_grants g WHERE attempt_id=$1").bind(aid).fetch_optional(&mut **tx).await?;
     let state = row["state"].as_str().ok_or(Error::Conflict)?;
     let outcome = grant
         .as_ref()
@@ -213,10 +211,14 @@ async fn reconcile_inner(tx: &mut Tx<'_>, item: Uuid) -> Result<()> {
     // candidate, but a singleton must retain its full result-wait deadline.
     let available = if grant.is_some() {
         let has_successor = row["candidate_cursor"].as_u64().ok_or(Error::Conflict)?
-            < row["candidates"].as_array().ok_or(Error::Conflict)?.len() as u64;
+            < row["candidates"].as_array().ok_or(Error::Conflict)?.len() as u64
+            || !row["deferred_candidate_ids"]
+                .as_array()
+                .ok_or(Error::Conflict)?
+                .is_empty();
         !has_successor || !presence_offline(tx, uid(&row["plan"], "device_id")?).await?
     } else {
-        candidate_available(tx, &row["plan"]).await?
+        true
     };
     let mut reason = replacement_reason(
         available,
@@ -248,64 +250,6 @@ async fn reconcile_inner(tx: &mut Tx<'_>, item: Uuid) -> Result<()> {
             "delivery_write_failed"
         });
     }
-    // Pause, stale authorization and other candidate constraints do not mean
-    // that authenticated device presence has timed out.
-    if grant.is_none()
-        && reason == Some("device_offline")
-        && !presence_offline(tx, uid(&row["plan"], "device_id")?).await?
-    {
-        reason = Some("candidate_unavailable");
-    }
-    if reason.is_none() && grant.is_none() && state == "queued" {
-        let choices = tasks::raw_candidates(tx, uid(&row, "target_id")?).await?;
-        let available = choices
-            .iter()
-            .find(|c| tasks::dependencies(c) == tasks::dependencies(&row["plan"]));
-        if let Some(candidate) = available {
-            if !ready(tx, candidate).await? {
-                reason = Some("candidate_unavailable");
-            }
-            match tasks::validate_plan(tx, &row["plan"]).await {
-                Ok(()) => {}
-                Err(ref error @ (Error::Policy(_) | Error::NotFound | Error::Forbidden)) => {
-                    records::check(
-                        tx,
-                        uid(&row["plan"], "device_id")?,
-                        "plan_authorization",
-                        &records::failure(error),
-                        json!({}),
-                    )
-                    .await?;
-                    reason = Some("plan_dependency_changed")
-                }
-                Err(e) => return Err(e),
-            }
-        } else {
-            reason = Some("plan_dependency_changed");
-        }
-    }
-    let current_quota_wait = reason.is_none()
-        && grant.is_none()
-        && state == "queued"
-        && !device::quota(
-            tx,
-            uid(&row["plan"], "device_id")?,
-            uid(&row, "target_id")?,
-            aid,
-            false,
-        )
-        .await?;
-    if current_quota_wait {
-        reason = Some("quota_wait");
-    }
-    if grant.is_none() && row["plan"]["execution"]["contract"] != "device_owned/2" {
-        reason = Some("execution_contract_replaced");
-    }
-    if row["dispatch_state"] == "waiting_resources" {
-        reason = Some("next_candidate_round");
-    } else if grant.is_none() && row["delivery_expired"] == true {
-        reason = Some("delivery_not_received_timeout");
-    }
     if reason.is_none() && grant.is_some() {
         return status(
             tx,
@@ -313,7 +257,7 @@ async fn reconcile_inner(tx: &mut Tx<'_>, item: Uuid) -> Result<()> {
             "executing",
             if grant
                 .as_ref()
-                .is_some_and(|g| g["accepted_at"].is_null() && g["result_id"].is_null())
+                .is_some_and(|value| value["accepted_at"].is_null() && value["result_id"].is_null())
             {
                 "awaiting_receipt"
             } else {
@@ -322,257 +266,26 @@ async fn reconcile_inner(tx: &mut Tx<'_>, item: Uuid) -> Result<()> {
         )
         .await;
     }
-    if reason.is_none() && state == "queued" {
-        match push::prepare(tx, aid).await? {
-            None => return status(tx, item, "executing", "awaiting_receipt").await,
-            Some(why) => reason = Some(why),
-        }
-    }
-    let reason = reason.unwrap_or("execution_failed");
-    sqlx::query("UPDATE mobile_execution_grants SET state='superseded',superseded_reason=$2 WHERE attempt_id=$1 AND state='active'").bind(aid).bind(reason).execute(&mut **tx).await?;
-    sqlx::query("UPDATE mobile_v9_quota_reservations SET state=CASE WHEN EXISTS(SELECT 1 FROM mobile_execution_grants WHERE attempt_id=$1) THEN 'risk_held' ELSE 'released' END WHERE attempt_id=$1 AND state='reserved'").bind(aid).execute(&mut **tx).await?;
-    sqlx::query("UPDATE mobile_v9_attempts a SET termination_reason=$2,state=CASE WHEN a.state IN ('queued','leased') AND EXISTS(SELECT 1 FROM mobile_execution_grants g WHERE g.attempt_id=a.id AND g.result_id IS NULL) THEN 'unknown' ELSE a.state END,revision=revision+CASE WHEN a.state IN ('queued','leased') AND EXISTS(SELECT 1 FROM mobile_execution_grants g WHERE g.attempt_id=a.id AND g.result_id IS NULL) THEN 1 ELSE 0 END WHERE id=$1")
-        .bind(aid)
-        .bind(reason)
-        .execute(&mut **tx)
-        .await?;
-    if row["dispatch_state"] != "waiting_resources" {
-        event(
-            tx,
-            item,
-            &row,
-            "assignment_failed",
-            Some(uid(&row["plan"], "device_id")?),
-            reason,
-        )
-        .await?;
-    }
-
-    if row["authorization_kind"] != "source_route" {
-        match authorize(tx, uid(&row, "confirmed_by")?, true).await {
-            Ok(()) => {}
-            Err(Error::Forbidden | Error::Unauthorized | Error::NotFound) => {
-                return status(tx, item, "stopped", "authorization_revoked").await;
-            }
-            Err(error) => return Err(error),
-        }
-    }
-    let choices = tasks::raw_candidates(tx, uid(&row, "target_id")?).await?;
-    if !approved.is_empty()
-        && approved.iter().all(|candidate| {
-            candidate["device_id"]
-                .as_str()
-                .and_then(|device| device.parse::<Uuid>().ok())
-                .is_some_and(|device| failures.contains_key(&device))
-        })
-    {
-        let failure = failures
-            .get(&uid(&row["plan"], "device_id")?)
-            .ok_or(Error::Conflict)?;
-        sqlx::query(
-            "UPDATE mobile_v9_dispatch_state SET last_failed_attempt_id=$2 WHERE item_id=$1",
-        )
-        .bind(item)
-        .bind(failure.attempt_id)
-        .execute(&mut **tx)
-        .await?;
-        event(
-            tx,
-            item,
-            &row,
-            "dispatch_failed",
-            None,
-            "authorized_candidates_failed",
-        )
-        .await?;
-        tracing::warn!(%item, completed_rounds=row["completed_rounds"].as_i64(), decision="authorized_candidates_failed", "all authorized candidates returned final failures");
-        return status(tx, item, "dispatch_failed", "authorized_candidates_failed").await;
-    }
-    let start = row["candidate_cursor"].as_u64().ok_or(Error::Conflict)? as usize;
-    let origin = row["round_origin"].as_u64().ok_or(Error::Conflict)? as usize;
-    let designated_unknown:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mobile_dispatch_intakes i JOIN receiving_dispatch_deliveries d ON d.id=i.delivery_id WHERE i.item_id=$1 AND d.device_id IS NOT NULL) AND EXISTS(SELECT 1 FROM mobile_v9_attempts a JOIN mobile_execution_grants g ON g.attempt_id=a.id WHERE a.item_id=$1 AND a.state NOT IN ('verified_not_sent','failed_before_call','observed_sent','manually_confirmed_sent') AND (g.result_id IS NULL OR g.result_body->>'outcome'='unknown'))")
-        .bind(item).fetch_one(&mut **tx).await?;
-    let mut quota_wait = current_quota_wait;
-    for offset in start..approved.len() {
-        if designated_unknown {
-            event(
-                tx,
-                item,
-                &row,
-                "candidate_skipped",
-                None,
-                "designated_phone_result_unknown",
-            )
-            .await?;
-            continue;
-        }
-        let index = (origin + offset) % approved.len();
-        let snapshot = &approved[index];
-        if failures.contains_key(&uid(snapshot, "device_id")?) {
-            continue;
-        }
-        event(
-            tx,
-            item,
-            &row,
-            "candidate_checked",
-            Some(uid(snapshot, "device_id")?),
-            "evaluating",
-        )
-        .await?;
-        let Some(candidate) = choices
-            .iter()
-            .find(|c| tasks::dependencies(c) == tasks::dependencies(snapshot))
-        else {
-            records::check(tx,uid(snapshot,"device_id")?,"frozen_dependencies","plan_dependency_changed",json!({"frozen_generation":snapshot["credential_generation"],"binding_id":snapshot["binding_id"]})).await?;
-            event(
-                tx,
-                item,
-                &row,
-                "candidate_skipped",
-                Some(uid(snapshot, "device_id")?),
-                "plan_dependency_changed",
-            )
-            .await?;
-            continue;
-        };
-        if !ready(tx, candidate).await? {
-            event(
-                tx,
-                item,
-                &row,
-                "candidate_skipped",
-                Some(uid(snapshot, "device_id")?),
-                "candidate_unavailable",
-            )
-            .await?;
-            continue;
-        }
-        match tasks::validate_plan(tx, snapshot).await {
-            Ok(()) => {}
-            Err(ref error @ (Error::Policy(_) | Error::NotFound | Error::Forbidden)) => {
-                records::check(
-                    tx,
-                    uid(snapshot, "device_id")?,
-                    "plan_authorization",
-                    &records::failure(error),
-                    json!({}),
-                )
-                .await?;
-                event(
-                    tx,
-                    item,
-                    &row,
-                    "candidate_skipped",
-                    Some(uid(snapshot, "device_id")?),
-                    "plan_dependency_changed",
-                )
-                .await?;
-                continue;
-            }
-            Err(e) => return Err(e),
-        }
-        if !device::quota(
-            tx,
-            uid(candidate, "device_id")?,
-            uid(candidate, "target_id")?,
-            aid,
-            false,
-        )
-        .await?
-        {
-            quota_wait = true;
-            event(
-                tx,
-                item,
-                &row,
-                "candidate_skipped",
-                Some(uid(snapshot, "device_id")?),
-                "quota_wait",
-            )
-            .await?;
-            continue;
-        }
-        let next = candidate.clone();
-        replace(tx, &row, &next, "automatic", reason).await?;
-        sqlx::query("UPDATE mobile_v9_dispatch_state SET candidate_cursor=$2,assigned_at=clock_timestamp() WHERE item_id=$1")
-            .bind(item)
-            .bind((offset + 1) as i32)
-            .execute(&mut **tx)
-            .await?;
-        status(tx, item, "assigned", reason).await?;
-        let next_attempt: Uuid =
-            sqlx::query_scalar("SELECT id FROM mobile_v9_attempts WHERE item_id=$1 AND current")
-                .bind(item)
-                .fetch_one(&mut **tx)
-                .await?;
-        return match push::prepare(tx, next_attempt).await? {
-            None => status(tx, item, "executing", "awaiting_receipt").await,
-            Some(why) => status(tx, item, "assigned", why).await,
-        };
-    }
-    if quota_wait {
-        sqlx::query("UPDATE mobile_v9_dispatch_state SET round_started_at=clock_timestamp(),next_retry_at=clock_timestamp()+interval '5 seconds',reason='quota_wait' WHERE item_id=$1").bind(item).execute(&mut **tx).await?;
-        return Ok(());
-    }
-    // An obsolete frozen scope cannot regain authority by waiting for a phone.
-    // Keep its original plans and results, and never silently replace its target.
-    if !approved.iter().any(|snapshot| {
-        choices.iter().any(|candidate| {
-            tasks::dependencies(candidate) == tasks::dependencies(snapshot)
-                && snapshot["target"]["search_query"] == snapshot["target_name"]
-        })
-    }) {
-        sqlx::query("UPDATE mobile_v9_attempts SET state='invalidated',revision=revision+1,invalidation_reason='plan_dependency_changed',invalidated_at=clock_timestamp() WHERE id=$1 AND state='queued' AND NOT EXISTS(SELECT 1 FROM mobile_execution_grants WHERE attempt_id=$1)")
-            .bind(aid).execute(&mut **tx).await?;
-        return status(tx, item, "stopped", "plan_dependency_changed").await;
-    }
-    // Exhausting candidates must not turn the five-second scanner into the
-    // retry clock. Retire unissued work, but persist this round until its full
-    // five-minute window has elapsed (including offline/busy singleton scopes).
-    let waiting: bool = sqlx::query_scalar("SELECT round_started_at+interval '5 minutes'>clock_timestamp() FROM mobile_v9_dispatch_state WHERE item_id=$1")
-        .bind(item).fetch_one(&mut **tx).await?;
-    if waiting {
-        sqlx::query("UPDATE mobile_v9_attempts SET state='invalidated',revision=revision+1,invalidation_reason=$2,invalidated_at=clock_timestamp() WHERE id=$1 AND state='queued' AND NOT EXISTS(SELECT 1 FROM mobile_execution_grants WHERE attempt_id=$1)")
+    if let Some(reason) = reason.filter(|_| grant.is_some()) {
+        sqlx::query("UPDATE mobile_execution_grants SET state='superseded',superseded_reason=$2 WHERE attempt_id=$1 AND state='active'").bind(aid).bind(reason).execute(&mut **tx).await?;
+        sqlx::query("UPDATE mobile_v9_quota_reservations SET state='risk_held' WHERE attempt_id=$1 AND state='reserved'").bind(aid).execute(&mut **tx).await?;
+        sqlx::query("UPDATE mobile_v9_attempts a SET termination_reason=$2,state=CASE WHEN a.state IN ('queued','leased') AND EXISTS(SELECT 1 FROM mobile_execution_grants g WHERE g.attempt_id=a.id AND g.result_id IS NULL) THEN 'unknown' ELSE a.state END,revision=revision+CASE WHEN a.state IN ('queued','leased') AND EXISTS(SELECT 1 FROM mobile_execution_grants g WHERE g.attempt_id=a.id AND g.result_id IS NULL) THEN 1 ELSE 0 END WHERE id=$1")
             .bind(aid).bind(reason).execute(&mut **tx).await?;
-        status(tx, item, "waiting_resources", "awaiting_round_deadline").await?;
-        sqlx::query("UPDATE mobile_v9_dispatch_state SET candidate_cursor=$2,next_retry_at=round_started_at+interval '5 minutes' WHERE item_id=$1")
-            .bind(item).bind(approved.len() as i32).execute(&mut **tx).await?;
-        return Ok(());
+        if row["dispatch_state"] != "waiting_resources" {
+            event(
+                tx,
+                item,
+                &row,
+                "assignment_failed",
+                Some(uid(&row["plan"], "device_id")?),
+                reason,
+            )
+            .await?;
+        }
     }
-    event(tx, item, &row, "round_exhausted", None, reason).await?;
-    let exhausted =
-        round_exhausted(row["completed_rounds"].as_i64().ok_or(Error::Conflict)? as i32);
-    sqlx::query("UPDATE mobile_v9_dispatch_state SET completed_rounds=completed_rounds+1,last_failed_attempt_id=$2,assigned_at=NULL,round_started_at=NULL,revision=revision+1 WHERE item_id=$1").bind(item).bind(aid).execute(&mut **tx).await?;
-    // The old queued assignment must never become executable between rounds.
-    sqlx::query("UPDATE mobile_v9_attempts SET state='invalidated',revision=revision+1,invalidation_reason=$2,termination_reason=$2,invalidated_at=clock_timestamp() WHERE id=$1 AND state='queued' AND NOT EXISTS(SELECT 1 FROM mobile_execution_grants WHERE attempt_id=$1)").bind(aid).bind(if exhausted {"dispatch_round_limit_exceeded"} else {reason}).execute(&mut **tx).await?;
-    if exhausted {
-        event(
-            tx,
-            item,
-            &row,
-            "dispatch_failed",
-            None,
-            "dispatch_round_limit_exceeded",
-        )
-        .await?;
-        tracing::warn!(%item, completed_rounds=3, "task dispatch failed: candidate rounds exhausted");
-        return status(tx, item, "dispatch_failed", "dispatch_round_limit_exceeded").await;
-    }
-    // Persist exhaustion, then allow a fresh candidate round on a later scan.
-    sqlx::query("UPDATE mobile_v9_dispatch_state SET candidate_cursor=0 WHERE item_id=$1")
-        .bind(item)
-        .execute(&mut **tx)
-        .await?;
-    status(
-        tx,
-        item,
-        "waiting_resources",
-        "no_available_authorized_candidate",
-    )
-    .await
+    dispatch_candidates::reconcile(tx, &row, grant.is_some()).await
 }
-async fn event(
+pub(super) async fn event(
     tx: &mut Tx<'_>,
     item: Uuid,
     row: &Value,

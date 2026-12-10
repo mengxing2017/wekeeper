@@ -104,6 +104,25 @@ mod execution_status_tests {
             ExecutionPhase::Executing
         );
     }
+
+    #[test]
+    fn capacity_and_fairness_waiting_match_the_shared_wire_fixture() {
+        let fixture: Vec<Value> = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../api-contract/fixtures/mobile-resource-queue-statuses.json"
+        )))
+        .unwrap();
+        for (wire, reason) in fixture
+            .into_iter()
+            .zip(["device_capacity_wait", "fairness_queue_wait"])
+        {
+            let status: ExecutionStatus = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(serde_json::to_value(&status).unwrap(), wire);
+            assert_eq!(status.phase, ExecutionPhase::Waiting);
+            assert_eq!(status.conditions[0].code, reason);
+            assert!(status.conditions[0].automatic);
+        }
+    }
 }
 pub const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 /// No-op decisions keep checks stable; stale accepts must not undo a later withdrawal.

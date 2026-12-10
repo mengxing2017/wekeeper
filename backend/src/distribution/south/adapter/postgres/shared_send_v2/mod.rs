@@ -17,6 +17,7 @@ mod candidate_results;
 mod device;
 mod diagnostics;
 mod dispatch;
+mod dispatch_candidates;
 pub(crate) mod execution;
 mod execution_status;
 mod inbox;
