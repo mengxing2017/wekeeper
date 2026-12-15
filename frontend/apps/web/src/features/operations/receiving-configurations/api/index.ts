@@ -1,10 +1,12 @@
 import {browserClient} from '../../../identity/api'
 import {createBusinessDirectoryClient} from '@wekeeper/api-contract/business-directory'
 import {createReceivingConfigurationClient, type ReceivingChannel} from '@wekeeper/api-contract/receiving-configurations'
+import {createMobileExecutionClient} from '@wekeeper/api-contract/mobile-execution'
 
 export const businessDirectory=createBusinessDirectoryClient(browserClient)
+export const mobileCatalog=createMobileExecutionClient(browserClient)
 
-export type {ReceivingChannel,ReceivingConfiguration,ReceivingConfigurationInput,ReceivingTargetInput,ReceivingTargetResult,ReceivingResources} from '@wekeeper/api-contract/receiving-configurations'
+export type {MobileReceivingRule,ReceivingChannel,ReceivingConfiguration,ReceivingConfigurationInput,ReceivingTargetInput,ReceivingTargetResult,ReceivingResources} from '@wekeeper/api-contract/receiving-configurations'
 export const receivingConfigurations=(channel:ReceivingChannel)=>createReceivingConfigurationClient(browserClient,channel)
 export async function receivingUnits(){
  const units:{id:string;name:string}[]=[]

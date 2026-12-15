@@ -1,0 +1,7 @@
+.mobile-receiving-caption { color: #595959; font-size: 13px; font-weight: normal; }
+.mobile-receiving-footer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.mobile-receiving-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.mobile-receiving-panel { border: 1px solid var(--color-border, #e5e7eb); border-radius: 8px; padding: 12px; }
+.mobile-receiving-panel button[aria-pressed=true] { color: #1554ad; background: #edf4ff; border-color: #96bdf5; }
+.mobile-receiving-resource { padding: 8px 0; border-top: 1px solid var(--color-border, #e5e7eb); overflow-wrap: anywhere; }
+@media (max-width: 560px) { .mobile-receiving-fields { grid-template-columns: 1fr; } }
