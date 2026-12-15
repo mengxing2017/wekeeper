@@ -5,18 +5,16 @@ use uuid::Uuid;
 use wekeeper_api::{
     business::Page,
     distribution::{
-        domain::receiving::{Channel, ConfigurationInput},
+        domain::receiving::{Channel, ConfigurationInput, MobileReceivingRule},
         north::local::receiving::Service,
         south::adapter::postgres::receiving::Repository,
     },
 };
 #[tokio::test]
 #[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
-async fn unit_configuration_has_no_workspace_version_or_target_exclusivity() {
+async fn unit_has_one_mobile_configuration_without_workspace_dependency() {
     let f = Fixture::new().await;
     let a = f.configure(vec![f.target]).await;
-    let b = f.configure(vec![f.target]).await;
-    assert_ne!(a, b);
     let service = Service(Repository(f.pool.clone()));
     let c = service
         .get(&f.actor, Channel::Mobile, f.unit, a)
@@ -33,6 +31,8 @@ async fn unit_configuration_has_no_workspace_version_or_target_exclusivity() {
             f.unit,
             a,
             ConfigurationInput {
+                client_rules: vec![],
+                expected_revision: Some(1),
                 client_kind: Some(
                     wekeeper_api::distribution::domain::shared_mobile::MobileClient::Wecom,
                 ),
@@ -56,7 +56,7 @@ async fn unit_configuration_has_no_workspace_version_or_target_exclusivity() {
             .await
             .unwrap()
             .len(),
-        2
+        1
     );
     let mut outsider = f.actor.clone();
     outsider.id = Uuid::new_v4();
@@ -517,7 +517,7 @@ async fn c2_resources_expose_disabled_and_archived_facts_and_wecom_empty_binding
     .unwrap();
     let service = Service(Repository(fixture.pool.clone()));
     let resources = service
-        .resources(&fixture.actor, Channel::Mobile, fixture.unit)
+        .resources(&fixture.actor, Channel::Mobile, fixture.unit, None)
         .await
         .unwrap();
     assert_eq!(resources["targets"][0]["enabled"], false);
@@ -530,7 +530,7 @@ async fn c2_resources_expose_disabled_and_archived_facts_and_wecom_empty_binding
     );
     sqlx::query("INSERT INTO wecom_groups(id,corp_id,chat_id,name) VALUES($1,'test-corp','resource-chat','企业微信群')").bind(Uuid::new_v4()).execute(&fixture.pool).await.unwrap();
     let resources = service
-        .resources(&fixture.actor, Channel::Wecom, fixture.unit)
+        .resources(&fixture.actor, Channel::Wecom, fixture.unit, None)
         .await
         .unwrap();
     assert_eq!(resources["bindings"], serde_json::json!([]));
@@ -575,6 +575,8 @@ async fn policy(
             f.unit,
             id,
             ConfigurationInput {
+                client_rules: vec![],
+                expected_revision: None,
                 client_kind: Some(
                     wekeeper_api::distribution::domain::shared_mobile::MobileClient::Wecom,
                 ),
@@ -653,6 +655,102 @@ async fn persistent_round_robin_moves_both_dimensions_once_per_new_message() {
     assert_eq!(current.next_target_id, Some(targets[2]));
     assert_eq!(current.next_device_id, Some(devices[2]));
     f.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn source_messages_share_one_group_cursor_across_clients_and_replay_frozen_plans() {
+    let fixture = Fixture::new().await;
+    let (devices, targets) = devices_and_targets(&fixture, 2).await;
+    sqlx::query("UPDATE mobile_targets SET client_kind='wechat' WHERE id=$1")
+        .bind(targets[1])
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    fixture.bind(&[targets[0]], &[devices[0]]).await;
+    fixture.bind(&[targets[1]], &[devices[1]]).await;
+    let service = Service(Repository(fixture.pool.clone()));
+    let configuration = Uuid::new_v4();
+    let mut input = ConfigurationInput {
+        client_kind: None,
+        name: "双客户端".into(),
+        enabled: true,
+        target_ids: targets.clone(),
+        device_ids: vec![],
+        sender_ids: vec![],
+        device_dispatch_mode: None,
+        target_selection_mode: SelectionMode::RoundRobin,
+        expected_revision: None,
+        client_rules: [MobileClient::Wecom, MobileClient::Wechat]
+            .into_iter()
+            .enumerate()
+            .map(|(index, client_kind)| MobileReceivingRule {
+                client_kind,
+                target_ids: vec![targets[index]],
+                device_ids: vec![devices[index]],
+                device_dispatch_mode: SelectionMode::RoundRobin,
+            })
+            .collect(),
+    };
+    let saved = service
+        .save(
+            &fixture.actor,
+            Channel::Mobile,
+            fixture.unit,
+            configuration,
+            input.clone(),
+        )
+        .await
+        .unwrap();
+    let serialized = serde_json::to_value(saved).unwrap();
+    assert_eq!(serialized["client_rules"][1]["client_kind"], "wechat");
+    assert_eq!(serialized["target_ids"], serde_json::json!(targets));
+    for (index, target) in targets.iter().enumerate() {
+        let (message, _) = fixture.message().await;
+        fixture.run().await;
+        fixture.run().await;
+        let rows: Vec<(Uuid, Value)> = sqlx::query_as(
+            "SELECT target_id,plan FROM receiving_dispatch_targets WHERE message_id=$1",
+        )
+        .bind(message)
+        .fetch_all(&fixture.pool)
+        .await
+        .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, *target);
+        assert_eq!(rows[0].1["device_ids"], serde_json::json!([devices[index]]));
+    }
+    let current = service
+        .get(&fixture.actor, Channel::Mobile, fixture.unit, configuration)
+        .await
+        .unwrap();
+    assert_eq!(current.next_target_id, Some(targets[0]));
+    input.expected_revision = Some(current.revision);
+    input.target_selection_mode = SelectionMode::All;
+    service
+        .save(
+            &fixture.actor,
+            Channel::Mobile,
+            fixture.unit,
+            configuration,
+            input,
+        )
+        .await
+        .unwrap();
+    let (message, _) = fixture.message().await;
+    fixture.run().await;
+    let rows: Vec<(Uuid, Value)> =
+        sqlx::query_as("SELECT target_id,plan FROM receiving_dispatch_targets WHERE message_id=$1")
+            .bind(message)
+            .fetch_all(&fixture.pool)
+            .await
+            .unwrap();
+    assert_eq!(rows.len(), 2);
+    for (index, target) in targets.iter().enumerate() {
+        let (_, plan) = rows.iter().find(|(id, _)| id == target).unwrap();
+        assert_eq!(plan["device_ids"], serde_json::json!([devices[index]]));
+    }
+    fixture.close().await;
 }
 #[tokio::test]
 #[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]

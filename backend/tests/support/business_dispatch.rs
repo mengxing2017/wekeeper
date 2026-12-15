@@ -91,6 +91,8 @@ impl Fixture {
                 self.unit,
                 id,
                 ConfigurationInput {
+                    client_rules: vec![],
+                    expected_revision: None,
                     client_kind: Some(
                         wekeeper_api::distribution::domain::shared_mobile::MobileClient::Wecom,
                     ),

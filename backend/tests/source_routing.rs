@@ -193,7 +193,6 @@ async fn failed_child_reuses_frozen_ad_and_candidate_plan() {
 async fn shared_target_is_delivered_once_and_missing_resources_do_not_wait() {
     let f = Fixture::new().await;
     f.configure(vec![f.target]).await;
-    f.configure(vec![f.target]).await;
     f.message().await;
     f.run().await;
     let n: i64 = sqlx::query_scalar("SELECT count(*) FROM mobile_v9_task_items")
@@ -396,6 +395,8 @@ async fn both_channels_share_one_ad_and_aggregate_official_results_without_membe
             f.unit,
             Uuid::new_v4(),
             ConfigurationInput {
+                client_rules: vec![],
+                expected_revision: None,
                 client_kind: None,
                 target_selection_mode:
                     wekeeper_api::distribution::domain::receiving::SelectionMode::All,
