@@ -28,6 +28,10 @@ it("queries histories with safe ids, independent cursors and precise filters", a
   expect(requestResource).toHaveBeenLastCalledWith(
     "/api/v2/admin/mobile-dispatch/delivery-exchanges/id/checks?",
   );
+  await c.deviceQueue({ device_search: 'Phone & 01', all_waiting: true, waiting_page: 2 });
+  expect(requestResource).toHaveBeenLastCalledWith(
+    '/api/v2/admin/mobile-dispatch/device-queue?device_search=Phone%20%26%2001&all_waiting=true&waiting_page=2',
+  );
   expect("retry" in c).toBe(false);
   expect("send" in c).toBe(false);
 });
