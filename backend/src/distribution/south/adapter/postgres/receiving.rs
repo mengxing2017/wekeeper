@@ -3,8 +3,8 @@ use crate::{
     business::{Actor, Error, Page, Result},
     distribution::{
         domain::receiving::{
-            Channel, Configuration, ConfigurationInput, ReceivingResources, SelectionMode,
-            TargetInput, TargetResult, reconcile_cursor, rotate, successor,
+            Channel, Configuration, ConfigurationInput, ReceivingResources, ResourceSelection,
+            SelectionMode, TargetInput, TargetResult, reconcile_cursor, rotate, successor,
         },
         south::port::receiving::Store,
     },
@@ -151,22 +151,34 @@ impl Store for Repository {
         tx.commit().await?;
         serde_json::from_value(resource).map_err(|_| Error::Unavailable)
     }
-    async fn resources(&self, actor: &Actor, channel: Channel, unit: Uuid) -> Result<Value> {
+    async fn resources(
+        &self,
+        actor: &Actor,
+        channel: Channel,
+        unit: Uuid,
+        selection: Option<ResourceSelection>,
+    ) -> Result<Value> {
         let mut tx = self.0.begin().await?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             .execute(&mut *tx)
             .await?;
         authorize(&mut tx, actor.id, unit, true).await?;
+        let target_ids = selection
+            .as_ref()
+            .map(|selection| selection.target_ids.as_slice());
+        let device_ids = selection
+            .as_ref()
+            .map(|selection| selection.device_ids.as_slice());
         let (targets, devices, senders): (Vec<Value>, Vec<Value>, Vec<Value>) = match channel {
             Channel::Mobile => (
-                sqlx::query_scalar("SELECT jsonb_build_object('id',id,'name',search_text,'client_kind',client_kind,'enabled',enabled,'archived_at',archived_at) FROM mobile_targets ORDER BY id").fetch_all(&mut *tx).await?,
-                sqlx::query_scalar("SELECT jsonb_build_object('id',id,'name',name,'enabled',enabled) FROM execution_devices ORDER BY id").fetch_all(&mut *tx).await?, vec![]),
+                sqlx::query_scalar("SELECT jsonb_build_object('id',id,'name',search_text,'client_kind',client_kind,'enabled',enabled,'archived_at',archived_at) FROM mobile_targets WHERE $1::uuid[] IS NULL OR id=ANY($1) ORDER BY id").bind(target_ids).fetch_all(&mut *tx).await?,
+                sqlx::query_scalar("SELECT jsonb_build_object('id',id,'name',name,'enabled',enabled) FROM execution_devices WHERE $1::uuid[] IS NULL OR id=ANY($1) ORDER BY id").bind(device_ids).fetch_all(&mut *tx).await?, vec![]),
             Channel::Wecom => (
                 sqlx::query_scalar("SELECT jsonb_build_object('id',id,'name',name,'enabled',active,'archived_at',NULL) FROM wecom_groups WHERE active ORDER BY id").fetch_all(&mut *tx).await?, vec![],
                 sqlx::query_scalar("SELECT jsonb_build_object('id',a.id,'name',a.username) FROM accounts a JOIN wecom_members m ON m.id=a.wecom_member_id WHERE a.active ORDER BY a.id").fetch_all(&mut *tx).await?),
         };
         let bindings: Vec<Value> = if channel == Channel::Mobile {
-            sqlx::query_scalar("SELECT jsonb_build_object('id',id,'target_id',target_id,'device_id',device_id,'enabled',enabled) FROM mobile_device_target_bindings ORDER BY id").fetch_all(&mut *tx).await?
+            sqlx::query_scalar("SELECT jsonb_build_object('id',id,'target_id',target_id,'device_id',device_id,'enabled',enabled) FROM mobile_device_target_bindings WHERE ($1::uuid[] IS NULL OR target_id=ANY($1)) AND ($2::uuid[] IS NULL OR device_id=ANY($2)) ORDER BY id").bind(target_ids).bind(device_ids).fetch_all(&mut *tx).await?
         } else {
             vec![]
         };
@@ -190,6 +202,17 @@ impl Store for Repository {
         let mut tx = self.0.begin().await?;
         // Enabling this configuration is the administrator's explicit chain authorization.
         authorize(&mut tx, actor.id, unit, true).await?;
+        if channel == Channel::Mobile {
+            sqlx::query("SELECT id FROM business_units WHERE id=$1 FOR UPDATE")
+                .bind(unit)
+                .fetch_one(&mut *tx)
+                .await?;
+            let existing: Option<Uuid> = sqlx::query_scalar("SELECT id FROM channel_receiving_configurations WHERE business_unit_id=$1 AND channel='mobile'")
+                .bind(unit).fetch_optional(&mut *tx).await?;
+            if existing.is_some_and(|existing| existing != id) {
+                return Err(Error::Conflict);
+            }
+        }
         let old = sqlx::query("SELECT configuration,next_target_id,next_device_id,revision FROM channel_receiving_configurations WHERE id=$1 FOR UPDATE")
             .bind(id).fetch_optional(&mut *tx).await?;
         let previous: Option<Configuration> = old
@@ -202,6 +225,16 @@ impl Store for Repository {
             .is_some_and(|v| v.business_unit_id != unit)
         {
             return Err(Error::NotFound);
+        }
+        let requires_revision = old.is_some()
+            && (!input.client_rules.is_empty()
+                || previous
+                    .as_ref()
+                    .is_some_and(|configuration| !configuration.client_rules.is_empty()));
+        if (requires_revision || input.expected_revision.is_some())
+            && input.expected_revision != old.as_ref().map(|row| row.get("revision"))
+        {
+            return Err(Error::Conflict);
         }
         let next_target = reconcile_cursor(
             previous.as_ref().map_or(&[], |v| &v.target_ids),
@@ -226,13 +259,29 @@ impl Store for Repository {
         if count != input.target_ids.len() as i64 {
             return Err(Error::NotFound);
         }
-        if channel == Channel::Mobile {
+        if channel == Channel::Mobile && input.client_rules.is_empty() {
             let count:i64=sqlx::query_scalar("SELECT count(*) FROM mobile_targets WHERE id=ANY($1) AND client_kind=$2 AND archived_at IS NULL")
                 .bind(&input.target_ids).bind(input.client_kind.ok_or(Error::Policy("receiving_client_required"))?.as_str()).fetch_one(&mut *tx).await?;
             crate::business::require(
                 count == input.target_ids.len() as i64,
                 "shared_send_client_mismatch",
             )?;
+        }
+        for rule in &input.client_rules {
+            let count: i64 = sqlx::query_scalar("SELECT count(*) FROM mobile_targets WHERE id=ANY($1) AND client_kind=$2 AND archived_at IS NULL")
+                .bind(&rule.target_ids).bind(rule.client_kind.as_str()).fetch_one(&mut *tx).await?;
+            crate::business::require(
+                count == rule.target_ids.len() as i64,
+                "shared_send_client_mismatch",
+            )?;
+            let count: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM execution_devices WHERE id=ANY($1)")
+                    .bind(&rule.device_ids)
+                    .fetch_one(&mut *tx)
+                    .await?;
+            if count != rule.device_ids.len() as i64 {
+                return Err(Error::NotFound);
+            }
         }
         let (table, ids) = match channel {
             Channel::Mobile => ("execution_devices", &input.device_ids),
@@ -247,6 +296,44 @@ impl Store for Repository {
             return Err(Error::NotFound);
         }
         let result = Configuration {
+            client_device_cursors: input
+                .client_rules
+                .iter()
+                .filter_map(|rule| {
+                    let kind = rule.client_kind.as_str();
+                    let previous_rule = previous.as_ref().and_then(|configuration| {
+                        configuration
+                            .client_rules
+                            .iter()
+                            .find(|prior| prior.client_kind == rule.client_kind)
+                    });
+                    let cursor = previous
+                        .as_ref()
+                        .and_then(|configuration| {
+                            configuration.client_device_cursors.get(kind).or_else(|| {
+                                (configuration.client_kind == Some(rule.client_kind))
+                                    .then_some(configuration.next_device_id.as_ref())
+                                    .flatten()
+                            })
+                        })
+                        .copied();
+                    reconcile_cursor(
+                        previous_rule
+                            .map(|prior| prior.device_ids.as_slice())
+                            .or_else(|| {
+                                previous
+                                    .as_ref()
+                                    .filter(|prior| prior.client_kind == Some(rule.client_kind))
+                                    .map(|prior| prior.device_ids.as_slice())
+                            })
+                            .unwrap_or_default(),
+                        &rule.device_ids,
+                        cursor,
+                    )
+                    .map(|cursor| (kind.to_owned(), cursor))
+                })
+                .collect(),
+            client_rules: input.client_rules,
             client_kind: input.client_kind,
             id,
             business_unit_id: unit,
@@ -317,16 +404,24 @@ pub(crate) async fn plans(
     content: &str,
 ) -> Result<Vec<crate::distribution::domain::receiving::DeliveryPlan>> {
     use crate::distribution::domain::receiving::{DeliveryPlan, DeliveryTarget};
+    let rows=sqlx::query("SELECT id,channel,configuration,authorized_by,next_target_id,next_device_id FROM channel_receiving_configurations WHERE business_unit_id=$1 AND (configuration->>'enabled')::boolean ORDER BY id FOR UPDATE")
+        .bind(unit).fetch_all(&mut **tx).await?;
     let existing: Vec<Value> = sqlx::query_scalar("SELECT plan FROM receiving_dispatch_decisions WHERE message_id=$1 ORDER BY configuration_id")
         .bind(message).fetch_all(&mut **tx).await?;
     if !existing.is_empty() {
-        return existing
-            .into_iter()
-            .map(|v| serde_json::from_value(v).map_err(|_| Error::Unavailable))
-            .collect();
+        let mut plans = Vec::new();
+        for value in existing {
+            if value.is_array() {
+                plans.extend(
+                    serde_json::from_value::<Vec<DeliveryPlan>>(value)
+                        .map_err(|_| Error::Unavailable)?,
+                );
+            } else {
+                plans.push(serde_json::from_value(value).map_err(|_| Error::Unavailable)?);
+            }
+        }
+        return Ok(plans);
     }
-    let rows=sqlx::query("SELECT id,channel,configuration,authorized_by,next_target_id,next_device_id FROM channel_receiving_configurations WHERE business_unit_id=$1 AND (configuration->>'enabled')::boolean ORDER BY id FOR UPDATE")
-        .bind(unit).fetch_all(&mut **tx).await?;
     let mut inputs = vec![];
     for row in &rows {
         let c: Configuration =
@@ -353,12 +448,28 @@ pub(crate) async fn plans(
             };
             let mut target: DeliveryTarget =
                 serde_json::from_value(resource.clone()).map_err(|_| Error::Unavailable)?;
-            if channel == Channel::Mobile && target.identity["client_kind"] != json!(c.client_kind)
-            {
+            let rule = c
+                .client_rules
+                .iter()
+                .find(|rule| rule.target_ids.contains(&id));
+            let kind = rule.map(|rule| rule.client_kind).or(c.client_kind);
+            if channel == Channel::Mobile && target.identity["client_kind"] != json!(kind) {
                 return Err(Error::Policy("shared_send_client_mismatch"));
             }
+            let scoped_devices = rule.map(|rule| {
+                rotate(
+                    &rule.device_ids,
+                    c.client_device_cursors
+                        .get(rule.client_kind.as_str())
+                        .copied(),
+                )
+            });
             let (key, field, ids) = if channel == Channel::Mobile {
-                ("candidates", "device_id", &device_order)
+                (
+                    "candidates",
+                    "device_id",
+                    scoped_devices.as_ref().unwrap_or(&device_order),
+                )
             } else {
                 ("senders", "account_id", &c.sender_ids)
             };
@@ -394,57 +505,104 @@ pub(crate) async fn plans(
     let selected = crate::distribution::domain::receiving::allocate_targets(&selection_inputs);
     let mut result = vec![];
     for ((c, channel, authorized_by, devices, _), targets) in inputs.into_iter().zip(selected) {
-        let plan = DeliveryPlan {
+        let decision_id = Uuid::now_v7();
+        let mut cursors = c.client_device_cursors.clone();
+        let mut plans = Vec::new();
+        let valid_content = crate::advertising::domain::measure(content, channel.as_str()).valid;
+        let make_plan = |targets, device_dispatch_mode, device_ids| DeliveryPlan {
             id: Uuid::now_v7(),
             configuration_id: c.id,
             channel,
             authorized_by,
             targets,
-            device_dispatch_mode: c.device_dispatch_mode,
-            device_ids: devices.clone(),
+            device_dispatch_mode,
+            device_ids,
             delivery_id: None,
             not_before: None,
         };
+        if c.client_rules.is_empty() {
+            plans.push(make_plan(
+                targets.clone(),
+                c.device_dispatch_mode,
+                devices.clone(),
+            ));
+        } else {
+            for rule in &c.client_rules {
+                let scoped: Vec<_> = targets
+                    .iter()
+                    .filter(|target| rule.target_ids.contains(&target.id))
+                    .cloned()
+                    .collect();
+                if scoped.is_empty() {
+                    continue;
+                }
+                let kind = rule.client_kind.as_str();
+                let order = rotate(&rule.device_ids, cursors.get(kind).copied());
+                if valid_content
+                    && rule.device_dispatch_mode == SelectionMode::RoundRobin
+                    && let Some(device) = order.iter().find(|device| {
+                        scoped.iter().any(|target| {
+                            target.identity["candidates"]
+                                .as_array()
+                                .is_some_and(|choices| {
+                                    choices
+                                        .iter()
+                                        .any(|candidate| candidate["device_id"] == json!(device))
+                                })
+                        })
+                    })
+                    && let Some(next) = successor(&rule.device_ids, *device)
+                {
+                    cursors.insert(kind.to_owned(), next);
+                }
+                plans.push(make_plan(scoped, Some(rule.device_dispatch_mode), order));
+            }
+        }
         sqlx::query("INSERT INTO receiving_dispatch_decisions(id,message_id,configuration_id,channel,configuration,plan) VALUES($1,$2,$3,$4,$5,$6)")
-            .bind(plan.id).bind(message).bind(c.id).bind(channel.as_str()).bind(json!(c)).bind(json!(plan)).execute(&mut **tx).await?;
+            .bind(decision_id).bind(message).bind(c.id).bind(channel.as_str()).bind(json!(c)).bind(json!(plans)).execute(&mut **tx).await?;
         // Preserve the existing channel-content failure projection, without
         // reserving resources or consuming a cursor for an invalid channel.
-        if !crate::advertising::domain::measure(content, channel.as_str()).valid {
-            if !plan.targets.is_empty() {
-                result.push(plan);
-            }
+        if !valid_content {
+            result.extend(plans.into_iter().filter(|plan| !plan.targets.is_empty()));
             continue;
         }
-        for (position, target) in plan.targets.iter().enumerate() {
+        for (position, target) in targets.iter().enumerate() {
+            let plan = plans
+                .iter()
+                .find(|plan| {
+                    plan.targets
+                        .iter()
+                        .any(|candidate| candidate.id == target.id)
+                })
+                .ok_or(Error::Conflict)?;
             let count = if channel == Channel::Mobile
-                && c.device_dispatch_mode == Some(SelectionMode::All)
+                && plan.device_dispatch_mode == Some(SelectionMode::All)
             {
-                c.device_ids.len()
+                plan.device_ids.len()
             } else {
                 1
             };
             let mut individual = plan.clone();
             individual.targets = vec![target.clone()];
             sqlx::query("INSERT INTO receiving_dispatch_targets(id,decision_id,message_id,channel,target_id,target,plan,expected_count,not_before) VALUES($1,$2,$3,$4,$5,$6,$7,$8,clock_timestamp()+make_interval(secs=>$9))")
-                .bind(Uuid::now_v7()).bind(plan.id).bind(message).bind(channel.as_str()).bind(target.id).bind(json!(target)).bind(json!(individual)).bind(count as i32).bind((position*30) as f64).execute(&mut **tx).await?;
+                .bind(Uuid::now_v7()).bind(decision_id).bind(message).bind(channel.as_str()).bind(target.id).bind(json!(target)).bind(json!(individual)).bind(count as i32).bind((position*30) as f64).execute(&mut **tx).await?;
         }
-        if !plan.targets.is_empty() {
-            let target_next = if c.target_selection_mode == SelectionMode::RoundRobin {
-                successor(&c.target_ids, plan.targets[0].id)
-            } else {
-                None
-            };
+        if let Some(first) = targets.first() {
+            let target_next = (c.target_selection_mode == SelectionMode::RoundRobin
+                && (first.resource_available || channel == Channel::Wecom))
+                .then(|| successor(&c.target_ids, first.id))
+                .flatten();
             let device_next = if channel == Channel::Mobile
                 && c.device_dispatch_mode == Some(SelectionMode::RoundRobin)
-                && plan.targets.iter().any(|t| t.resource_available)
+                && targets.iter().any(|t| t.resource_available)
             {
                 devices.first().and_then(|id| successor(&c.device_ids, *id))
             } else {
                 None
             };
-            sqlx::query("UPDATE channel_receiving_configurations SET next_target_id=coalesce($2,next_target_id),next_device_id=coalesce($3,next_device_id) WHERE id=$1")
-                .bind(c.id).bind(target_next).bind(device_next).execute(&mut **tx).await?;
-            result.push(plan);
+            sqlx::query("UPDATE channel_receiving_configurations SET next_target_id=coalesce($2,next_target_id),next_device_id=coalesce($3,next_device_id),configuration=CASE WHEN $4::jsonb='{}'::jsonb THEN configuration ELSE jsonb_set(configuration,'{client_device_cursors}',$4) END WHERE id=$1")
+                .bind(c.id).bind(target_next).bind(device_next).bind(json!(cursors)).execute(&mut **tx).await?;
+            result.extend(plans);
         }
     }
     Ok(result)

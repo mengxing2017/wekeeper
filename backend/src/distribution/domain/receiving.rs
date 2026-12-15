@@ -59,7 +59,20 @@ pub fn reconcile_cursor(old: &[Uuid], new: &[Uuid], next: Option<Uuid>) -> Optio
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct MobileReceivingRule {
+    pub client_kind: super::shared_mobile::MobileClient,
+    pub target_ids: Vec<Uuid>,
+    pub device_ids: Vec<Uuid>,
+    pub device_dispatch_mode: SelectionMode,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ConfigurationInput {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub client_rules: Vec<MobileReceivingRule>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_kind: Option<super::shared_mobile::MobileClient>,
     pub name: String,
@@ -72,21 +85,59 @@ pub struct ConfigurationInput {
     pub device_dispatch_mode: Option<SelectionMode>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResourceSelection {
+    pub target_ids: Vec<Uuid>,
+    pub device_ids: Vec<Uuid>,
+}
+
 impl ConfigurationInput {
     pub fn validate(&mut self, channel: Channel) -> Result<()> {
         self.name = text(&self.name, 1, 120)?;
+        let grouped = !self.client_rules.is_empty();
         require(
-            (channel == Channel::Mobile) == self.client_kind.is_some(),
+            match channel {
+                Channel::Mobile => grouped != self.client_kind.is_some(),
+                Channel::Wecom => !grouped && self.client_kind.is_none(),
+            },
             "receiving_client_required",
         )?;
         require(
             match channel {
-                Channel::Mobile => self.device_dispatch_mode.is_some(),
+                Channel::Mobile => grouped != self.device_dispatch_mode.is_some(),
                 Channel::Wecom => self.device_dispatch_mode.is_none(),
             },
             "手机下发方式与通道不匹配",
         )?;
-        for ids in [&self.target_ids, &self.device_ids, &self.sender_ids] {
+        if grouped {
+            let kinds: HashSet<_> = self
+                .client_rules
+                .iter()
+                .map(|rule| rule.client_kind.as_str())
+                .collect();
+            let targets: Vec<_> = self
+                .client_rules
+                .iter()
+                .flat_map(|rule| &rule.target_ids)
+                .collect();
+            require(
+                self.device_ids.is_empty()
+                    && kinds.len() == self.client_rules.len()
+                    && targets.len() == self.target_ids.len()
+                    && targets.into_iter().collect::<HashSet<_>>()
+                        == self.target_ids.iter().collect(),
+                "invalid_mobile_receiving_rules",
+            )?;
+        }
+        for ids in [&self.target_ids, &self.device_ids, &self.sender_ids]
+            .into_iter()
+            .chain(
+                self.client_rules
+                    .iter()
+                    .flat_map(|rule| [&rule.target_ids, &rule.device_ids]),
+            )
+        {
             require(
                 ids.len() <= 1000
                     && ids.iter().all(|id| !id.is_nil())
@@ -107,6 +158,10 @@ impl ConfigurationInput {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Configuration {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub client_rules: Vec<MobileReceivingRule>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub client_device_cursors: std::collections::BTreeMap<String, Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_kind: Option<super::shared_mobile::MobileClient>,
     pub id: Uuid,

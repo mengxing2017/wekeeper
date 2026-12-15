@@ -1,7 +1,9 @@
 use crate::{
     bootstrap::Application,
     business::{Actor, Page, Result},
-    distribution::domain::receiving::{Channel, ConfigurationInput, TargetInput},
+    distribution::domain::receiving::{
+        Channel, ConfigurationInput, ResourceSelection, TargetInput,
+    },
     http::jsonapi::{ApiResponse, Input, resource, singleton},
 };
 use axum::{
@@ -41,7 +43,28 @@ async fn resources(
         "receiving-resources",
         unit,
         app.receiving_configurations()
-            .resources(&actor, channel, unit)
+            .resources(&actor, channel, unit, None)
+            .await?,
+    ))
+}
+
+async fn selected_resources(
+    State(app): State<Application>,
+    actor: Actor,
+    axum::Extension(channel): axum::Extension<Channel>,
+    Path(unit): Path<Uuid>,
+    input: Input,
+) -> Result<ApiResponse> {
+    Ok(singleton(
+        "receiving-resources",
+        unit,
+        app.receiving_configurations()
+            .resources(
+                &actor,
+                channel,
+                unit,
+                Some(input.decode::<ResourceSelection>("receiving-resources")?),
+            )
             .await?,
     ))
 }
@@ -164,7 +187,7 @@ pub fn router() -> Router<Application> {
                 )
                 .route(
                     &format!("/api/v1/{base}/business-units/{{unit}}/receiving-resources"),
-                    get(resources),
+                    get(resources).post(selected_resources),
                 )
                 .route(
                     &format!("/api/v1/{base}/business-units/{{unit}}/receiving-configurations"),

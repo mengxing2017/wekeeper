@@ -56,8 +56,17 @@ impl<S: Store> Service<S> {
         actor: &Actor,
         channel: Channel,
         unit: Uuid,
+        selection: Option<crate::distribution::domain::receiving::ResourceSelection>,
     ) -> Result<serde_json::Value> {
-        self.0.resources(actor, channel, unit).await
+        if let Some(selection) = &selection {
+            require(
+                channel == Channel::Mobile
+                    && selection.target_ids.len() <= 1000
+                    && selection.device_ids.len() <= 2000,
+                "接收资源查询范围无效",
+            )?;
+        }
+        self.0.resources(actor, channel, unit, selection).await
     }
     pub async fn save(
         &self,

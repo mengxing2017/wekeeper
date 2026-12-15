@@ -1,7 +1,7 @@
 use crate::{
     business::{Actor, Page, Result},
     distribution::domain::receiving::{
-        Channel, Configuration, ConfigurationInput, TargetInput, TargetResult,
+        Channel, Configuration, ConfigurationInput, ResourceSelection, TargetInput, TargetResult,
     },
 };
 use uuid::Uuid;
@@ -32,6 +32,7 @@ pub trait Store: Clone + Send + Sync + 'static {
         actor: &Actor,
         channel: Channel,
         unit: Uuid,
+        selection: Option<ResourceSelection>,
     ) -> impl std::future::Future<Output = Result<serde_json::Value>> + Send;
     fn save(
         &self,
