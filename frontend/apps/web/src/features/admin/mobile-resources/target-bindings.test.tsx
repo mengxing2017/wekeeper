@@ -14,11 +14,12 @@ vi.mock('../../operations/mobile-execution/api', async () => import('./api'))
 
 const target: MobileTarget = { id: 'target-a', client_kind: 'wechat', search_text: '同名群', remark: '', enabled: true, metadata_revision: 1, locator_revision: 1, archived_at: null }
 const binding: TargetBinding = { id: 'binding-a', device_id: 'phone-a', target_id: target.id, device_name: '候选手机A', search_text: target.search_text, client_kind: 'wechat', enabled: true, revision: 7, locator_revision: 1, used_calls: 12, max_calls: 100, valid_until: null }
+const phone = { id: 'phone-a', name: '候选手机A', enabled: true, last_seen_at: null }
 
 beforeEach(() => {
   vi.mocked(api.targets).mockResolvedValue({ items: [target] })
   vi.mocked(api.target).mockResolvedValue(target)
-  vi.mocked(api.platformDevices).mockResolvedValue({ items: [{ id: 'phone-a', name: '候选手机A', enabled: true, last_seen_at: null }], page: { number: 1, size: 30, has_more: true } })
+  vi.mocked(api.platformDevices).mockResolvedValue({ items: [phone] })
   vi.mocked(api.platformBindings).mockResolvedValue({ items: [binding], page: { number: 1, size: 30, has_more: true } })
   vi.mocked(api.updateBinding).mockResolvedValue(binding)
   vi.mocked(api.bind).mockResolvedValue({ id: 'batch', target_id: target.id, bindings: [binding] })
@@ -76,21 +77,41 @@ it('retains a conflicting draft without retrying or adopting a new revision sile
   expect(api.updateBinding).toHaveBeenCalledTimes(1)
 })
 
-it('creates a relation with paginated cross-page device selection and no hidden constraint writes', async () => {
-  vi.mocked(api.platformDevices).mockImplementation(async page => page === 2
-    ? { items: [{ id: 'phone-b', name: '候选手机B', enabled: true, last_seen_at: null }] }
-    : { items: [{ id: 'phone-a', name: '候选手机A', enabled: true, last_seen_at: null }], page: { number: 1, size: 30, has_more: true } })
+it('loads more phones on scroll, retries a failed batch and retains selections across searches', async () => {
+  const second = { ...phone, id: 'phone-b', name: '候选手机B' }
+  let nextAttempts = 0
+  vi.mocked(api.platformDevices).mockImplementation(async (page, keyword) => {
+    if (keyword === '其他') return { items: [] }
+    if (keyword === '手机B' || page === 2) {
+      if (page === 2 && nextAttempts++ === 0) throw new Error('续载失败')
+      return { items: [second] }
+    }
+    return { items: [phone, ...Array.from({ length: 4 }, (_, index) => ({ ...phone, id: `extra-${index}`, name: `值班手机 ${index}` }))], page: { number: 1, size: 30, has_more: true } }
+  })
   mount('/admin?view=mobile-target-bindings&target_id=target-a')
   fireEvent.click(await screen.findByRole('button', { name: '新增候选绑定' }))
-  const modal = await screen.findByRole('dialog')
-  expect(within(modal).queryByLabelText('绑定累计调用上限')).toBeNull()
-  fireEvent.mouseDown(within(modal).getByLabelText('选择候选手机'))
-  fireEvent.click(await screen.findByText('候选手机A · phone-a', { selector: '.ant-select-item-option-content' }))
-  fireEvent.click(within(modal).getByRole('button', { name: '下一页候选手机选项' }))
-  await waitFor(() => expect(api.platformDevices).toHaveBeenCalledWith(2))
-  fireEvent.mouseDown(within(modal).getByLabelText('选择候选手机'))
-  fireEvent.click(await screen.findByText('候选手机B · phone-b', { selector: '.ant-select-item-option-content' }))
-  fireEvent.click(within(modal).getByRole('button', { name: '建立绑定' }))
+  const drawer = await screen.findByRole('dialog', { name: '新增候选绑定' })
+  const draft = within(drawer)
+  expect(draft.queryByLabelText('绑定累计调用上限')).toBeNull()
+  expect(draft.queryByRole('button', { name: /上一页|下一页/ })).toBeNull()
+  fireEvent.click(await draft.findByRole('checkbox', { name: /候选手机A/ }))
+  fireEvent.scroll(draft.getByRole('group', { name: '候选手机' }))
+  expect(await draft.findByText('续载失败')).toBeTruthy()
+  expect(draft.getByRole('checkbox', { name: /候选手机A/ })).toHaveProperty('checked', true)
+  expect(nextAttempts).toBe(1)
+  fireEvent.click(draft.getByRole('button', { name: '重试候选手机' }))
+  expect(await draft.findByRole('checkbox', { name: /候选手机B/ })).toBeTruthy()
+  expect(nextAttempts).toBe(2)
+  const search = draft.getByRole('textbox', { name: '搜索候选手机' })
+  fireEvent.change(search, { target: { value: ' 手机B ' } })
+  await waitFor(() => expect(api.platformDevices).toHaveBeenCalledWith(1, '手机B'))
+  fireEvent.click(await draft.findByRole('checkbox', { name: /候选手机B/ }))
+  fireEvent.change(search, { target: { value: '其他' } })
+  expect(await draft.findByText('没有匹配的候选手机')).toBeTruthy()
+  expect(draft.getByText('已选：候选手机A · phone-a、候选手机B · phone-b')).toBeTruthy()
+  fireEvent.change(search, { target: { value: '' } })
+  expect(await draft.findByRole('checkbox', { name: /候选手机A/ })).toHaveProperty('checked', true)
+  fireEvent.click(draft.getByRole('button', { name: '建立绑定' }))
   await waitFor(() => expect(api.bind).toHaveBeenCalledWith({ target_id: 'target-a', device_ids: ['phone-a', 'phone-b'] }, expect.any(String)))
   expect(api.updateBinding).not.toHaveBeenCalled()
 })
@@ -135,8 +156,7 @@ it('retries creation with the same key and explicitly edits disabled returned re
   fireEvent.click(await screen.findByRole('button', { name: '新增候选绑定' }))
   const modal = await screen.findByRole('dialog')
   expect(within(modal).getByText(/新增不会启用已有停用关系/)).toBeTruthy()
-  fireEvent.mouseDown(within(modal).getByLabelText('选择候选手机'))
-  fireEvent.click(await screen.findByText('候选手机A · phone-a', { selector: '.ant-select-item-option-content' }))
+  fireEvent.click(await within(modal).findByRole('checkbox', { name: /候选手机A/ }))
   fireEvent.click(within(modal).getByRole('button', { name: '建立绑定' }))
   await within(modal).findByText('响应不明')
   fireEvent.click(within(modal).getByRole('button', { name: '建立绑定' }))
@@ -155,16 +175,47 @@ it('retries creation with the same key and explicitly edits disabled returned re
   await waitFor(() => expect(api.updateBinding).toHaveBeenCalledWith('binding-a', { expected_revision: 7, enabled: true, max_calls: 100, valid_until: null }, expect.any(String)))
 })
 
-it('identifies same-name targets by client type and UUID and keeps disabled phones unavailable for new bindings', async () => {
-  vi.mocked(api.targets).mockResolvedValue({ items: [target, { ...target, id: 'target-b' }] })
+it('searches targets in one field, skips a sparse first batch and requires an eligible target', async () => {
+  vi.mocked(api.target).mockResolvedValue({ ...target, enabled: false })
+  const second = { ...target, id: 'target-b' }
+  vi.mocked(api.targets).mockImplementation(async (page, keyword) => {
+    if (keyword !== '同名') return { items: [] }
+    if (page === 1) return { items: [{ ...target, enabled: false }], page: { number: 1, size: 30, has_more: true } }
+    return { items: [second, second, { ...second, id: 'target-c', client_kind: 'wecom' }] }
+  })
   vi.mocked(api.platformDevices).mockResolvedValue({ items: [{ id: 'phone-off', name: '停用手机', enabled: false, last_seen_at: null }] })
   mount('/admin?view=mobile-target-bindings&target_id=target-a')
   fireEvent.click(await screen.findByRole('button', { name: '新增候选绑定' }))
-  const modal = await screen.findByRole('dialog')
-  fireEvent.mouseDown(within(modal).getByLabelText('选择目标群'))
-  expect(await screen.findByText('同名群 · 个人微信 · target-b', { selector: '.ant-select-item-option-content' })).toBeTruthy()
-  fireEvent.mouseDown(within(modal).getByLabelText('选择候选手机'))
-  expect(await screen.findByText('停用手机 · phone-off（已停用）', { selector: '.ant-select-item-option-content' })).toBeTruthy()
-  expect(within(modal).getByRole('button', { name: '建立绑定' })).toHaveProperty('disabled', true)
+  const drawer = within(await screen.findByRole('dialog', { name: '新增候选绑定' }))
+  expect(await drawer.findByText('关联目标群已停用或归档，请选择其他目标群。')).toBeTruthy()
+  const group = drawer.getByRole('combobox', { name: '目标群' })
+  fireEvent.mouseDown(group)
+  fireEvent.change(group, { target: { value: ' 同名 ' } })
+  await waitFor(() => expect(api.targets).toHaveBeenCalledWith(2, '同名'))
+  const option = await screen.findByRole('option', { name: '同名群 · 个人微信 · target-b' })
+  expect(screen.getByRole('option', { name: '同名群 · 企业微信 · target-c' })).toBeTruthy()
+  expect(screen.queryByRole('option', { name: /target-a/ })).toBeNull()
+  fireEvent.click(option)
+  expect(await drawer.findByText('同名群 · 个人微信 · target-b')).toBeTruthy()
+  expect(await drawer.findByRole('checkbox', { name: /停用手机 · phone-off/ })).toHaveProperty('disabled', true)
+  expect(drawer.getByRole('button', { name: '建立绑定' })).toHaveProperty('disabled', true)
   expect(api.bind).not.toHaveBeenCalled()
+})
+
+it('confirms discarding a draft, restores entry focus and reopens with its initial target', async () => {
+  mount('/admin?view=mobile-target-bindings&target_id=target-a&page=2')
+  const trigger = await screen.findByRole('button', { name: '新增候选绑定' })
+  fireEvent.click(trigger)
+  const draft = within(await screen.findByRole('dialog', { name: '新增候选绑定' }))
+  fireEvent.click(await draft.findByRole('checkbox', { name: /候选手机A/ }))
+  fireEvent.click(draft.getByRole('button', { name: /^取\s*消$/ }))
+  const confirmation = (await screen.findByText('放弃未保存的候选绑定？')).closest<HTMLElement>('[role="dialog"]')!
+  fireEvent.click(within(confirmation).getByRole('button', { name: /^放\s*弃$/ }))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '新增候选绑定' })).toBeNull())
+  await waitFor(() => expect(document.activeElement).toBe(trigger))
+  expect(screen.getByLabelText('当前地址').textContent).toContain('page=2')
+  fireEvent.click(trigger)
+  const reopened = within(await screen.findByRole('dialog', { name: '新增候选绑定' }))
+  expect(await reopened.findByTitle('同名群 · 个人微信 · target-a')).toBeTruthy()
+  expect(await reopened.findByRole('checkbox', { name: /候选手机A/ })).toHaveProperty('checked', false)
 })
