@@ -1787,6 +1787,63 @@ async fn singleton_busy_queue_preserves_rounds_and_executes_as_soon_as_capacity_
             pool_confirm_keyed(&fixture, vec![fixture.targets[0]], "capacity-second").await;
         pool_assert_capacity_wait(&fixture, &first, fixture.device, 0).await;
         pool_assert_capacity_wait(&fixture, &second, fixture.device, 0).await;
+        let queue = fixture
+            .repo()
+            .device_queue(&fixture.actor, Default::default())
+            .await
+            .unwrap();
+        assert_eq!(queue["waiting_targets"], 2);
+        assert_eq!(queue["occupied_devices"], 1);
+        assert_eq!(
+            queue["summary"],
+            json!({"in_progress":1,"capacity_waiting":2,"business_waiting":0})
+        );
+        assert_eq!(
+            queue["devices"][0]["occupancy"]["execution_id"],
+            owner_grant["execution_id"]
+        );
+        assert_eq!(
+            queue["devices"][0]["waiting"][0]["item_id"],
+            first["items"][0]["id"]
+        );
+        assert_eq!(queue["devices"][0]["waiting"][0]["completed_rounds"], 0);
+        assert_eq!(queue["devices"][0]["occupancy"]["task_id"], owner["id"]);
+        assert_eq!(
+            queue["devices"][0]["occupancy"]["authorization_kind"],
+            "manual"
+        );
+        let automatic = fixture.repo().device_queue(&fixture.actor,
+            wekeeper_api::distribution::domain::shared_mobile::dispatch_records::DeviceQueueQuery {
+                source_kind: Some("source_route".into()), ..Default::default()
+            }).await.unwrap();
+        assert_eq!(
+            automatic["summary"],
+            json!({"in_progress":0,"capacity_waiting":0,"business_waiting":0})
+        );
+        assert_eq!(
+            automatic["devices"][0]["occupancy"]["matches_filter"],
+            false
+        );
+        assert_eq!(automatic["occupied_devices"], 1);
+        let all_waiting = fixture
+            .repo()
+            .device_queue(
+                &fixture.actor,
+                wekeeper_api::distribution::domain::shared_mobile::dispatch_records::DeviceQueueQuery {
+                    all_waiting: Some(true),
+                    device_search: Some(fixture.device.to_string()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(all_waiting["device_count"], 1);
+        assert_eq!(all_waiting["waiting"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            all_waiting["waiting"][0]["item_id"],
+            first["items"][0]["id"]
+        );
+        assert_eq!(all_waiting["waiting"][0]["completed_rounds"], 0);
         let initial_attempt = pool_current(&first["items"][0])["id"].clone();
         let counts = pool_capacity_counts(&fixture).await;
         for _ in 0..wait_cycles {
@@ -1807,11 +1864,16 @@ async fn singleton_busy_queue_preserves_rounds_and_executes_as_soon_as_capacity_
                 owner_grant["attempt_id"]
             );
         }
+        sqlx::query("UPDATE mobile_v9_dispatch_state SET next_retry_at=clock_timestamp()+interval '2 minutes' WHERE reason='device_capacity_wait'")
+            .execute(&fixture.pool).await.unwrap();
         fixture
             .repo()
             .complete_execution(completion(&owner_grant, "observed_sent"))
             .await
             .unwrap();
+        let due: i64 = sqlx::query_scalar("SELECT count(*) FROM mobile_v9_dispatch_state WHERE reason='device_capacity_wait' AND next_retry_at<=clock_timestamp()")
+            .fetch_one(&fixture.pool).await.unwrap();
+        assert_eq!(due, 2);
         pool_capacity_due(&fixture).await;
         pool_tick(&fixture).await;
         let detail = pool_detail(&fixture, &first).await;
