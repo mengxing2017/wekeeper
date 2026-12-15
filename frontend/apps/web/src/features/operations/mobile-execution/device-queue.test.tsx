@@ -1,0 +1,76 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
+import { dispatchRecords } from './api'
+import { MobileDeviceQueue } from './device-queue'
+import { receivingUnits } from '../receiving-configurations/api'
+
+vi.mock('./api', () => ({ dispatchRecords: { deviceQueue: vi.fn() } }))
+vi.mock('../receiving-configurations/api', () => ({ receivingUnits: vi.fn().mockResolvedValue([]) }))
+afterEach(cleanup)
+
+it('keeps real phone occupancy visible and opens the deduplicated waiting target', async () => {
+  const time = '2026-12-15T00:00:00Z'
+  const queue = {
+    observed_at: time,
+    has_more: false,
+    waiting_targets: 1,
+    device_count: 1,
+    occupied_devices: 1,
+    offline_devices: 0,
+    waiting: [],
+    summary: { in_progress: 0, capacity_waiting: 1, business_waiting: 0 },
+    devices: [{
+      id: 'phone', name: '手机 A', presence: 'online', waiting_count: 1,
+      occupancy: {
+        execution_id: 'execution', item_id: 'other-item', task_id: 'other-task', attempt_id: 'other-attempt',
+        target_name: '当前占用群', business_unit_id: 'other-unit', business_unit_name: '乙单位', client_kind: 'wecom' as const,
+        authorization_kind: 'manual' as const, intake_id: null, configuration_id: null, assigned_at: time, execute_before: time,
+        receipt_deadline_at: time, result_deadline_at: time, accepted_at: time, state: 'active', kind: 'send', matches_filter: false,
+      },
+      waiting: [{
+        item_id: 'item', task_id: 'task', attempt_id: 'attempt', accepted_at: time, position: 0,
+        business_unit_id: 'unit', business_unit_name: '甲单位', client_kind: 'wechat' as const, target_name: '接收群甲',
+        authorization_kind: 'source_route' as const, reason: 'device_capacity_wait', evaluated_at: time,
+        next_retry_at: time, completed_rounds: 0, candidate_ids: ['phone'], intake_id: 'intake', configuration_id: 'config',
+      }],
+    }],
+  }
+  vi.mocked(dispatchRecords.deviceQueue).mockImplementation(async filter => ({ ...queue, waiting: filter?.all_waiting ? queue.devices[0].waiting : [] }))
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={['/admin?device_id=phone']}>
+    <MobileDeviceQueue />
+  </MemoryRouter></QueryClientProvider>)
+  expect(await screen.findByRole('button', { name: /手机 A/ })).toBeTruthy()
+  expect(dispatchRecords.deviceQueue).toHaveBeenCalledWith({ device_id: 'phone', item_id: undefined })
+  const summary = screen.getByRole('region', { name: '筛选结果概览' })
+  expect(within(summary).getByText('筛选后的等待目标')).toBeTruthy()
+  expect(within(summary).getByText('当前占用手机')).toBeTruthy()
+  const devices = screen.getByRole('region', { name: '设备队列列表' })
+  expect(within(devices).getByText('当前占用群')).toBeTruthy()
+  fireEvent.click(within(devices).getByRole('button', { name: '全部目标' }))
+  const target = await within(devices).findByRole('row', { name: /接收群甲/ })
+  expect(dispatchRecords.deviceQueue).toHaveBeenCalledWith(expect.objectContaining({ all_waiting: true, waiting_page: 1 }))
+  fireEvent.click(within(target).getByRole('button', { name: '查看投递详情' }))
+  expect(await screen.findByText('投递详情')).toBeTruthy()
+  expect(screen.getByText('计划重评')).toBeTruthy()
+  expect(screen.getByText('0 次')).toBeTruthy()
+  expect(screen.getByRole('link', { name: '自动下发记录' }).getAttribute('href')).toBe('/admin?view=mobile-dispatch-records&intake=intake')
+})
+
+it('shows and searches the full business unit name in the queue filter', async () => {
+  const name = '综合教育服务与协同调度管理平台 / 城东教育集团第一实验学校综合教学分校'
+  vi.mocked(receivingUnits).mockResolvedValueOnce([{ id: 'long-unit', name }, { id: 'other-unit', name: '其他学校' }])
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter>
+    <MobileDeviceQueue />
+  </MemoryRouter></QueryClientProvider>)
+
+  const filter = screen.getByRole('combobox', { name: '业务单位' })
+  fireEvent.mouseDown(filter)
+  expect(await screen.findByRole('option', { name })).toBeTruthy()
+  fireEvent.change(filter, { target: { value: '综合教学分校' } })
+  expect(screen.queryByRole('option', { name: '其他学校' })).toBeNull()
+  fireEvent.click(screen.getByRole('option', { name }))
+  expect(within(screen.getByRole('region', { name: '手机设备队列' })).getByTitle(name).textContent).toBe(name)
+  await waitFor(() => expect(dispatchRecords.deviceQueue).toHaveBeenCalledWith(expect.objectContaining({ business_unit_id: 'long-unit' })))
+})
