@@ -1,4 +1,33 @@
 import type { Client } from "../../../http/client";
+import type { MobileClient } from '../client-kind';
+
+export interface DeviceQueueQuery {
+  device_search?: string; all_waiting?: boolean;
+  device_id?: string; business_unit_id?: string; client_kind?: MobileClient; source_kind?: 'manual' | 'source_route'; reason?: string; page?: number; item_id?: string; waiting_page?: number;
+}
+export interface DeviceQueueDelivery {
+  item_id: string | null; task_id: string | null; attempt_id: string | null;
+  business_unit_id: string | null; business_unit_name: string | null;
+  client_kind: MobileClient | null; target_name: string | null; authorization_kind: 'manual' | 'source_route' | null;
+  intake_id: string | null; configuration_id: string | null;
+}
+export interface DeviceQueueTarget extends DeviceQueueDelivery {
+  item_id:string; task_id:string; attempt_id:string; accepted_at:string; position:number;
+  business_unit_id:string|null; business_unit_name:string|null; client_kind:MobileClient; target_name:string; authorization_kind:'manual'|'source_route';
+  reason:string; evaluated_at:string; next_retry_at:string|null; completed_rounds:number;
+  candidate_ids:string[]; intake_id:string|null; configuration_id:string|null;
+}
+export interface DeviceQueueOccupancy extends DeviceQueueDelivery {
+  execution_id:string; attempt_id:string|null; assigned_at:string; execute_before:string;
+  receipt_deadline_at:string; result_deadline_at:string; accepted_at:string|null; state:string; kind:string;
+  matches_filter: boolean;
+}
+export interface DeviceQueueSnapshot {
+  device_count: number; occupied_devices: number; offline_devices: number; waiting: DeviceQueueTarget[];
+  observed_at:string; has_more:boolean; waiting_targets:number;
+  summary: { in_progress: number; capacity_waiting: number; business_waiting: number };
+  devices:{id:string; name:string; presence:string; occupancy:DeviceQueueOccupancy|null; waiting_count:number; waiting:DeviceQueueTarget[]}[];
+}
 export interface DispatchQuery {
   cursor?: string;
   page_size?: number;
@@ -142,7 +171,7 @@ const root = "/api/v2/admin/mobile-dispatch";
 export function createDispatchRecordsClient({
   requestResource,
 }: Pick<Client, "requestResource">) {
-  const query = (q: DispatchQuery) =>
+  const query = (q: DispatchQuery | DeviceQueueQuery) =>
     Object.entries(q)
       .filter(([, v]) => v !== undefined && v !== "")
       .map(
@@ -152,6 +181,7 @@ export function createDispatchRecordsClient({
   const list = <T>(path: string, q: DispatchQuery = {}) =>
     requestResource<DispatchPage<T>>(`${root}/${path}?${query(q)}`);
   return {
+    deviceQueue: (q: DeviceQueueQuery = {}) => requestResource<DeviceQueueSnapshot>(`${root}/device-queue?${query(q)}`),
     list: (q: DispatchQuery = {}) => list<DispatchIntake>("intakes", q),
     detail: (id: string) =>
       requestResource<DispatchIntake>(
