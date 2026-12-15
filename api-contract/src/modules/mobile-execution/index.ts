@@ -42,7 +42,7 @@ export function createMobileExecutionClient({requestResource, requestCollection}
   }
   return  {
     target: (id: string) => requestResource<MobileTarget>(`${base()}/targets/${encodeURIComponent(id)}`),
-    platformDevices: (page?: number) => list<PlatformDevice>('/api/v1/platform/mobile-execution/devices', page),
+    platformDevices: (page?: number, search?: string) => list<PlatformDevice>('/api/v1/platform/mobile-execution/devices', page, search),
     targets: (page?: number, search?: string, deviceId?: string, clientKind?: MobileClient) => list<MobileTarget>(`${base()}/targets`, page, search, deviceId, clientKind),
     devices: (page?: number) => list<MobileDevice>(`${base()}/devices`, page),
     bindings: (page?: number, deviceId?: string) => list<TargetBinding>(`${base()}/target-bindings`, page, '', deviceId),
