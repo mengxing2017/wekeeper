@@ -1,5 +1,6 @@
 import {MobileDispatchRecords} from '../../operations/mobile-execution/dispatch-records'
 import {MobileDeliveryExchanges} from '../../operations/mobile-execution/delivery-exchanges'
+import {MobileDeviceQueue} from '../../operations/mobile-execution/device-queue'
 import {dispatchUrlKeys} from '../../operations/mobile-execution/dispatch-record-query'
 import {SourceAutomationTasks} from '../../operations/source-access/automation'
 import {ReceivingConfigurations} from '../../operations/receiving-configurations'
@@ -82,8 +83,8 @@ function Admin({ user, logout }: { user: User; logout: () => Promise<void> }) {
       if ([view, previous.get('view')].some(value => value === 'mobile-dispatch-records' || value === 'mobile-delivery-exchanges')) {
         for (const key of dispatchUrlKeys) next.delete(key)
       }
-      if ([view, previous.get('view')].some(value => ['mobile-targets', 'mobile-target-bindings', 'execution-devices'].includes(value ?? ''))) {
-        for (const key of ['target_id', 'device_id', 'client_kind', 'search', 'page']) next.delete(key)
+      if ([view, previous.get('view')].some(value => ['mobile-targets', 'mobile-target-bindings', 'execution-devices', 'mobile-device-queue'].includes(value ?? ''))) {
+        for (const key of ['target_id', 'item_id', 'device_id', 'client_kind', 'search', 'page']) next.delete(key)
       }
     }
     next.set('view', view)
@@ -103,6 +104,7 @@ function Admin({ user, logout }: { user: User; logout: () => Promise<void> }) {
       case 'statistics-overview': return <Suspense fallback={<p role="status">正在加载统计…</p>}><StatisticsOverview /></Suspense>
       case 'mobile-dispatch-records': return <MobileDispatchRecords />
       case 'mobile-delivery-exchanges': return <MobileDeliveryExchanges />
+      case 'mobile-device-queue': return <MobileDeviceQueue key={location.search} />
       case 'source-credentials': return <SourceAccess />
       case 'ad-materials': return <MaterialLibrary />
       case 'ad-placements': return <PlacementList />

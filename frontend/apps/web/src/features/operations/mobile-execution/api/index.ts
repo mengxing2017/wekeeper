@@ -8,6 +8,7 @@ export const api=createMobileExecutionClient(browserClient)
 export const sharedSend=createSharedSendV2Client(browserClient)
 
 export const dispatchRecords=createDispatchRecordsClient(browserClient)
+export type {DeviceQueueDelivery, DeviceQueueOccupancy, DeviceQueueQuery, DeviceQueueTarget} from '@wekeeper/api-contract/mobile-execution/dispatch-records'
 
 export type { PlatformDevice, MobileTarget, TargetInput, MobileDevice, PlatformTarget, SharedBindingInput, TargetBinding } from '@wekeeper/api-contract/mobile-execution'
 

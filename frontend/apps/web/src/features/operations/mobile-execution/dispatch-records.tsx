@@ -235,7 +235,7 @@ export function IntakeList({
     {
       title: '操作',
       render: (_: unknown, row: DispatchIntake) => (
-        <Button onClick={(event) => open(row.id, event.currentTarget)}>查看详情</Button>
+        <Space wrap><Button onClick={(event) => open(row.id, event.currentTarget)}>查看详情</Button>{row.item_id && <Button href={`/admin?view=mobile-device-queue&item_id=${encodeURIComponent(row.item_id)}`}>查看队列</Button>}</Space>
       ),
     },
   ]

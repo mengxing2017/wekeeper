@@ -176,6 +176,7 @@ export function ExecutionDevices({ selectedDeviceId, onSelectDevice, onViewBindi
               <Space wrap>
                 <Button href={onViewBindings ? undefined : `/admin?view=mobile-target-bindings&device_id=${encodeURIComponent(d.id)}`} onClick={() => onViewBindings?.(d.id)}>查看候选绑定</Button>
                 <Button href={`/admin?view=mobile-delivery-exchanges&device_id=${encodeURIComponent(d.id)}`}>查看执行包记录</Button>
+                <Button href={`/admin?view=mobile-device-queue&device_id=${encodeURIComponent(d.id)}`}>查看设备队列</Button>
                 <Button
                   disabled={actions.busy}
                   onClick={() =>

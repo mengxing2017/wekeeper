@@ -36,7 +36,7 @@ export const navigationDomains = [
 ] as const
 export type NavigationPage =
   | {kind: 'mobile-target-bindings'}
-  | {kind: 'statistics-overview' | 'mobile-dispatch-records' | 'mobile-delivery-exchanges' | 'groups' | 'broadcast-tasks' | 'execution-devices' | 'mobile-business-schemes' | 'mobile-manual-tasks' | 'mobile-manual-compose' | 'mobile-task-detail' | 'mobile-targets' | 'wecom-senders' | 'audit' | 'wecom-assets' | 'wecom-directory' | 'administrators' | 'source-credentials' | 'ad-materials' | 'ad-placements' | 'ad-material-detail' | 'keyword-rules' | 'source-automation-tasks'}
+  | {kind: 'statistics-overview' | 'mobile-dispatch-records' | 'mobile-device-queue' | 'mobile-delivery-exchanges' | 'groups' | 'broadcast-tasks' | 'execution-devices' | 'mobile-business-schemes' | 'mobile-manual-tasks' | 'mobile-manual-compose' | 'mobile-task-detail' | 'mobile-targets' | 'wecom-senders' | 'audit' | 'wecom-assets' | 'wecom-directory' | 'administrators' | 'source-credentials' | 'ad-materials' | 'ad-placements' | 'ad-material-detail' | 'keyword-rules' | 'source-automation-tasks'}
   | {kind: 'receiving-configurations'; channel: 'mobile' | 'wecom'}
   | {kind: 'source-routes'; mode: 'receipts' | 'configuration'}
 
@@ -54,6 +54,7 @@ export interface NavigationItem {
 export const navigation: NavigationItem[] = [
   {key:DEFAULT_ADMIN_VIEW,page:{kind:'statistics-overview'},label:'统计概览',description:'接收趋势、周期消息量、业务单位与各通道发送结果。',domain:'overview',topLevel:true,icon:<BarChartOutlined/>},
   {key:'mobile-dispatch-records',page:{kind:'mobile-dispatch-records'},label:'自动任务下发记录',description:'追踪自动来源的目标责任项、创建失败与执行结果。',domain:'mobile',icon:<HistoryOutlined/>},
+  {key:'mobile-device-queue',page:{kind:'mobile-device-queue'},label:'手机设备队列',description:'查看手机占用、等待目标和计划重评时间。',domain:'mobile',icon:<HistoryOutlined/>},
   {
     key: 'groups', page: {kind: 'groups'},
     icon: <TeamOutlined />,
