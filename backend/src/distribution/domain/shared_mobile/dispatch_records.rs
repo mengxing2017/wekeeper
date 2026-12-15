@@ -155,3 +155,17 @@ mod tests {
         assert_eq!(serde_json::to_value(e).unwrap(), v);
     }
 }
+#[derive(Debug, serde::Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceQueueQuery {
+    pub device_id: Option<uuid::Uuid>,
+    pub business_unit_id: Option<uuid::Uuid>,
+    pub client_kind: Option<super::MobileClient>,
+    pub source_kind: Option<String>,
+    pub reason: Option<String>,
+    pub item_id: Option<uuid::Uuid>,
+    pub page: Option<i64>,
+    pub waiting_page: Option<i64>,
+    pub device_search: Option<String>,
+    pub all_waiting: Option<bool>,
+}

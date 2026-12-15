@@ -1,5 +1,53 @@
 //! Phone-owned durable intake, diagnostic operations and append-only evidence.
 use super::*;
+
+impl Repository {
+    pub async fn device_queue(
+        &self,
+        actor: &Actor,
+        query: crate::distribution::domain::shared_mobile::dispatch_records::DeviceQueueQuery,
+    ) -> Result<Value> {
+        actor.platform()?;
+        let page = query.page.unwrap_or(1);
+        let waiting_page = query.waiting_page.unwrap_or(1);
+        crate::business::require(
+            (1..=100_000).contains(&page) && (1..=100_000).contains(&waiting_page),
+            "invalid_device_queue_page",
+        )?;
+        let mut tx = self.0.begin().await?;
+        let authorized: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM accounts WHERE id=$1 AND active AND platform_admin)",
+        )
+        .bind(actor.id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !authorized {
+            return Err(Error::Forbidden);
+        }
+        let result = sqlx::query_scalar(include_str!("device_queue.sql"))
+            .bind(query.device_id)
+            .bind(query.business_unit_id)
+            .bind(query.client_kind.map(|kind| kind.as_str()))
+            .bind(query.source_kind)
+            .bind(query.reason)
+            .bind(10_i64)
+            .bind((page - 1) * 10)
+            .bind(query.item_id)
+            .bind((waiting_page - 1) * 20)
+            .bind(
+                query
+                    .device_search
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|term| !term.is_empty()),
+            )
+            .bind(query.all_waiting.unwrap_or(false))
+            .fetch_one(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(result)
+    }
+}
 use crate::distribution::domain::{
     receiving::DeliveryPlan,
     shared_mobile::dispatch_records::{RecordQuery, reason_label},

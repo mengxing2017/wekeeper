@@ -15,10 +15,19 @@ pub(super) async fn pause_round(tx: &mut Tx<'_>, item: Uuid) -> Result<()> {
     Ok(())
 }
 
+async fn designated_result_pending(tx: &mut Tx<'_>, item: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mobile_dispatch_intakes i JOIN receiving_dispatch_deliveries d ON d.id=i.delivery_id WHERE i.item_id=$1 AND d.device_id IS NOT NULL) AND EXISTS(SELECT 1 FROM mobile_v9_attempts a JOIN mobile_execution_grants g ON g.attempt_id=a.id WHERE a.item_id=$1 AND a.state NOT IN ('verified_not_sent','failed_before_call','observed_sent','manually_confirmed_sent') AND (g.result_id IS NULL OR g.result_body->>'outcome'='unknown'))")
+        .bind(item).fetch_one(&mut **tx).await?)
+}
+
 async fn older_ready_target(tx: &mut Tx<'_>, row: &Value, device: Uuid) -> Result<bool> {
     let older: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(a)||jsonb_build_object('authorization_kind',t.authorization_kind,'candidates',sc.candidates,'target_id',i.target_id,'candidate_cursor',ds.candidate_cursor,'round_origin',ds.round_origin,'deferred_candidate_ids',ds.deferred_candidate_ids,'issued',EXISTS(SELECT 1 FROM mobile_execution_grants WHERE attempt_id=a.id),'plan_device_id',(SELECT device_id FROM mobile_v9_plans WHERE id=a.plan_id)) FROM mobile_v9_task_items i JOIN mobile_v9_tasks t ON t.id=i.task_id JOIN mobile_v9_attempts a ON a.item_id=i.id AND a.current JOIN mobile_v9_dispatch_state ds ON ds.item_id=i.id JOIN mobile_v9_dispatch_scopes sc ON sc.item_id=i.id WHERE (t.created_at,i.position,i.id)<(SELECT t.created_at,i.position,i.id FROM mobile_v9_task_items i JOIN mobile_v9_tasks t ON t.id=i.task_id WHERE i.id=$1) AND NOT t.stopped AND t.confirmed_until>clock_timestamp() AND t.next_eligible_at<=clock_timestamp() AND a.not_before<=clock_timestamp() AND ds.state NOT IN ('completed','stopped','confirmation_expired','dispatch_failed') AND (ds.next_retry_at<=clock_timestamp() OR ds.reason IN ('device_capacity_wait','fairness_queue_wait','quota_wait','business_scheme_wait','business_interval')) AND sc.candidates @> jsonb_build_array(jsonb_build_object('device_id',$2::text)) AND (NOT EXISTS(SELECT 1 FROM mobile_execution_grants WHERE attempt_id=a.id) OR ds.state='waiting_resources') AND NOT EXISTS(SELECT 1 FROM mobile_v9_attempts sent LEFT JOIN mobile_execution_grants g ON g.attempt_id=sent.id WHERE sent.item_id=i.id AND (sent.state IN ('observed_sent','manually_confirmed_sent') OR g.result_body->>'outcome'='observed_sent')) ORDER BY t.created_at,i.position,i.id")
         .bind(uid(row,"item_id")?).bind(device.to_string()).fetch_all(&mut **tx).await?;
     for pending in older {
+        let pending_item = uid(&pending, "item_id")?;
+        if designated_result_pending(tx, pending_item).await? {
+            continue;
+        }
         if pending["authorization_kind"] != "source_route" {
             match authorize(tx, uid(&pending, "confirmed_by")?, true).await {
                 Ok(()) => {}
@@ -26,7 +35,7 @@ async fn older_ready_target(tx: &mut Tx<'_>, row: &Value, device: Uuid) -> Resul
                 Err(error) => return Err(error),
             }
         }
-        if candidate_results::failures(tx, uid(&pending, "item_id")?)
+        if candidate_results::failures(tx, pending_item)
             .await?
             .contains_key(&device)
         {
@@ -72,7 +81,7 @@ async fn older_ready_target(tx: &mut Tx<'_>, row: &Value, device: Uuid) -> Resul
                     false,
                 )
                 .await?
-                && resource_budgets::check(tx, uid(snapshot, "binding_id")?).await?
+                && dispatch::ready(tx, snapshot, pending_item).await? == CandidateReadiness::Ready
             {
                 return Ok(true);
             }
@@ -126,8 +135,7 @@ pub(super) async fn reconcile(tx: &mut Tx<'_>, row: &Value, issued: bool) -> Res
     let origin = row["round_origin"].as_u64().ok_or(Error::Conflict)? as usize;
     let deferred: Vec<Uuid> = serde_json::from_value(row["deferred_candidate_ids"].clone())
         .map_err(|_| Error::Conflict)?;
-    let designated_unknown: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mobile_dispatch_intakes i JOIN receiving_dispatch_deliveries d ON d.id=i.delivery_id WHERE i.item_id=$1 AND d.device_id IS NOT NULL) AND EXISTS(SELECT 1 FROM mobile_v9_attempts a JOIN mobile_execution_grants g ON g.attempt_id=a.id WHERE a.item_id=$1 AND a.state NOT IN ('verified_not_sent','failed_before_call','observed_sent','manually_confirmed_sent') AND (g.result_id IS NULL OR g.result_body->>'outcome'='unknown'))")
-        .bind(item).fetch_one(&mut **tx).await?;
+    let designated_unknown = designated_result_pending(tx, item).await?;
     let mut pending_devices = Vec::new();
     let mut available = Vec::new();
     let mut capacity_wait = false;

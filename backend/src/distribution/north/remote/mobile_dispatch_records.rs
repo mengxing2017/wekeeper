@@ -3,11 +3,11 @@ use crate::{
     bootstrap::Application,
     business::{Actor, Result},
     distribution::{
-        domain::shared_mobile::dispatch_records::RecordQuery,
+        domain::shared_mobile::dispatch_records::{DeviceQueueQuery, RecordQuery},
         north::local::shared_send_v2::Service,
         south::adapter::postgres::shared_send_v2::Repository,
     },
-    http::jsonapi::{ApiResponse, resource},
+    http::jsonapi::{ApiResponse, resource, singleton},
 };
 use axum::{
     Router,
@@ -15,6 +15,19 @@ use axum::{
     routing::get,
 };
 use uuid::Uuid;
+async fn device_queue(
+    State(application): State<Application>,
+    actor: Actor,
+    Query(query): Query<DeviceQueueQuery>,
+) -> Result<ApiResponse> {
+    Ok(singleton(
+        "mobile-device-queue",
+        "device-queue",
+        Service(Repository(application.pool))
+            .device_queue(&actor, query)
+            .await?,
+    ))
+}
 async fn list(
     State(a): State<Application>,
     actor: Actor,
@@ -110,6 +123,10 @@ async fn exchange_checks(
 }
 pub fn router() -> Router<Application> {
     Router::new()
+        .route(
+            "/api/v2/admin/mobile-dispatch/device-queue",
+            get(device_queue),
+        )
         .route("/api/v2/admin/mobile-dispatch/intakes", get(list))
         .route("/api/v2/admin/mobile-dispatch/intakes/{id}", get(detail))
         .route(

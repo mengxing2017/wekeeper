@@ -9,6 +9,15 @@ use serde_json::Value;
 use uuid::Uuid;
 #[derive(Clone)]
 pub struct Service<R = Repository>(pub R);
+impl Service<Repository> {
+    pub async fn device_queue(
+        &self,
+        actor: &Actor,
+        query: crate::distribution::domain::shared_mobile::dispatch_records::DeviceQueueQuery,
+    ) -> Result<Value> {
+        self.0.device_queue(actor, query).await
+    }
+}
 impl<R: Store> Service<R> {
     pub fn delivery_notifications(&self) -> tokio::sync::broadcast::Receiver<Uuid> {
         Repository::subscribe_delivery_notifications()

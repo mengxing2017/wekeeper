@@ -10,11 +10,14 @@ impl Repository {
             let mut tx = self.0.begin().await?;
             guard(&mut tx).await?;
             execution::apply_results(&mut tx).await?;
-            sqlx::query("UPDATE mobile_execution_grants SET session_closed=true WHERE NOT session_closed AND execute_before<=clock_timestamp()").execute(&mut *tx).await?;
+            let released: Vec<Uuid> = sqlx::query_scalar("UPDATE mobile_execution_grants SET session_closed=true WHERE NOT session_closed AND execute_before<=clock_timestamp() RETURNING device_id").fetch_all(&mut *tx).await?;
+            for device in released {
+                wake_device_queue(&mut tx, device).await?;
+            }
             sqlx::query("UPDATE mobile_execution_grants SET state='superseded',session_closed=true WHERE kind='inspection' AND state='active' AND result_deadline_at<=clock_timestamp()").execute(&mut *tx).await?;
             tx.commit().await?;
         }
-        let ids:Vec<Uuid>=sqlx::query_scalar("SELECT item_id FROM mobile_v9_dispatch_state WHERE next_retry_at<=clock_timestamp() AND state NOT IN ('completed','stopped','confirmation_expired','dispatch_failed') ORDER BY next_retry_at,item_id LIMIT 100").fetch_all(&self.0).await?;
+        let ids:Vec<Uuid>=sqlx::query_scalar("WITH due AS (SELECT item_id,next_retry_at,reason IN ('device_capacity_wait','fairness_queue_wait') AS queued FROM mobile_v9_dispatch_state WHERE next_retry_at<=clock_timestamp() AND state NOT IN ('completed','stopped','confirmation_expired','dispatch_failed')), ordered AS (SELECT *,row_number() OVER (PARTITION BY queued ORDER BY next_retry_at,item_id) AS ordinal FROM due) SELECT item_id FROM ordered ORDER BY CASE WHEN ordinal<=50 THEN 0 ELSE 1 END,next_retry_at,item_id LIMIT 100").fetch_all(&self.0).await?;
         for id in ids {
             let mut tx = self.0.begin().await?;
             if !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_xact_lock(78234610243)")
@@ -54,6 +57,11 @@ impl Repository {
         }
         Ok(())
     }
+}
+pub(super) async fn wake_device_queue(tx: &mut Tx<'_>, device: Uuid) -> Result<()> {
+    sqlx::query("WITH waiting AS (SELECT ds.item_id FROM mobile_v9_dispatch_state ds JOIN mobile_v9_dispatch_scopes sc ON sc.item_id=ds.item_id WHERE ds.state='waiting_resources' AND ds.reason IN ('device_capacity_wait','fairness_queue_wait') AND ds.infrastructure_failures=0 AND sc.candidates @> jsonb_build_array(jsonb_build_object('device_id',$1::uuid)) FOR UPDATE OF ds SKIP LOCKED) UPDATE mobile_v9_dispatch_state ds SET next_retry_at=least(ds.next_retry_at,clock_timestamp()) FROM waiting WHERE ds.item_id=waiting.item_id")
+        .bind(device).execute(&mut **tx).await?;
+    Ok(())
 }
 pub(super) async fn status(tx: &mut Tx<'_>, item: Uuid, state: &str, reason: &str) -> Result<()> {
     sqlx::query("UPDATE mobile_v9_dispatch_state SET revision=revision+CASE WHEN (state,reason) IS DISTINCT FROM ($2,$3) THEN 1 ELSE 0 END,state=$2,reason=$3,infrastructure_failures=0,next_retry_at=CASE WHEN $2 IN ('completed','stopped','confirmation_expired','dispatch_failed') THEN NULL ELSE clock_timestamp()+interval '5 seconds' END,finished_at=CASE WHEN $2 IN ('completed','stopped','confirmation_expired','dispatch_failed') THEN coalesce(finished_at,clock_timestamp()) ELSE finished_at END,updated_at=clock_timestamp() WHERE item_id=$1").bind(item).bind(state).bind(reason).execute(&mut **tx).await?;
