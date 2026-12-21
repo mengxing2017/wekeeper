@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Card, Descriptions, Input, InputNumber, Modal, Select, Space, Steps, Table } from 'antd'
 import { api, sharedSend, type SharedDraft, type SharedPreview, type SharedTask, type MobileClient, mobileClientLabels } from './api'
 import { createIdempotencyKey } from '../../../shared/idempotency-key'
-import { PaginationControls } from '../../../shared/pagination-controls'
 import { TableText } from '../../../shared/table-text'
 import { taskError, candidateGroupName } from './task-model'
 import { previewSelections, previewResourcesChanged, previewHasNewCandidates, currentReadiness, readinessReason } from './shared-preview-model'
@@ -26,8 +25,8 @@ export function ManualCompose({admin, initialDraft, copyFrom, onComplete, backHr
   const units=useQuery({queryKey:['receiving-units'],queryFn:receivingUnits})
   const [editing,setEditing]=useState(restored?.editing??true)
   const [clientKind,setClientKind]=useState<MobileClient|undefined>(restored?.clientKind??initialDraft?.client_kind??copyFrom?.client_kind)
-  const [targetPage,setTargetPage]=useState(1)
   const [targetSearch,setTargetSearch]=useState('')
+  const [targetKeyword,setTargetKeyword]=useState('')
   const [targetNames,setTargetNames]=useState<Record<string,string>>(() => restored?.targetNames??Object.fromEntries(initialDraft?.targets.map(target=>[target.id,target.name])??copyFrom?.items?.map(item=>[item.target_id,item.attempts[0]?.plan.target_name??'目标群'])??[]))
   const [gap,setGap]=useState(restored?.gap??initialDraft?.between_targets_seconds??copyPlan?.between_targets_seconds??30)
   const [message, setMessage] = useState(restored?.message??initialDraft?.message??copyFrom?.authorization?.message??copyPlan?.message??'')
@@ -35,8 +34,16 @@ export function ManualCompose({admin, initialDraft, copyFrom, onComplete, backHr
   const [draft, setDraft] = useState<SharedDraft|undefined>(restored?.draft??initialDraft)
   const [preview, setPreview] = useState<SharedPreview|undefined>(restored?.preview)
   const overview = useQuery({ queryKey: ['mobile-execution', 'shared-tasks'], queryFn: () => sharedSend.overview(), refetchInterval: 20_000 })
-  const options = useQuery({ queryKey: ['mobile-execution', 'shared-targets',targetPage,targetSearch,clientKind], queryFn: () => api.targets(targetPage,targetSearch,undefined,clientKind),enabled:!!clientKind })
-  const targetOptions=(options.data?.items??[]).filter(target=>target.enabled&&!target.archived_at).map(target=>({value:target.id,label:`${mobileClientLabels[target.client_kind]} · ${target.search_text} · ${shortResourceId(target.id,(options.data?.items??[]).map(row=>row.id))}`}))
+  const searchCurrent=targetKeyword===targetSearch.trim()
+  useEffect(()=>{if(searchCurrent)return;const timer=setTimeout(()=>setTargetKeyword(targetSearch.trim()),250);return()=>clearTimeout(timer)},[searchCurrent,targetSearch])
+  const options = useInfiniteQuery({ queryKey: ['mobile-execution', 'shared-targets',targetKeyword,clientKind], queryFn: ({pageParam}) => api.targets(pageParam,targetKeyword,undefined,clientKind),initialPageParam:1,getNextPageParam:(last,_pages,page)=>last.page?.has_more?page+1:undefined,enabled:!!clientKind&&searchCurrent })
+  const targetItems=searchCurrent?[...new Map(options.data?.pages.flatMap(page=>page.items).map(target=>[target.id,target])).values()]:[]
+  const visibleTargets=targetItems.filter(target=>target.enabled&&!target.archived_at)
+  const canLoadMore=!!clientKind&&searchCurrent&&options.hasNextPage&&!options.isFetching&&!options.isError
+  const needsMore=canLoadMore&&visibleTargets.length<6
+  useEffect(()=>{if(needsMore)void options.fetchNextPage({cancelRefetch:false})},[needsMore,options.fetchNextPage])
+  const targetIds=[...new Set([...targetItems.map(target=>target.id),...targets])]
+  const targetOptions=visibleTargets.map(target=>({value:target.id,label:`${mobileClientLabels[target.client_kind]} · ${target.search_text} · ${shortResourceId(target.id,targetIds)}`}))
   const targetLabel=(id:string)=>targetOptions.find(option=>option.value===id)?.label??`${clientKind?mobileClientLabels[clientKind]:'群类型待核对'} · ${targetNames[id]??draft?.targets.find(target=>target.id===id)?.name??'目标信息待核对'} · ${shortResourceId(id,targets)}`
   const refresh = () => cache.invalidateQueries({ queryKey: ['mobile-execution'] })
   async function generatePreview(selections:Array<{target_id:string;device_id:string}>) {
@@ -50,7 +57,7 @@ export function ManualCompose({admin, initialDraft, copyFrom, onComplete, backHr
   const inspect = useMutation({ mutationFn: () => generatePreview([]), onSuccess:p=>{setPreview(p);setEditing(false);void refresh()} })
   const confirm = useMutation({ mutationFn: () => sharedSend.confirm(preview!, keyFor("confirm",preview!.id)), onError: error => { errorModal.error({ title: '确认发送失败', content: taskError(error), okText: '知道了' }) }, onSuccess: t => { void refresh(); onComplete?.(t) } })
   const reselect=useMutation({mutationFn:(selections:Array<{target_id:string;device_id:string}>)=>generatePreview(selections),onSuccess:setPreview})
-  const error = overview.error || options.error || inspect.error || confirm.error || reselect.error || units.error
+  const error = overview.error || inspect.error || confirm.error || reselect.error || units.error
   const dirty = !!draft && (clientKind!==draft.client_kind || businessUnit!==(draft.business_unit_id??'') || message.replace(/\r\n?/g, '\n') !== draft.message || targets.join() !== draft.target_ids.join() || gap!==draft.between_targets_seconds)
   const unsaved=Boolean((message||targets.length)&&(!draft||dirty))
   const heading=useRef<HTMLHeadingElement>(null)
@@ -80,11 +87,9 @@ export function ManualCompose({admin, initialDraft, copyFrom, onComplete, backHr
       {overview.isError&&<Alert type="warning" title="当前状态同步失败，预览快照不能作为实时状态" description={<Button onClick={()=>void overview.refetch()}>重试</Button>}/>}
       {error && <Alert type="error" title={taskError(error)} />}
       {editing && <div className="detail-grid"><fieldset className="form-grid" disabled={inspect.isPending || confirm.isPending || reselect.isPending} style={{border:0,padding:0,minWidth:0}}>
-      <label>群类型<Select aria-label="任务群类型" placeholder="选择企业微信或个人微信" value={clientKind} onChange={v=>{setClientKind(v);setTargets([]);setDraft(undefined);setPreview(undefined);setTargetPage(1)}} options={Object.entries(mobileClientLabels).map(([value,label])=>({value,label}))}/></label>
-      <label>搜索目标群<Input.Search aria-label="搜索手机目标群" placeholder="搜索群名称" onSearch={value=>{setTargetSearch(value);setTargetPage(1)}} /></label>
+      <label>群类型<Select aria-label="任务群类型" placeholder="选择企业微信或个人微信" value={clientKind} onChange={v=>{setClientKind(v);setTargets([]);setDraft(undefined);setPreview(undefined);setTargetSearch('');setTargetKeyword('')}} options={Object.entries(mobileClientLabels).map(([value,label])=>({value,label}))}/></label>
       <label>业务单位<Select aria-label="任务业务单位" value={businessUnit} onChange={v=>{setBusinessUnit(v);setPreview(undefined)}} options={[{value:'',label:'无业务单位（使用默认方案）'},...(units.data??[]).map(u=>({value:u.id,label:u.name}))]}/></label>
-      <label>目标群<Select labelInValue mode="multiple" aria-label="手机目标群" placeholder="选择手机目标群" value={targets.map(value=>({value,label:targetLabel(value)}))} onChange={values=>{setTargets(values.map(value=>value.value));setTargetNames(names=>({...names,...Object.fromEntries(values.map(value=>[value.value,options.data?.items.find(target=>target.id===value.value)?.search_text??names[value.value]??String(value.label)]))}))}} options={targetOptions} /></label>
-      <PaginationControls page={targetPage} more={options.data?.page?.has_more} change={setTargetPage} subject="可选手机目标群" />
+      <label>目标群<Select labelInValue mode="multiple" aria-label="手机目标群" disabled={!clientKind} placeholder={clientKind?'输入群名称搜索并选择':'请先选择群类型'} value={targets.map(value=>({value,label:targetLabel(value)}))} showSearch={{searchValue:targetSearch,onSearch:setTargetSearch,filterOption:false}} virtual={false} loading={!searchCurrent||options.isFetching||!!needsMore} notFoundContent={!searchCurrent||options.isFetching||needsMore?'正在读取目标群…':options.isError?'目标群读取失败':'没有匹配的可选目标群'} onPopupScroll={event=>{const el=event.currentTarget;if(el.scrollHeight-el.scrollTop-el.clientHeight<48&&canLoadMore)void options.fetchNextPage({cancelRefetch:false})}} onActive={items=>{if(items?.at(-1)?.value===visibleTargets.at(-1)?.id&&canLoadMore)void options.fetchNextPage({cancelRefetch:false})}} onChange={values=>{setTargets(values.map(value=>value.value));setTargetNames(names=>({...names,...Object.fromEntries(values.map(value=>[value.value,targetItems.find(target=>target.id===value.value)?.search_text??names[value.value]??String(value.label)]))}));setTargetSearch('')}} options={targetOptions} />{searchCurrent&&options.isError&&<span>目标群读取失败 <Button size="small" onClick={()=>void (options.isFetchNextPageError?options.fetchNextPage({cancelRefetch:false}):options.refetch())}>重试目标群</Button></span>}</label>
       <label>逐群间隔（秒）<InputNumber aria-label="逐群间隔秒数" value={gap} min={1} max={86400} precision={0} onChange={v=>setGap(v??30)}/></label>
       <p className="full-row">不同目标独立调度，遵守业务间隔；某手机离线或前群待核对不拖住无关目标。间隔由业务方案与此处设置共同约束。</p>
       <div className="page-actions full-row">{targets.map((id,index)=><span key={id}>{index+1}. {targetLabel(id)} <Button disabled={index===0} onClick={()=>setTargets(ids=>{const next=[...ids];[next[index-1],next[index]]=[next[index],next[index-1]];return next})}>前移</Button></span>)}</div>
