@@ -38,6 +38,28 @@ async function compose(admin = true) {
   fireEvent.change(screen.getByLabelText('发送文字'), { target: { value: message } })
   return client
 }
+it('目标群在多选框中远程搜索并保留已选项，自动跳过停用项所在页面', async () => {
+ const target=(id:string,name:string,enabled=true)=>({client_kind:'wecom' as const,id,search_text:name,remark:'',enabled,archived_at:null,metadata_revision:1,locator_revision:1})
+ vi.mocked(api.targets).mockImplementation(async (page,search)=>{
+  if(search==='家长') return {items:[target('second','家长群')]}
+  if(page===1) return {items:[target('disabled','停用群',false)],page:{has_more:true,number:1,size:1}}
+  return {items:[target('target','实际搜索文字')],page:{has_more:false,number:2,size:1}}
+ })
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}})
+ render(<QueryClientProvider client={client}><ManualCompose admin /></QueryClientProvider>)
+ fireEvent.mouseDown(screen.getByLabelText('任务群类型'))
+ fireEvent.click(await screen.findByText('企业微信'))
+ fireEvent.mouseDown(screen.getByLabelText('手机目标群'))
+ fireEvent.click(await screen.findByText('企业微信 · 实际搜索文字 · target'))
+ expect(api.targets).toHaveBeenCalledWith(2,'',undefined,'wecom')
+ expect(screen.queryByLabelText('搜索手机目标群')).toBeNull()
+ const input=screen.getByLabelText('手机目标群')
+ fireEvent.change(input,{target:{value:'家长'}})
+ fireEvent.click(await screen.findByText('企业微信 · 家长群 · second'))
+ expect(screen.getByText(/1\. 企业微信 · 实际搜索文字/)).toBeTruthy()
+ expect(screen.getByText(/2\. 企业微信 · 家长群/)).toBeTruthy()
+ expect(api.targets).toHaveBeenCalledWith(1,'家长',undefined,'wecom')
+})
 it('管理员可点击确认，预览检查问题由提交接口明确反馈', async () => {
   vi.mocked(sharedSend.confirm).mockRejectedValue(new Error('请选择已绑定手机'))
   await compose()
