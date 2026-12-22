@@ -105,7 +105,7 @@ export function MobileDeviceQueue() {
       <label>客户端<Select {...filterSelectProps} aria-label="客户端" placeholder="全部客户端" value={filter.client_kind} options={Object.entries(clientLabels).map(([value, label]) => ({ value, label }))} onChange={client_kind => update({ client_kind })} /></label>
       <label>任务来源<Select {...filterSelectProps} aria-label="任务来源" placeholder="全部来源" value={filter.source_kind} options={Object.entries(sourceLabels).map(([value, label]) => ({ value, label }))} onChange={source_kind => update({ source_kind })} /></label>
       <label>等待原因<Select {...filterSelectProps} aria-label="等待原因" placeholder="全部原因" value={filter.reason} options={Object.entries(waitStates).map(([value, state]) => ({ value, label: state.label }))} onChange={reason => update({ reason })} /></label>
-      <Button type="link" onClick={() => { setFilter({}); setWaitingPage(1) }}>清空筛选</Button>
+      <Button onClick={() => { setFilter({}); setWaitingPage(1) }}>清空筛选</Button>
     </div>
     {filter.item_id && <div><Button onClick={() => update({ item_id: undefined })}>清除目标定位</Button></div>}
     {query.error && <Alert type="error" title="队列读取失败" description={query.error.message} />}
