@@ -8,6 +8,8 @@ import {
   FileDoneOutlined,
   HistoryOutlined,
   KeyOutlined,
+  LinkOutlined,
+  OrderedListOutlined,
   ScheduleOutlined,
   StopOutlined,
   ThunderboltOutlined,
@@ -54,7 +56,7 @@ export interface NavigationItem {
 export const navigation: NavigationItem[] = [
   {key:DEFAULT_ADMIN_VIEW,page:{kind:'statistics-overview'},label:'统计概览',description:'接收趋势、周期消息量、业务单位与各通道发送结果。',domain:'overview',topLevel:true,icon:<BarChartOutlined/>},
   {key:'mobile-dispatch-records',page:{kind:'mobile-dispatch-records'},label:'自动任务下发记录',description:'追踪自动来源的目标责任项、创建失败与执行结果。',domain:'mobile',icon:<HistoryOutlined/>},
-  {key:'mobile-device-queue',page:{kind:'mobile-device-queue'},label:'手机设备队列',description:'查看手机占用、等待目标和计划重评时间。',domain:'mobile',icon:<HistoryOutlined/>},
+  {key:'mobile-device-queue',page:{kind:'mobile-device-queue'},label:'手机设备队列',description:'查看手机占用、等待目标和计划重评时间。',domain:'mobile',icon:<OrderedListOutlined/>},
   {
     key: 'groups', page: {kind: 'groups'},
     icon: <TeamOutlined />,
@@ -88,7 +90,7 @@ export const navigation: NavigationItem[] = [
   { key: 'mobile-manual-compose', page: {kind: 'mobile-manual-compose'}, icon: <SendOutlined />, label: '新建手动发送', description: '编辑手机群消息并预览确认。', domain: 'mobile', hidden:true },
   { key: 'mobile-task-detail', page: {kind: 'mobile-task-detail'}, icon: <HistoryOutlined />, label: '发送详情', description: '查看授权、逐群进度、执行尝试与诊断。', domain: 'mobile', hidden:true },
   { key: 'mobile-targets', page: {kind: 'mobile-targets'}, icon: <AimOutlined />, label: '手机目标群', description: '维护手机目标群的类型、名称、备注和启用状态。', domain: 'mobile' },
-  { key: 'mobile-target-bindings', page: {kind: 'mobile-target-bindings'}, icon: <AimOutlined />, label: '手机候选绑定', description: '维护手机与目标群的候选关系及真实关系约束。', domain: 'mobile' },
+  { key: 'mobile-target-bindings', page: {kind: 'mobile-target-bindings'}, icon: <LinkOutlined />, label: '手机候选绑定', description: '维护手机与目标群的候选关系及真实关系约束。', domain: 'mobile' },
   { key: 'mobile-receiving-configurations', page: {kind: 'receiving-configurations', channel: 'mobile'}, icon: <ControlOutlined />, label: '手机接收配置', description: '按业务单位维护接收群与候选手机。', domain: 'mobile' },
   { key: 'wecom-receiving-configurations', page: {kind: 'receiving-configurations', channel: 'wecom'}, icon: <WechatOutlined />, label: '企业微信接收配置', description: '按业务单位维护接收群与发送账号。', domain: 'wecom' },
   { key: 'wecom-senders', page: {kind: 'wecom-senders'}, icon: <UserOutlined />, label: '发送账号', description: '查看已核实的官方成员及发送资格，与手机账号无关。', domain: 'wecom' },

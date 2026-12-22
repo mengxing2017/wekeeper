@@ -143,9 +143,12 @@ a:focus-visible {
   background: transparent;
   border-inline-end: 0;
 }
+.app-navigation > .ant-menu > .ant-menu-item,
 .app-navigation > .ant-menu > .ant-menu-submenu > .ant-menu-submenu-title {
   font-size: 14px;
   font-weight: 700;
+}
+.app-navigation > .ant-menu > .ant-menu-submenu > .ant-menu-submenu-title {
   border-top: 1px solid #e8edf3;
   color: var(--color-text);
 }
