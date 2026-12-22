@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import StatisticsOverview from './index'
@@ -95,6 +95,94 @@ function show(entry = '/admin?view=statistics-overview') {
     </QueryClientProvider>,
   )
 }
+it('places the statistics explanation in the filter header without a timestamp row', async () => {
+  vi.mocked(messageStatistics.create).mockResolvedValue(fixture)
+  show()
+
+  const explanation = await screen.findByRole('button', { name: '统计口径说明' })
+  const header = screen.getByText('统计筛选').closest('.ant-card-head')
+  expect(header).not.toBeNull()
+  expect(within(header as HTMLElement).getByRole('button', { name: '统计口径说明' })).toBe(explanation)
+  expect(screen.queryByText(/^统计时间：/)).toBeNull()
+
+  fireEvent.click(explanation)
+  expect(await screen.findByText(/指标版本：message-statistics\/1/)).toBeTruthy()
+})
+
+it('shows the channel counting note only when opening the icon beside the sending metric', async () => {
+  vi.mocked(messageStatistics.create).mockResolvedValue(fixture)
+  show('/admin?view=statistics-sending')
+
+  const metric = await screen.findByRole('combobox', { name: '发送比较指标' })
+  const controls = metric.closest('.ant-space') as HTMLElement
+  const note = '同一来源消息可涉及多个发送途径，途径消息数不可直接相加'
+  expect(screen.queryByText(note)).toBeNull()
+
+  fireEvent.click(within(controls).getByRole('button', { name: '发送途径统计口径说明' }))
+  expect(await screen.findByText(note)).toBeTruthy()
+})
+
+it('shows the unit ranking note only when opening the icon beside the unit metric', async () => {
+  vi.mocked(messageStatistics.create).mockResolvedValue(fixture)
+  show('/admin?view=statistics-units')
+
+  const metric = await screen.findByRole('combobox', { name: '单位比较指标' })
+  const controls = metric.closest('.ant-space') as HTMLElement
+  const note = '按群目标结果排序，显示前 0 / 共 0 个业务单位。完整范围见下方数据表。'
+  expect(screen.queryByText(note)).toBeNull()
+
+  fireEvent.click(within(controls).getByRole('button', { name: '业务单位排序说明' }))
+  expect(await screen.findByText(note)).toBeTruthy()
+})
+
+it('puts the failure counting notes in the unknown results card header', async () => {
+  vi.mocked(messageStatistics.create).mockResolvedValue({
+    ...fixture,
+    summary: { ...fixture.summary, historical_risk: '3' },
+  })
+  show('/admin?view=statistics-failures')
+
+  const header = (await screen.findByText('未知结果')).closest('.ant-card-head') as HTMLElement
+  const history = '历史未知风险涉及 3 个目标，与当前结果桶有交集，不加入失败合计。'
+  const units = '未下发、最终失败和失败尝试是不同计数单位；超时或尚无反馈不等于确定未发送。'
+  expect(screen.queryByText(history)).toBeNull()
+  expect(screen.queryByText(units)).toBeNull()
+
+  fireEvent.click(within(header).getByRole('button', { name: '失败与核对统计口径说明' }))
+  expect(await screen.findByText(history)).toBeTruthy()
+  expect(screen.getByText(units)).toBeTruthy()
+})
+
+it.each([
+  ['未下发消息', 'message', 'not_dispatched', '2', '条'],
+  ['最终失败', 'target', 'failed', '3', '项'],
+  ['未知结果', 'target', 'unknown', '4', '项'],
+])('shows the %s count and opens its matching details', async (label, object, outcome, value, unit) => {
+  vi.mocked(messageStatistics.create).mockResolvedValue({
+    ...fixture,
+    summary: {
+      ...fixture.summary,
+      not_dispatched: '2',
+      targets: { ...zero, total: '7', failed: '3', unknown: '4' },
+    },
+  })
+  vi.mocked(messageStatistics.details).mockRejectedValue(new Error('明细已更新'))
+  show('/admin?view=statistics-failures')
+
+  const card = (await screen.findByText(label)).closest('.ant-card') as HTMLElement
+  expect(within(card).getByText(value)).toBeTruthy()
+  expect(within(card).getByText(unit)).toBeTruthy()
+  fireEvent.click(within(card).getByRole('button', { name: `查看${label}明细` }))
+  await waitFor(() =>
+    expect(messageStatistics.details).toHaveBeenCalledWith(
+      'snapshot',
+      expect.objectContaining({ object, outcome, page: 1 }),
+      expect.anything(),
+    ),
+  )
+  expect(await within(screen.getByRole('dialog')).findByRole('button', { name: '刷新' })).toBeTruthy()
+})
+
 it('keeps targets and independent phone responsibilities separate and drills into the same version', async () => {
   vi.mocked(messageStatistics.create).mockResolvedValue(fixture)
   vi.mocked(messageStatistics.details).mockResolvedValue({
@@ -102,7 +190,7 @@ it('keeps targets and independent phone responsibilities separate and drills int
     has_more: false,
     snapshot_id: 'snapshot',
   })
-  show()
+  show('/admin?view=statistics-sending')
   expect(await screen.findByText('应执行责任 3 项')).toBeTruthy()
   expect(screen.getByText('群目标 1 项；成功/全部目标 0%，成功/明确结果 —')).toBeTruthy()
   fireEvent.click(screen.getByText('处理中 3').closest('button')!)
@@ -117,12 +205,22 @@ it('keeps targets and independent phone responsibilities separate and drills int
     screen.getByText('与图表使用同一查询版本。原记录展示最新业务状态，可能较统计时间更新。'),
   ).toBeTruthy()
 })
+it('shows a compact overview and moves detailed analysis to its own view', async () => {
+  vi.mocked(messageStatistics.create).mockResolvedValue(fixture)
+  show()
+  expect(await screen.findByText('接收消息（条）')).toBeTruthy()
+  expect(screen.getByText('最终失败目标（项）')).toBeTruthy()
+  expect(screen.getByText('当前关注（不限所选日期）')).toBeTruthy()
+  expect(screen.queryByText('应执行责任 3 项')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '发送分析' }))
+  expect(await screen.findByText('应执行责任 3 项')).toBeTruthy()
+})
 it('shows query failure without treating it as zero messages', async () => {
   vi.mocked(messageStatistics.create).mockRejectedValue(new Error('数据库暂不可用'))
   show()
   expect(await screen.findByText('统计查询失败：数据库暂不可用')).toBeTruthy()
   expect(screen.queryByText('应执行责任 0 项')).toBeNull()
-  expect(screen.getByRole('button', { name: '刷新统计' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: '刷新' })).toBeTruthy()
 })
 
 it('shows a statistics timeout without returning zero counts or automatically retrying', async () => {
@@ -131,7 +229,7 @@ it('shows a statistics timeout without returning zero counts or automatically re
   expect(await screen.findByText('统计查询失败：统计查询超时，请稍后重试')).toBeTruthy()
   expect(screen.queryByText('应执行责任 0 项')).toBeNull()
   expect(messageStatistics.create).toHaveBeenCalledTimes(1)
-  expect(screen.getByRole('button', { name: '刷新统计' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: '刷新' })).toBeTruthy()
 })
 
 it('waits for a matching channel snapshot before drilling down and preserves the result identity', async () => {
@@ -157,11 +255,11 @@ it('waits for a matching channel snapshot before drilling down and preserves the
     has_more: false,
     snapshot_id: 'channel-snapshot',
   })
-  show('/admin?view=statistics-overview&stats_client_kind=wechat')
+  show('/admin?view=statistics-sending&stats_client_kind=wechat')
   await screen.findByText('应执行责任 3 项')
   const summaries = screen.getAllByText('查看数据表（精确数值与明细操作）')
-  fireEvent.click(summaries.at(-1)!)
-  const details = summaries.at(-1)!.closest('details')!
+  fireEvent.click(summaries[0])
+  const details = summaries[0].closest('details')!
   details.open = true
   fireEvent(details, new Event('toggle'))
   await waitFor(() => expect(details.querySelector('table')).not.toBeNull())

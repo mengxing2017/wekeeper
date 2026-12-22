@@ -25,5 +25,5 @@ it('separates target metadata and global candidate relationships into adjacent p
 it('keeps statistics as the explicit default and first independent entry',async()=>{
  const {DEFAULT_ADMIN_VIEW}=await import('./navigation')
  expect(DEFAULT_ADMIN_VIEW).toBe('statistics-overview')
- expect(navigation[0]).toMatchObject({key:DEFAULT_ADMIN_VIEW,topLevel:true,label:'统计概览'})
+ expect(navigation[0]).toMatchObject({key:DEFAULT_ADMIN_VIEW,domain:'overview',label:'统计概览'})
 })
