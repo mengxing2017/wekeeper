@@ -1,12 +1,12 @@
 import type {Client,Cancellation} from '../../http/client'
 import {queryString} from '../../http/client'
-import type {StatisticsFilter,StatisticsOverview,DetailFilter,DetailPage,Breakdown,StatisticsExport} from './protocol'
+import type {StatisticsFilter,StatisticsModule,StatisticsSnapshot,DetailFilter,DetailPage,Breakdown,StatisticsExport} from './protocol'
 export * from './protocol'
 const base='/api/v2/admin/message-statistics/queries'
 export function createMessageStatisticsClient({requestResource}:Pick<Client,'requestResource'>) {
  return {
-  create:(filter:StatisticsFilter,signal?:Cancellation)=>requestResource<StatisticsOverview>(base,'POST',filter,signal),
-  get:(id:string,signal?:Cancellation)=>requestResource<StatisticsOverview>(`${base}/${encodeURIComponent(id)}`,'GET',undefined,signal),
+  create:<M extends StatisticsModule>(module:M,filter:StatisticsFilter,signal?:Cancellation)=>requestResource<StatisticsSnapshot<M>>(`/api/v2/admin/message-statistics/modules/${module}/queries`,'POST',filter,signal),
+  get:(id:string,signal?:Cancellation)=>requestResource<StatisticsSnapshot>(`${base}/${encodeURIComponent(id)}`,'GET',undefined,signal),
   details:(id:string,filter:DetailFilter,signal?:Cancellation)=>{
    const q=queryString({...filter})
    return requestResource<DetailPage>(`${base}/${encodeURIComponent(id)}/details?${q}`,'GET',undefined,signal)

@@ -12,6 +12,25 @@ export interface Card {key:'day'|'week'|'month'|'year';start:string;end:string;c
 export interface Bucket {start:string;received:Count;targets:Counts}
 export interface Breakdown {id:string;name:string;platform_name:string|null;received:Count;targets:Counts;responsibilities:Counts}
 export interface Failure {object:'message'|'target';reason_code:string;count:Count}
+export type ReceivingBucket = Pick<Bucket, 'start' | 'received'>
+export type TargetBucket = Pick<Bucket, 'start' | 'targets'>
+export interface StatisticsModules {
+ overview:{received:Count;dispatched:Count;targets:Counts;incomplete:Count};
+ 'receiving-trend':{trend:ReceivingBucket[]};
+ 'receiving-periods':{cards:Card[]};
+ 'sending-channels':{channels:Breakdown[];unclassified:Count};
+ 'sending-targets':{targets:Counts};
+ 'sending-responsibilities':{responsibilities:Counts};
+ 'sending-trend':{trend:TargetBucket[]};
+ 'failure-summary':{not_dispatched:Count;failed:Count;unknown:Count;historical_risk:Count};
+ 'failure-reasons':{failures:Failure[]};
+ units:{units:Breakdown[]};
+ attention:{attention:Counts};
+}
+export type StatisticsModule = keyof StatisticsModules
+export type StatisticsSnapshot<M extends StatisticsModule = StatisticsModule> = {
+ [K in M]: Pick<StatisticsOverview, 'id' | 'metric_version' | 'generated_at' | 'expires_at' | 'timezone' | 'basis' | 'filter'> & {module:K;data:StatisticsModules[K]}
+}[M]
 export interface StatisticsOverview {
  id:string;metric_version:string;generated_at:string;expires_at:string;timezone:'Asia/Shanghai';basis:'cohort';filter:NormalizedStatisticsFilter;
  summary:{received:Count;dispatched:Count;not_dispatched:Count;partial_channel_failure:Count;processing:Count;incomplete:Count;historical_risk:Count;targets:Counts;responsibilities:Counts;attention:Counts};

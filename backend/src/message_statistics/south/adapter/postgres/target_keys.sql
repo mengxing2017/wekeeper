@@ -3,6 +3,7 @@ WITH receipts AS MATERIALIZED (
  SELECT r.receipt_id,m.id message_id
  FROM source_receipts r JOIN orchestration_messages m ON m.evidence_ref=r.receipt_id
  WHERE $1::jsonb->>'source_kind'<>'manual' AND r.received_at<$2
+ AND ($5 OR (r.received_at >= $3 AND r.received_at<$4))
  AND ($1::jsonb->>'platform_id' IS NULL OR r.source_id=($1::jsonb->>'platform_id')::uuid)
  AND ($1::jsonb->>'business_unit_id' IS NULL OR r.business_unit_id=($1::jsonb->>'business_unit_id')::uuid)
  AND ($1::jsonb->>'route_id' IS NULL OR r.route_id=$1::jsonb->>'route_id')
@@ -26,6 +27,7 @@ SELECT 'manual_mobile',i.id,NULL::uuid,NULL::uuid,'mobile',i.target_id
 FROM mobile_v9_task_items i JOIN mobile_v9_tasks t ON t.id=i.task_id
 LEFT JOIN business_units u ON u.id=t.business_unit_id
 WHERE $1::jsonb->>'source_kind'<>'source_route' AND t.authorization_kind='manual' AND t.created_at<$2
+AND ($5 OR (t.created_at >= $3 AND t.created_at<$4))
 AND NOT EXISTS(SELECT 1 FROM mobile_dispatch_intakes x WHERE x.item_id=i.id AND x.source_kind='source_route')
 AND ($1::jsonb->>'platform_id' IS NULL OR u.platform_id=($1::jsonb->>'platform_id')::uuid)
 AND ($1::jsonb->>'business_unit_id' IS NULL OR t.business_unit_id=($1::jsonb->>'business_unit_id')::uuid)
@@ -40,4 +42,4 @@ AND NOT EXISTS(SELECT 1 FROM orchestration_delegates d WHERE d.task_id=t.id AND 
 AND $1::jsonb->>'platform_id' IS NULL AND $1::jsonb->>'business_unit_id' IS NULL AND $1::jsonb->>'route_id' IS NULL
 AND ($1::jsonb->>'channel' IS NULL OR $1::jsonb->>'channel'='wecom')
 AND ($1::jsonb->>'client_kind' IS NULL OR $1::jsonb->>'client_kind'='wecom')
-AND ((t.confirmed_at >= $3 AND t.confirmed_at<$4) OR NOT (coalesce(x.official_status=1,false) OR coalesce(b.reconciliation='sent',false)))
+AND ((t.confirmed_at >= $3 AND t.confirmed_at<$4) OR ($5 AND NOT (coalesce(x.official_status=1,false) OR coalesce(b.reconciliation='sent',false))))

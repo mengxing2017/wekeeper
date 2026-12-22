@@ -8,12 +8,13 @@ pub trait StatisticsStore: Send + Sync {
         &self,
         actor: &Actor,
         filter: Filter,
-    ) -> impl std::future::Future<Output = Result<Overview>> + Send;
+        module: Option<Module>,
+    ) -> impl std::future::Future<Output = Result<Snapshot>> + Send;
     fn overview(
         &self,
         actor: &Actor,
         id: Uuid,
-    ) -> impl std::future::Future<Output = Result<Overview>> + Send;
+    ) -> impl std::future::Future<Output = Result<Snapshot>> + Send;
     fn details(
         &self,
         actor: &Actor,

@@ -4,7 +4,7 @@ use crate::{
     business::{Actor, Result, require},
     http::jsonapi::{ApiResponse, Input, singleton},
     message_statistics::{
-        domain::{DetailFilter, Filter},
+        domain::{DetailFilter, Filter, Module},
         north::local::Statistics,
         south::adapter::postgres::Repository,
     },
@@ -38,8 +38,11 @@ async fn observe(request: Request, next: Next) -> Response {
             "export",
             "/api/v2/admin/message-statistics/queries/{id}/exports",
         )
-    } else if path == "/api/v2/admin/message-statistics/queries" {
-        ("create", "/api/v2/admin/message-statistics/queries")
+    } else if path.starts_with("/api/v2/admin/message-statistics/modules/") {
+        (
+            "create",
+            "/api/v2/admin/message-statistics/modules/{module}/queries",
+        )
     } else {
         ("overview", "/api/v2/admin/message-statistics/queries/{id}")
     };
@@ -49,7 +52,7 @@ async fn observe(request: Request, next: Next) -> Response {
         .and_then(|value| value.to_str().ok())
         .unwrap_or("")
         .to_owned();
-    let span = tracing::info_span!("message_statistics", operation, endpoint, method = %request.method(), request_id);
+    let span = tracing::info_span!("message_statistics", operation, endpoint, method = %request.method(), request_id, statistics_module = tracing::field::Empty);
     let context = Context::new(REQUEST_BUDGET);
     async {
         let response = context
@@ -75,12 +78,22 @@ async fn observe(request: Request, next: Next) -> Response {
     .instrument(span)
     .await
 }
-async fn create(State(app): State<Application>, actor: Actor, input: Input) -> Result<ApiResponse> {
+async fn create(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(module): Path<Module>,
+    input: Input,
+) -> Result<ApiResponse> {
+    tracing::Span::current().record("statistics_module", tracing::field::debug(module));
     let filter: Filter = input.decode("message-statistics-queries")?;
     let result = Statistics(Repository(app.pool))
-        .create(&actor, filter)
+        .create_snapshot(&actor, filter, Some(module))
         .await?;
-    Ok(singleton("message-statistics-queries", result.id, &result))
+    Ok(singleton(
+        "message-statistics-queries",
+        result.overview.id,
+        result.projection()?,
+    ))
 }
 async fn overview(
     State(app): State<Application>,
@@ -88,9 +101,13 @@ async fn overview(
     Path(id): Path<Uuid>,
 ) -> Result<ApiResponse> {
     let result = Statistics(Repository(app.pool))
-        .overview(&actor, id)
+        .snapshot(&actor, id)
         .await?;
-    Ok(singleton("message-statistics-queries", id, result))
+    Ok(singleton(
+        "message-statistics-queries",
+        id,
+        result.projection()?,
+    ))
 }
 async fn details(
     State(app): State<Application>,
@@ -125,8 +142,18 @@ async fn breakdowns(
     let page = filter.page.unwrap_or(1);
     require((1..=100000).contains(&page), "页码不合法")?;
     let data = Statistics(Repository(app.pool))
-        .overview(&actor, id)
+        .snapshot(&actor, id)
         .await?;
+    require(
+        data.module
+            == Some(if filter.dimension == "unit" {
+                Module::Units
+            } else {
+                Module::SendingChannels
+            }),
+        "分组不属于当前统计模块",
+    )?;
+    let data = data.overview;
     let groups = if filter.dimension == "unit" {
         data.units
     } else {
@@ -157,7 +184,10 @@ async fn export(
 }
 pub fn router() -> Router<Application> {
     Router::new()
-        .route("/api/v2/admin/message-statistics/queries", post(create))
+        .route(
+            "/api/v2/admin/message-statistics/modules/{module}/queries",
+            post(create),
+        )
         .route(
             "/api/v2/admin/message-statistics/queries/{id}",
             get(overview),
@@ -190,14 +220,14 @@ mod tests {
         let response = async {
             Router::new()
                 .route(
-                    "/api/v2/admin/message-statistics/queries",
+                    "/api/v2/admin/message-statistics/modules/receiving-trend/queries",
                     post(|| async { Error::StatisticsTimeout }),
                 )
                 .route_layer(middleware::from_fn(observe))
                 .oneshot(
                     Request::builder()
                         .method("POST")
-                        .uri("/api/v2/admin/message-statistics/queries")
+                        .uri("/api/v2/admin/message-statistics/modules/receiving-trend/queries")
                         .header("x-request-id", "statistics-route-request")
                         .body(axum::body::Body::empty())
                         .unwrap(),
@@ -231,7 +261,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             event["span"]["endpoint"],
-            "/api/v2/admin/message-statistics/queries"
+            "/api/v2/admin/message-statistics/modules/{module}/queries"
         );
         assert_eq!(event["span"]["request_id"], "statistics-route-request");
     }

@@ -1,4 +1,4 @@
-use crate::business::{Result, require};
+use crate::business::{Error, Result, require};
 use chrono::{DateTime, Datelike, Duration, FixedOffset, Months, NaiveDate, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -192,7 +192,7 @@ pub struct Breakdown {
     pub targets: Counts,
     pub responsibilities: Counts,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Summary {
     pub received: String,
     pub dispatched: String,
@@ -221,6 +221,91 @@ pub struct Overview {
     pub units: Vec<Breakdown>,
     pub failures: Vec<Failure>,
     pub unclassified: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Module {
+    Overview,
+    ReceivingTrend,
+    ReceivingPeriods,
+    SendingChannels,
+    SendingTargets,
+    SendingResponsibilities,
+    SendingTrend,
+    FailureSummary,
+    FailureReasons,
+    Units,
+    Attention,
+}
+
+impl Module {
+    pub fn allows_detail(self, filter: &DetailFilter) -> bool {
+        if filter.attention {
+            return self == Self::Attention && filter.object == "target";
+        }
+        match self {
+            Self::ReceivingTrend => filter.object == "message" && filter.outcome.is_none(),
+            Self::Overview => matches!(filter.object.as_str(), "message" | "target"),
+            Self::SendingChannels => matches!(filter.object.as_str(), "target" | "responsibility"),
+            Self::SendingTargets | Self::SendingTrend => filter.object == "target",
+            Self::SendingResponsibilities => filter.object == "responsibility",
+            Self::FailureSummary | Self::FailureReasons => match filter.object.as_str() {
+                "message" => filter.outcome.as_deref() == Some("not_dispatched"),
+                "target" => {
+                    filter.issues || matches!(filter.outcome.as_deref(), Some("failed" | "unknown"))
+                }
+                _ => false,
+            },
+            Self::Units => true,
+            Self::Attention | Self::ReceivingPeriods => false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Snapshot {
+    #[serde(flatten)]
+    pub overview: Overview,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module: Option<Module>,
+}
+
+impl Snapshot {
+    pub fn projection(&self) -> Result<serde_json::Value> {
+        use serde_json::json;
+        let module = self
+            .module
+            .ok_or(Error::Policy("statistics_snapshot_changed"))?;
+        let model = &self.overview;
+        let summary = &model.summary;
+        let data = match module {
+            Module::Overview => {
+                json!({"received":summary.received,"dispatched":summary.dispatched,"targets":summary.targets,"incomplete":summary.incomplete})
+            }
+            Module::ReceivingTrend => {
+                json!({"trend":model.trend.iter().map(|bucket| json!({"start":bucket.start,"received":bucket.received})).collect::<Vec<_>>()})
+            }
+            Module::ReceivingPeriods => json!({"cards":model.cards}),
+            Module::SendingChannels => {
+                json!({"channels":model.channels,"unclassified":model.unclassified})
+            }
+            Module::SendingTargets => json!({"targets":summary.targets}),
+            Module::SendingResponsibilities => json!({"responsibilities":summary.responsibilities}),
+            Module::SendingTrend => {
+                json!({"trend":model.trend.iter().map(|bucket| json!({"start":bucket.start,"targets":bucket.targets})).collect::<Vec<_>>()})
+            }
+            Module::FailureSummary => {
+                json!({"not_dispatched":summary.not_dispatched,"failed":summary.targets.failed,"unknown":summary.targets.unknown,"historical_risk":summary.historical_risk})
+            }
+            Module::FailureReasons => json!({"failures":model.failures}),
+            Module::Units => json!({"units":model.units}),
+            Module::Attention => json!({"attention":summary.attention}),
+        };
+        Ok(
+            json!({"module":module,"data":data,"metric_version":model.metric_version,"generated_at":model.generated_at,"expires_at":model.expires_at,"timezone":model.timezone,"basis":model.basis,"filter":model.filter}),
+        )
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Failure {
