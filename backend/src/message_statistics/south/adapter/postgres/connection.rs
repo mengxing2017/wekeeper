@@ -146,6 +146,42 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+    async fn statistics_jit_setting_is_local_to_the_transaction() {
+        let url = std::env::var("WEKEEPER_TEST_DATABASE_URL")
+            .expect("explicit isolated test database required");
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&url)
+            .await
+            .unwrap();
+        sqlx::query("SET jit = on").execute(&pool).await.unwrap();
+
+        for commit in [true, false] {
+            let mut transaction = pool.begin().await.unwrap();
+            super::super::diagnostics::configure_limits(&mut transaction, "set_limits")
+                .await
+                .unwrap();
+            let inside: String = sqlx::query_scalar("SHOW jit")
+                .fetch_one(&mut *transaction)
+                .await
+                .unwrap();
+            assert_eq!(inside, "off");
+            if commit {
+                transaction.commit().await.unwrap();
+            } else {
+                transaction.rollback().await.unwrap();
+            }
+            let outside: String = sqlx::query_scalar("SHOW jit")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(outside, "on");
+        }
+        pool.close().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
     async fn server_statement_timeout_is_classified_and_local_settings_do_not_leak() {
         let url = std::env::var("WEKEEPER_TEST_DATABASE_URL")
             .expect("explicit isolated test database required");
