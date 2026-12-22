@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Checkbox, Drawer, Input, Pagination, Select, Space, Switch, Tag } from 'antd'
 import { PaginationControls } from '../../../shared/pagination-controls'
@@ -32,6 +32,7 @@ export function MobileReceivingDrawer({ draft, change, configuration, selected, 
   const [activeKind, setActiveKind] = useState<Kind>(() => rules[0]?.client_kind ?? 'wechat')
   const [resource, setResource] = useState<'targets' | 'devices'>('targets')
   const [review, setReview] = useState(false)
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
   const activeRule = rules.find(rule => rule.client_kind === activeKind) ?? rules[0]
   const targetName = (id: string) => selected?.targets.find(target => target.id === id)?.name ?? id
   const updateRule = (rule: MobileReceivingRule) => {
@@ -49,7 +50,7 @@ export function MobileReceivingDrawer({ draft, change, configuration, selected, 
   }
   const valid = draft.name.trim().length > 0 && rules.length > 0 && (!draft.enabled || rules.every(rule => rule.target_ids.length && rule.device_ids.length))
   const activePage = Math.min(orderPage, Math.max(1, Math.ceil(draft.target_ids.length / pageSize)))
-  return <Drawer title={<>{draft.expected_revision ? '编辑手机接收配置' : '新增手机接收配置'}<div className="mobile-receiving-caption">{unitName}</div></>} size="large" open onClose={close} closable={!busy && !lockClient} mask={{ closable: false }}
+  return <Drawer className="efficient-page mobile-receiving-drawer" title={<>{draft.expected_revision ? '编辑手机接收配置' : '新增手机接收配置'}<div className="mobile-receiving-caption">{unitName}</div></>} size="min(736px, 100vw)" open onClose={close} closable={!busy && !lockClient} mask={{ closable: false }}
     footer={<div className="mobile-receiving-footer"><small>{rules.length} 个客户端 · {draft.target_ids.length} 个接收群</small><Space>
       <Button disabled={busy || lockClient} onClick={review ? () => setReview(false) : backToUnits}>上一步</Button>
       {review ? <Button type="primary" loading={busy} disabled={!valid || lockClient} onClick={save}>保存</Button>
@@ -90,11 +91,11 @@ export function MobileReceivingDrawer({ draft, change, configuration, selected, 
           <Button size="small" disabled={lockClient} aria-pressed={resource === 'devices'} onClick={() => setResource('devices')}>候选手机 {activeRule.device_ids.length}</Button>
         </Space>
         {resource === 'targets' ? <>
-          <CatalogPicker key={`${activeRule.client_kind}:targets`} kind={activeRule.client_kind} resource="targets" ids={activeRule.target_ids} selected={selected?.targets} change={target_ids => updateRule({ ...activeRule, target_ids })} preserve={preserve} />
-          <Button type="link" disabled={lockClient && openedKind !== activeRule.client_kind} onClick={() => setOpenedKind(openedKind === activeRule.client_kind ? undefined : activeRule.client_kind)}>{openedKind === activeRule.client_kind ? '收起新增接收群' : `新增${kinds[activeRule.client_kind]}接收群`}</Button>
-          {openedKind === activeRule.client_kind && quickCreate(activeRule.client_kind)}
+          <CatalogPicker key={`${activeRule.client_kind}:targets`} kind={activeRule.client_kind} resource="targets" ids={activeRule.target_ids} selected={selected?.targets} change={target_ids => updateRule({ ...activeRule, target_ids })} preserve={preserve} limitReached={draft.target_ids.length >= 1000} locked={lockClient} />
+          <Button type="link" disabled={(lockClient && openedKind !== activeRule.client_kind) || (draft.target_ids.length >= 1000 && openedKind !== activeRule.client_kind)} onClick={() => setOpenedKind(openedKind === activeRule.client_kind ? undefined : activeRule.client_kind)}>{openedKind === activeRule.client_kind ? '收起新增接收群' : `新增${kinds[activeRule.client_kind]}接收群`}</Button>
+          {openedKind === activeRule.client_kind && draft.target_ids.length < 1000 && quickCreate(activeRule.client_kind)}
         </> : <>
-          <CatalogPicker key={`${activeRule.client_kind}:devices`} kind={activeRule.client_kind} resource="devices" ids={activeRule.device_ids} selected={selected?.devices} change={device_ids => updateRule({ ...activeRule, device_ids })} />
+          <CatalogPicker key={`${activeRule.client_kind}:devices`} kind={activeRule.client_kind} resource="devices" ids={activeRule.device_ids} selected={selected?.devices} change={device_ids => updateRule({ ...activeRule, device_ids })} locked={lockClient} />
           {activeRule.device_dispatch_mode === 'round_robin' && configuration && <small>手机轮询起点 {selected?.devices.find(device => device.id === (configuration.client_device_cursors?.[activeRule.client_kind] ?? configuration.next_device_id))?.name ?? '列表首项'}</small>}
         </>}
       </section>}
@@ -117,17 +118,19 @@ export function MobileReceivingDrawer({ draft, change, configuration, selected, 
         <small>输入位次后按回车可跨页调整。</small>
         </div>
       </details>}
-      <details className="evidence-disclosure"><summary>候选绑定维护与资源关联检查</summary>
+      <details className="evidence-disclosure" onToggle={event => setDiagnosticsOpen(event.currentTarget.open)}><summary>候选绑定维护与资源关联检查</summary>
+        {diagnosticsOpen && <>
         <p>选择接收范围不会建立候选绑定。可从「仅看已选」打开绑定维护。</p>
         <Alert type="info" title={selected ? resourceDiagnostics(draft, selected).join('；') || '所选范围内的候选关系均已启用。' : '资源尚未成功同步，暂不能判断绑定关系'} />
+        </>}
       </details>
       </>}
     </div>
   </Drawer>
 }
 
-function CatalogPicker({ kind, resource, ids, selected, change, preserve }: {
-  kind: Kind; resource: 'targets' | 'devices'; ids: string[]; selected?: Resource[]; change: (ids: string[]) => void; preserve?: () => void;
+function CatalogPicker({ kind, resource, ids, selected, change, preserve, limitReached = ids.length >= 1000, locked = false }: {
+  kind: Kind; resource: 'targets' | 'devices'; ids: string[]; selected?: Resource[]; change: (ids: string[]) => void; preserve?: () => void; limitReached?: boolean; locked?: boolean;
 }) {
   const [page, setPage] = useState(1)
   const [search, setSearch] = useState('')
@@ -142,7 +145,10 @@ function CatalogPicker({ kind, resource, ids, selected, change, preserve }: {
       return { ...result, items: result.items.map(target => ({ ...target, name: target.search_text })) }
     },
   })
-  const chosen = ids.map(id => selected?.find(row => row.id === id) ?? catalog.data?.items.find(row => row.id === id) ?? { id, name: id, enabled: false })
+  const selectedById = useMemo(() => new Map(selected?.map(row => [row.id, row])), [selected])
+  const catalogById = useMemo(() => new Map(catalog.data?.items.map(row => [row.id, row])), [catalog.data])
+  const selectedIds = useMemo(() => new Set(ids), [ids])
+  const chosen = ids.map(id => selectedById.get(id) ?? catalogById.get(id) ?? { id, name: id, enabled: true, unresolved: true })
     .filter(row => `${row.name} ${row.id}`.toLocaleLowerCase().includes(search.toLocaleLowerCase()))
   const activePage = onlySelected ? Math.min(page, Math.max(1, Math.ceil(chosen.length / pageSize))) : page
   const rows: Resource[] = onlySelected ? chosen.slice((activePage - 1) * pageSize, activePage * pageSize) : catalog.data?.items ?? []
@@ -156,17 +162,18 @@ function CatalogPicker({ kind, resource, ids, selected, change, preserve }: {
     <div className="page-stack">
       <Space wrap><Input.Search aria-label={`搜索${title}`} placeholder="搜索名称或编号" allowClear onSearch={value => { setSearch(value.trim()); setPage(1) }} />
         <Checkbox checked={onlySelected} onChange={event => { setOnlySelected(event.target.checked); setPage(1) }}>仅看已选</Checkbox></Space>
-      {!onlySelected && catalog.error && <Alert type="error" title="目录读取失败" description={catalog.error.message} />}
-      {rows.map(row => {
-        const checked = ids.includes(row.id)
+      {!onlySelected && catalog.error && <Alert type="error" title="目录读取失败" description={catalog.error.message} action={<Button onClick={() => void catalog.refetch()}>重试</Button>} />}
+      {limitReached && <Alert type="info" title={resource === 'targets' ? '接收群已达 1000 个上限，可先取消已选群。' : '当前客户端候选手机已达 1000 台上限，可先取消已选手机。'} />}
+      {rows.length > 0 && <div className="mobile-receiving-list" role="list" aria-label={`${title}列表`} tabIndex={0}>{rows.map(row => {
+        const checked = selectedIds.has(row.id)
         const name = `${row.name} · ${shortResourceId(row.id, [...ids, ...rows.map(item => item.id)])}`
-        return <Space key={row.id} wrap className="mobile-receiving-resource">
-          <Checkbox checked={checked} disabled={!checked && (!row.enabled || !!row.archived_at)} onChange={event => change(event.target.checked ? [...ids, row.id] : ids.filter(id => id !== row.id))}>{name}{row.archived_at ? '（已归档）' : !row.enabled ? '（不可用）' : ''}</Checkbox>
+        return <div key={row.id} role="listitem" className="mobile-receiving-resource">
+          <Checkbox checked={checked} disabled={locked || (!checked && (limitReached || !row.enabled || !!row.archived_at))} onChange={event => change(event.target.checked ? [...ids, row.id] : ids.filter(id => id !== row.id))}>{name}{'unresolved' in row ? '（信息待同步）' : row.archived_at ? '（已归档）' : !row.enabled ? '（不可用）' : ''}</Checkbox>
           {checked && resource === 'targets' && <Button type="link" aria-label={`维护候选绑定：${kinds[kind]} · ${name}`} href={candidateMaintenanceHref(row.id)} onClick={preserve}>维护候选绑定</Button>}
-          {onlySelected && resource === 'devices' && <><Button size="small" disabled={ids.indexOf(row.id) === 0} onClick={() => move(row.id, -1)}>上移</Button><Button size="small" disabled={ids.indexOf(row.id) === ids.length - 1} onClick={() => move(row.id, 1)}>下移</Button></>}
-        </Space>
-      })}
-      {rows.length === 0 && <span>{!onlySelected && catalog.isPending ? '正在读取目录…' : '没有匹配的资源'}</span>}
+          {onlySelected && resource === 'devices' && <><Button size="small" disabled={locked || ids.indexOf(row.id) === 0} onClick={() => move(row.id, -1)}>上移</Button><Button size="small" disabled={locked || ids.indexOf(row.id) === ids.length - 1} onClick={() => move(row.id, 1)}>下移</Button></>}
+        </div>
+      })}</div>}
+      {rows.length === 0 && (onlySelected || !catalog.error) && <span>{!onlySelected && catalog.isPending ? '正在读取目录…' : '没有匹配的资源'}</span>}
       {onlySelected ? <Pagination current={activePage} pageSize={pageSize} total={chosen.length} onChange={setPage} hideOnSinglePage showSizeChanger={false} /> : <PaginationControls page={page} more={catalog.data?.page?.has_more} busy={catalog.isFetching} change={setPage} subject={title} />}
     </div>
   </section>

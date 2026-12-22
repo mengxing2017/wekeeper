@@ -1,7 +1,12 @@
 .mobile-receiving-caption { color: #595959; font-size: 13px; font-weight: normal; }
 .mobile-receiving-footer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
 .mobile-receiving-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.mobile-receiving-fields > label { display: grid; gap: 6px; min-width: 0; }
 .mobile-receiving-panel { border: 1px solid var(--color-border, #e5e7eb); border-radius: 8px; padding: 12px; }
 .mobile-receiving-panel button[aria-pressed=true] { color: #1554ad; background: #edf4ff; border-color: #96bdf5; }
-.mobile-receiving-resource { padding: 8px 0; border-top: 1px solid var(--color-border, #e5e7eb); overflow-wrap: anywhere; }
+.mobile-receiving-list { max-height: 320px; overflow: auto; min-width: 0; border: 1px solid var(--color-border, #e5e7eb); border-radius: 6px; }
+.mobile-receiving-resource { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 12px; min-width: 0; overflow-wrap: anywhere; }
+.mobile-receiving-resource + .mobile-receiving-resource { border-top: 1px solid var(--color-border, #e5e7eb); }
+.mobile-receiving-resource .ant-checkbox-wrapper { display: flex; align-items: baseline; flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+.mobile-receiving-resource .ant-btn-link { flex: none; padding-inline: 0; }
 @media (max-width: 560px) { .mobile-receiving-fields { grid-template-columns: 1fr; } }
