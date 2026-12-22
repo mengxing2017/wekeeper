@@ -1,0 +1,37 @@
+{
+  "pulse": {
+    "protocol_version": 2,
+    "connection_id": "00000000-0000-4000-8000-000000000002",
+    "epoch": 2,
+    "runtime_epoch": "00000000-0000-4000-8000-000000000010",
+    "execution_receipts": [],
+    "heartbeat_id": "00000000-0000-4000-8000-000000000004",
+    "heartbeat_sequence": 0,
+    "probe_id": null,
+    "receipts": [],
+    "execution_rejections": [{
+      "execution_id": "00000000-0000-4000-8000-000000000011",
+      "transmission_id": "00000000-0000-4000-8000-000000000012",
+      "reason": "device_busy",
+      "blocking_execution_id": "00000000-0000-4000-8000-000000000013"
+    }],
+    "execution_slot_releases": [{ "blocking_execution_id": "00000000-0000-4000-8000-000000000013" }]
+  },
+  "frame": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "connection_id": "00000000-0000-4000-8000-000000000002",
+    "epoch": 2,
+    "protocol_version": 2,
+    "heartbeat_id": null,
+    "heartbeat_interval_seconds": 60,
+    "offline_after_seconds": 190,
+    "server_time": "2026-12-22T00:00:00Z",
+    "commands": [],
+    "credential_expires_at": "2026-12-23T00:00:00Z",
+    "executions": [],
+    "execution_receipts": [],
+    "control_capabilities": ["execution_busy_feedback_v1"],
+    "execution_rejection_acks": [{ "execution_id": "00000000-0000-4000-8000-000000000011", "status": "capacity_requeued" }],
+    "execution_slot_release_acks": [{ "blocking_execution_id": "00000000-0000-4000-8000-000000000013", "status": "released" }]
+  }
+}

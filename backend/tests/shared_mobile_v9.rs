@@ -3130,6 +3130,10 @@ async fn real_websocket_directly_delivers_signed_execution_and_old_routes_are_ab
     let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
     let frame: Value =
         serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(
+        frame["control_capabilities"],
+        json!(["execution_busy_feedback_v1"])
+    );
     let mut pulse = json!({"connection_id":frame["connection_id"],"epoch":frame["epoch"],"runtime_epoch":runtime,"execution_receipts":[],"heartbeat_id":Uuid::new_v4(),"heartbeat_sequence":1,"probe_id":null,"protocol_version":2,"receipts":[]});
     socket
         .send(Message::Text(pulse.to_string().into()))
@@ -3164,6 +3168,63 @@ async fn real_websocket_directly_delivers_signed_execution_and_old_routes_are_ab
     let reply: Value =
         serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
     assert_eq!(reply["execution_receipts"], pulse["execution_receipts"]);
+    let blocker: Uuid = serde_json::from_value(envelope["delivery_id"].clone()).unwrap();
+    sqlx::query("UPDATE mobile_execution_grants SET execute_before=clock_timestamp()-interval '1 second' WHERE id=$1")
+        .bind(blocker).execute(&f.pool).await.unwrap();
+    pool_capacity_due(&f).await;
+    pool_tick(&f).await;
+    let next_task = pool_confirm_keyed(&f, vec![f.targets[1]], "following").await;
+    let next = tokio::time::timeout(std::time::Duration::from_secs(12), async {
+        loop {
+            let value: Value =
+                serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap())
+                    .unwrap();
+            if !value["executions"].as_array().unwrap().is_empty() {
+                break value;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let delivery = &next["executions"][0];
+    assert_eq!(
+        delivery["delivery"]["execution"]["task_id"],
+        next_task["id"]
+    );
+    pulse["heartbeat_id"] = json!(Uuid::new_v4());
+    pulse["heartbeat_sequence"] = json!(0);
+    pulse["execution_receipts"] = json!([]);
+    pulse["execution_rejections"] = json!([{
+        "execution_id": delivery["delivery_id"], "transmission_id": delivery["transmission_id"],
+        "blocking_execution_id": blocker, "reason": "device_busy",
+    }]);
+    socket
+        .send(Message::Text(pulse.to_string().into()))
+        .await
+        .unwrap();
+    let ack = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let value: Value =
+                serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap())
+                    .unwrap();
+            if value.get("execution_rejection_acks").is_some() {
+                break value;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        ack["execution_rejection_acks"],
+        json!([{
+            "execution_id": delivery["delivery_id"], "status": "capacity_requeued",
+        }])
+    );
+    assert_eq!(ack["execution_receipts"], json!([]));
+    assert_eq!(
+        pool_detail(&f, &next_task).await["items"][0]["dispatch"]["reason"],
+        "device_capacity_wait"
+    );
     for route in ["task-deliveries", "execution-grants", "execution-receipts"] {
         let response = reqwest::Client::new()
             .post(format!("http://{address}/api/v10/device-execution/{route}"))
@@ -3177,6 +3238,271 @@ async fn real_websocket_directly_delivers_signed_execution_and_old_routes_are_ab
     server.abort();
     let _ = server.await;
     f.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn busy_feedback_fences_the_old_delivery_and_reuses_singleton_capacity() {
+    use wekeeper_api::distribution::domain::device_control::{
+        ExecutionRejection, ExecutionRejectionReason, ExecutionRejectionStatus,
+        ExecutionSlotRelease, ExecutionSlotReleaseStatus, Operation, Pulse,
+    };
+    for exit in [
+        "released",
+        "expired",
+        "release_first",
+        "receipt_first",
+        "result_first",
+        "timeout_first",
+        "other_phone",
+    ] {
+        let fixture = Fixture::new().await;
+        let (credential, runtime_epoch) = pool_ready(&fixture, fixture.device).await;
+        let other_phone = if exit == "other_phone" {
+            Some(pool_phone(&fixture, "Second phone").await)
+        } else {
+            None
+        };
+        let blocker_task = pool_confirm_keyed(&fixture, vec![fixture.targets[0]], "blocker").await;
+        let blocker = pool_task_delivery(&fixture, &blocker_task, &credential, runtime_epoch).await;
+        let blocker_id: Uuid = serde_json::from_value(blocker["id"].clone()).unwrap();
+        sqlx::query("UPDATE mobile_execution_grants SET execute_before=clock_timestamp()-interval '1 second' WHERE id=$1")
+            .bind(blocker_id).execute(&fixture.pool).await.unwrap();
+        pool_capacity_due(&fixture).await;
+        pool_tick(&fixture).await;
+        sqlx::query("UPDATE mobile_device_target_bindings SET max_calls=1 WHERE target_id=$1")
+            .bind(fixture.targets[1])
+            .execute(&fixture.pool)
+            .await
+            .unwrap();
+        let task = pool_confirm_keyed(&fixture, vec![fixture.targets[1]], "contender").await;
+        let (connection_id, epoch): (Uuid, i64) = sqlx::query_as(
+            "SELECT connection_id,epoch FROM device_control_sessions WHERE device_id=$1",
+        )
+        .bind(fixture.device)
+        .fetch_one(&fixture.pool)
+        .await
+        .unwrap();
+        let delivery = fixture
+            .repo()
+            .pending_deliveries(&credential, connection_id, epoch)
+            .await
+            .unwrap()
+            .pop()
+            .unwrap();
+        fixture
+            .repo()
+            .delivery_written(delivery.transmission_id, true)
+            .await
+            .unwrap();
+        let original = delivery.delivery.execution.unwrap();
+        let execution_id = delivery.delivery_id;
+        let attempt_id: Uuid = serde_json::from_value(original["attempt_id"].clone()).unwrap();
+        if exit == "released" {
+            sqlx::query("UPDATE mobile_execution_grants SET assigned_at=clock_timestamp()-interval '30 seconds' WHERE id=$1")
+                .bind(execution_id).execute(&fixture.pool).await.unwrap();
+            sqlx::query("UPDATE mobile_v9_dispatch_state ds SET round_chargeable_ms=12345,round_charge_started_at=g.assigned_at FROM mobile_v9_attempts a JOIN mobile_execution_grants g ON g.attempt_id=a.id WHERE ds.item_id=a.item_id AND g.id=$1")
+                .bind(execution_id).execute(&fixture.pool).await.unwrap();
+        }
+        let control =
+            wekeeper_api::bootstrap::build_application(fixture.pool.clone()).device_control();
+        let rejection = ExecutionRejection {
+            execution_id,
+            transmission_id: delivery.transmission_id,
+            reason: ExecutionRejectionReason::DeviceBusy,
+            blocking_execution_id: blocker_id,
+        };
+        let release = ExecutionSlotRelease {
+            blocking_execution_id: blocker_id,
+        };
+        let mut pulse = Pulse {
+            protocol_version: 2,
+            connection_id,
+            epoch,
+            runtime_epoch,
+            execution_receipts: vec![],
+            execution_rejections: vec![rejection],
+            execution_slot_releases: vec![],
+            heartbeat_id: Some(Uuid::new_v4()),
+            heartbeat_sequence: 0,
+            probe_id: None,
+            receipts: vec![],
+        };
+
+        let mut unrelated = pulse.clone();
+        unrelated.execution_rejections[0].transmission_id = Uuid::new_v4();
+        let invalid = control
+            .device(&credential, Operation::Pulse(unrelated))
+            .await
+            .unwrap();
+        assert_eq!(
+            invalid.execution_rejection_acks[0].status,
+            ExecutionRejectionStatus::Conflict
+        );
+
+        if exit == "receipt_first" {
+            acknowledge_execution(&fixture, &credential, execution_id).await;
+        } else if exit == "result_first" {
+            fixture
+                .repo()
+                .complete_execution(completion(&original, "observed_sent"))
+                .await
+                .unwrap();
+        } else if exit == "timeout_first" {
+            sqlx::query("UPDATE mobile_execution_grants SET receipt_deadline_at=clock_timestamp()-interval '1 second' WHERE id=$1")
+                .bind(execution_id).execute(&fixture.pool).await.unwrap();
+            pool_tick(&fixture).await;
+        } else if exit == "release_first" {
+            pulse.execution_slot_releases.push(release);
+        }
+        let ack = control
+            .device(&credential, Operation::Pulse(pulse.clone()))
+            .await
+            .unwrap();
+        let expected = match exit {
+            "receipt_first" | "result_first" => ExecutionRejectionStatus::Conflict,
+            "timeout_first" => ExecutionRejectionStatus::LateIgnored,
+            _ => ExecutionRejectionStatus::CapacityRequeued,
+        };
+        assert_eq!(ack.execution_rejection_acks[0].status, expected);
+        if expected != ExecutionRejectionStatus::CapacityRequeued {
+            let reason: Option<String> = sqlx::query_scalar(
+                "SELECT superseded_reason FROM mobile_execution_grants WHERE id=$1",
+            )
+            .bind(execution_id)
+            .fetch_one(&fixture.pool)
+            .await
+            .unwrap();
+            assert_eq!(
+                reason.as_deref(),
+                if exit == "timeout_first" {
+                    Some("receipt_timeout")
+                } else {
+                    None
+                }
+            );
+            fixture.close().await;
+            continue;
+        }
+        assert!(ack.execution_receipts.is_empty());
+        if exit == "released" {
+            let chargeable: i64 = sqlx::query_scalar("SELECT ds.round_chargeable_ms FROM mobile_v9_dispatch_state ds JOIN mobile_v9_attempts a ON a.item_id=ds.item_id WHERE a.id=$1")
+                .bind(attempt_id).fetch_one(&fixture.pool).await.unwrap();
+            assert_eq!(chargeable, 12345);
+        }
+        fixture
+            .repo()
+            .delivery_written(delivery.transmission_id, false)
+            .await
+            .unwrap();
+        let old_closed: bool = sqlx::query_scalar("SELECT g.accepted_at IS NULL AND g.session_closed AND g.result_id IS NULL AND g.superseded_reason='device_busy' AND o.finished_at IS NOT NULL FROM mobile_execution_grants g JOIN mobile_execution_delivery_outbox o ON o.execution_id=g.id WHERE g.id=$1")
+            .bind(execution_id).fetch_one(&fixture.pool).await.unwrap();
+        assert!(old_closed);
+        assert!(sqlx::query_scalar::<_, bool>("SELECT bool_and(state='released') FROM mobile_v9_quota_reservations WHERE attempt_id=$1")
+            .bind(attempt_id).fetch_one(&fixture.pool).await.unwrap());
+        assert!(
+            fixture
+                .repo()
+                .pending_deliveries(&credential, connection_id, epoch)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        let replacement_connection = control
+            .device(
+                &credential,
+                Operation::Open {
+                    transport: "wss".into(),
+                },
+            )
+            .await
+            .unwrap();
+        assert!(
+            control
+                .device(&credential, Operation::Pulse(pulse.clone()))
+                .await
+                .is_err()
+        );
+        pulse.connection_id = replacement_connection.connection_id;
+        pulse.epoch = replacement_connection.epoch;
+        pulse.execution_slot_releases.clear();
+        let replay = control
+            .device(&credential, Operation::Pulse(pulse.clone()))
+            .await
+            .unwrap();
+        assert_eq!(replay.execution_rejection_acks[0].status, expected);
+        sqlx::query("UPDATE mobile_execution_grants SET receipt_deadline_at=clock_timestamp()-interval '1 second' WHERE id=$1")
+            .bind(execution_id).execute(&fixture.pool).await.unwrap();
+        pool_capacity_due(&fixture).await;
+        let replacement = if let Some(device) = other_phone {
+            Some(pool_ready(&fixture, device).await)
+        } else {
+            None
+        };
+        if !matches!(exit, "release_first" | "other_phone") {
+            pool_tick(&fixture).await;
+            let detail = pool_detail(&fixture, &task).await;
+            assert_eq!(
+                detail["items"][0]["dispatch"]["reason"],
+                "device_capacity_wait"
+            );
+            assert_eq!(detail["items"][0]["dispatch"]["completed_rounds"], 0);
+        }
+        match exit {
+            "released" => {
+                pulse.execution_rejections.clear();
+                pulse.execution_slot_releases.push(release);
+                let ack = control
+                    .device(&credential, Operation::Pulse(pulse))
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    ack.execution_slot_release_acks[0].status,
+                    ExecutionSlotReleaseStatus::Released
+                );
+            }
+            "expired" => {
+                sqlx::query("UPDATE mobile_execution_slot_feedback SET blocked_until=clock_timestamp()-interval '1 second' WHERE execution_id=$1")
+                    .bind(blocker_id).execute(&fixture.pool).await.unwrap();
+            }
+            _ => {}
+        }
+        pool_tick(&fixture).await;
+        let current = pool_detail(&fixture, &task).await;
+        assert_eq!(
+            current["items"][0]["dispatch"]["reason"],
+            "awaiting_receipt"
+        );
+        let next_attempt: Uuid =
+            serde_json::from_value(pool_current(&current["items"][0])["id"].clone()).unwrap();
+        assert_ne!(next_attempt, attempt_id);
+        let (next_credential, next_runtime) = replacement
+            .as_ref()
+            .map_or((&credential, runtime_epoch), |(credential, runtime)| {
+                (credential, *runtime)
+            });
+        let next = pool_delivery(&fixture, next_credential, next_runtime, next_attempt).await;
+        assert_ne!(next["id"], json!(execution_id));
+        assert_eq!(next["device_id"], json!(next_credential.device_id));
+        let blocker_untouched: bool = sqlx::query_scalar("SELECT accepted_at IS NOT NULL AND result_id IS NULL AND superseded_reason IS NULL FROM mobile_execution_grants WHERE id=$1")
+            .bind(blocker_id).fetch_one(&fixture.pool).await.unwrap();
+        assert!(blocker_untouched);
+        let failures: i64 = sqlx::query_scalar("SELECT count(*) FROM mobile_v9_dispatch_events WHERE attempt_id=$1 AND kind IN ('assignment_failed','candidate_execution_finished','round_exhausted','delivery_failed')")
+            .bind(attempt_id).fetch_one(&fixture.pool).await.unwrap();
+        assert_eq!(failures, 0);
+        assert!(
+            fixture
+                .repo()
+                .complete_execution(completion(&original, "observed_sent"))
+                .await
+                .is_err()
+        );
+        let contradictory_result: bool = sqlx::query_scalar("SELECT contradictory_result_at IS NOT NULL FROM mobile_execution_rejections WHERE execution_id=$1")
+            .bind(execution_id).fetch_one(&fixture.pool).await.unwrap();
+        assert!(contradictory_result);
+        fixture.close().await;
+    }
 }
 
 async fn save_policy(

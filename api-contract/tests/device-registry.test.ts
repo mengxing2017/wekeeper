@@ -1,6 +1,7 @@
 import {client} from './transport'
 import {afterEach,expect,test,vi} from 'vitest';
 import {createDeviceRegistryClient} from '../src/modules/device-registry';
+import busyFeedback from '../fixtures/device-execution-busy-feedback.json';
 
 const deviceRegistryApi=createDeviceRegistryClient(client)
 const setCsrf=client.setCsrf
@@ -48,4 +49,22 @@ test("platform heartbeat probes and responses preserve correlation and session i
   expect(pulse.epoch).toBe(frame.epoch);
   expect(pulse.heartbeat_id).not.toBe(frame.probe_id);
   expect(pulse.heartbeat_sequence).toBe(1);
+});
+
+test('busy rejections and slot releases are independent of successful receipts', () => {
+  const pulse: import('../src/modules/device-registry').DeviceControlPulse = {
+    ...busyFeedback.pulse, protocol_version: 2, execution_rejections: [{
+      ...busyFeedback.pulse.execution_rejections[0], reason: 'device_busy',
+    }],
+  };
+  const frame: import('../src/modules/device-registry').DeviceControlFrame = {
+    ...busyFeedback.frame, protocol_version: 2, control_capabilities: ['execution_busy_feedback_v1'],
+    execution_rejection_acks: [{ ...busyFeedback.frame.execution_rejection_acks[0], status: 'capacity_requeued' }],
+    execution_slot_release_acks: [{ ...busyFeedback.frame.execution_slot_release_acks[0], status: 'released' }],
+  };
+  expect(frame).toEqual(busyFeedback.frame);
+  expect(pulse).toEqual(busyFeedback.pulse);
+  expect(frame.execution_receipts).toEqual([]);
+  expect(frame.execution_rejection_acks?.[0].execution_id).toBe(pulse.execution_rejections?.[0].execution_id);
+  expect(frame.execution_slot_release_acks?.[0].blocking_execution_id).toBe(pulse.execution_slot_releases?.[0].blocking_execution_id);
 });
