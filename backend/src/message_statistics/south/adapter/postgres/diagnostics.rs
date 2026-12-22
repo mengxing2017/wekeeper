@@ -28,7 +28,8 @@ pub(crate) async fn configure_limits(
         .unwrap_or(REQUEST_BUDGET);
     let statement_ms = remaining.min(STATEMENT_BUDGET).as_millis().max(1);
     sqlx::query(
-        "SELECT set_config('statement_timeout',$1,true),set_config('lock_timeout',$2,true)",
+        "SELECT set_config('statement_timeout',$1,true),set_config('lock_timeout',$2,true), \
+         set_config('jit','off',true)",
     )
     .bind(format!("{statement_ms}ms"))
     .bind(format!("{}ms", remaining.as_millis().clamp(1, 1000)))
