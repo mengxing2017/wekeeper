@@ -6,7 +6,7 @@ use uuid::Uuid;
 use wekeeper_api::{
     business::Actor,
     message_statistics::{
-        domain::{DetailFilter, Filter},
+        domain::{DetailFilter, Filter, Module},
         north::local::Statistics,
         south::adapter::postgres::Repository,
     },
@@ -129,6 +129,109 @@ async fn seed(pool: &PgPool, a: &Actor) -> (Uuid, Uuid, Uuid) {
     sqlx::query("INSERT INTO source_receipts(receipt_id,source_id,event_id,route_id,body_sha256,schema_version,business_unit_id) VALUES($1,$2,$3,$4,'test',2,$5)").bind(receipt).bind(source).bind(Uuid::now_v7()).bind(route).bind(unit).execute(pool).await.unwrap();
     (source, unit, receipt)
 }
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn module_snapshots_isolate_receiving_and_keep_attention_outside_the_period() {
+    let (pool, admin, schema) = isolated_pool().await;
+    let actor = actor(Uuid::now_v7());
+    let (_, _, receipt) = seed(&pool, &actor).await;
+    seed_mobile_target(&pool, &actor, "waiting_resources", 45).await;
+    let service = Statistics(Repository(pool.clone()));
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE receiving_dispatch_targets IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let mut receiving_ids = vec![];
+    for (module, field) in [
+        (Module::ReceivingTrend, "trend"),
+        (Module::ReceivingPeriods, "cards"),
+    ] {
+        let snapshot = service
+            .create_snapshot(&actor, Filter::default(), Some(module))
+            .await
+            .unwrap();
+        let projected = snapshot.projection().unwrap();
+        assert_eq!(projected["data"].as_object().unwrap().len(), 1);
+        assert!(
+            projected["data"][field]
+                .as_array()
+                .is_some_and(|entries| !entries.is_empty())
+        );
+        receiving_ids.push(snapshot.overview.id);
+    }
+    assert_ne!(receiving_ids[0], receiving_ids[1]);
+    let items = service
+        .details(
+            &actor,
+            receiving_ids[0],
+            DetailFilter {
+                object: "message".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .items;
+    assert_eq!(items[0].receipt_id, Some(receipt));
+    assert_eq!(items[0].outcome, "received");
+    assert!(
+        service
+            .details(
+                &actor,
+                receiving_ids[0],
+                DetailFilter {
+                    object: "target".into(),
+                    ..Default::default()
+                }
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        service
+            .export(&actor, receiving_ids[1])
+            .await
+            .unwrap()
+            .content
+            .contains("receiving-periods")
+    );
+    lock.rollback().await.unwrap();
+
+    for module in [
+        Module::Overview,
+        Module::SendingChannels,
+        Module::SendingTargets,
+        Module::SendingResponsibilities,
+        Module::SendingTrend,
+        Module::FailureReasons,
+        Module::FailureSummary,
+        Module::Units,
+        Module::Attention,
+    ] {
+        let snapshot = service
+            .create_snapshot(&actor, Filter::default(), Some(module))
+            .await
+            .unwrap();
+        let reloaded = service
+            .snapshot(&actor, snapshot.overview.id)
+            .await
+            .unwrap();
+        assert_eq!(
+            reloaded.projection().unwrap(),
+            snapshot.projection().unwrap()
+        );
+        match module {
+            Module::Attention => assert_eq!(snapshot.overview.summary.attention.pending, "1"),
+            Module::Overview | Module::SendingTargets => {
+                assert_eq!(snapshot.overview.summary.targets.total, "0")
+            }
+            _ => (),
+        }
+    }
+    cleanup_pool(pool, admin, schema).await;
+}
 #[tokio::test]
 #[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
 async fn aggregation_responsibilities_snapshot_export_and_authorization() {
@@ -194,6 +297,26 @@ async fn aggregation_responsibilities_snapshot_export_and_authorization() {
     assert_eq!(second.summary.targets.pending, "1");
     assert_eq!(second.summary.responsibilities.total, "3");
     assert_eq!(second.summary.responsibilities.pending, "3");
+    let scoped = service
+        .create_snapshot(&a, filter.clone(), Some(Module::SendingResponsibilities))
+        .await
+        .unwrap();
+    assert_eq!(
+        scoped.projection().unwrap()["data"]["responsibilities"]["pending"],
+        "3"
+    );
+    let scoped_details = service
+        .details(
+            &a,
+            scoped.overview.id,
+            DetailFilter {
+                object: "responsibility".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(scoped_details.items.len(), 3);
     assert!(
         second
             .channels
@@ -873,7 +996,7 @@ async fn http_authentication_wait_is_bounded_before_statistics_handler_entry() {
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri("/api/v2/admin/message-statistics/queries")
+                .uri("/api/v2/admin/message-statistics/modules/overview/queries")
                 .header("Content-Type", "application/vnd.api+json")
                 .body(Body::from(
                     r#"{"data":{"type":"message-statistics-queries","attributes":{}}}"#,
@@ -894,7 +1017,7 @@ async fn http_authentication_wait_is_bounded_before_statistics_handler_entry() {
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri("/api/v2/admin/message-statistics/queries")
+                .uri("/api/v2/admin/message-statistics/modules/overview/queries")
                 .header("Content-Type", "application/vnd.api+json")
                 .header("Origin", "http://statistics.test")
                 .header("Cookie", format!("wekeeper_session={token}"))

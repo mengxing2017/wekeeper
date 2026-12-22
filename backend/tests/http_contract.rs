@@ -1022,27 +1022,97 @@ fn unit_task_preview_has_a_server_side_context_and_rejects_unknown_fields() {
 #[tokio::test]
 async fn statistics_wire_counts_and_all_routes_require_identity() {
     use axum::response::IntoResponse;
-    use wekeeper_api::message_statistics::domain::Overview;
+    use wekeeper_api::message_statistics::domain::{Module, Overview, Snapshot};
     let fixture: Value = serde_json::from_str(include_str!(
         "../../api-contract/fixtures/message-statistics.json"
     ))
     .unwrap();
     let model: Overview = serde_json::from_value(fixture.clone()).unwrap();
-    let response =
-        http::jsonapi::singleton("message-statistics-queries", model.id, model).into_response();
-    assert_eq!(response.status(), StatusCode::OK);
-    let actual: Value =
-        serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
-    assert_eq!(
-        actual["data"]["attributes"]["summary"]["targets"]["total"],
-        "9007199254740993"
-    );
-    let mut expected = fixture;
-    expected.as_object_mut().unwrap().remove("id");
-    assert_eq!(actual["data"]["attributes"], expected);
+    for (module, path, fields) in [
+        (
+            Module::Overview,
+            "overview",
+            vec!["dispatched", "incomplete", "received", "targets"],
+        ),
+        (Module::ReceivingTrend, "receiving-trend", vec!["trend"]),
+        (Module::ReceivingPeriods, "receiving-periods", vec!["cards"]),
+        (
+            Module::SendingChannels,
+            "sending-channels",
+            vec!["channels", "unclassified"],
+        ),
+        (Module::SendingTargets, "sending-targets", vec!["targets"]),
+        (
+            Module::SendingResponsibilities,
+            "sending-responsibilities",
+            vec!["responsibilities"],
+        ),
+        (Module::SendingTrend, "sending-trend", vec!["trend"]),
+        (
+            Module::FailureSummary,
+            "failure-summary",
+            vec!["failed", "historical_risk", "not_dispatched", "unknown"],
+        ),
+        (Module::FailureReasons, "failure-reasons", vec!["failures"]),
+        (Module::Units, "units", vec!["units"]),
+        (Module::Attention, "attention", vec!["attention"]),
+    ] {
+        let snapshot = Snapshot {
+            overview: model.clone(),
+            module: Some(module),
+        };
+        let response = http::jsonapi::singleton(
+            "message-statistics-queries",
+            model.id,
+            snapshot.projection().unwrap(),
+        )
+        .into_response();
+        assert_eq!(response.status(), StatusCode::OK);
+        let actual: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        let attributes = &actual["data"]["attributes"];
+        assert_eq!(attributes["module"], path);
+        assert_eq!(attributes["filter"], fixture["filter"]);
+        assert_eq!(
+            attributes["data"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            fields
+        );
+        if module == Module::SendingTargets {
+            assert_eq!(attributes["data"]["targets"]["total"], "9007199254740993");
+        }
+        let response = app()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!(
+                        "/api/v2/admin/message-statistics/modules/{path}/queries"
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+    let removed = app()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v2/admin/message-statistics/queries")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(removed.status(), StatusCode::METHOD_NOT_ALLOWED);
     let base = "/api/v2/admin/message-statistics/queries";
     for (method, suffix) in [
-        ("POST", ""),
         ("GET", "/00000000-0000-4000-8000-000000000001"),
         ("GET", "/00000000-0000-4000-8000-000000000001/details"),
         (

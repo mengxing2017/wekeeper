@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import StatisticsOverview from './index'
-import { messageStatistics, businessDirectory, type StatisticsOverview as Overview } from './api'
+import { messageStatistics, businessDirectory, type StatisticsOverview as Overview, type StatisticsModule, type StatisticsSnapshot } from './api'
 vi.mock('../../../shared/charts/echart', () => ({ EChart: () => <div aria-label="图表" /> }))
 vi.mock('./api', () => ({
   messageStatistics: { create: vi.fn(), details: vi.fn(), export: vi.fn() },
@@ -64,6 +64,26 @@ const fixture: Overview = {
   failures: [],
   unclassified: '0',
 }
+function snapshot(module: StatisticsModule, model = fixture): StatisticsSnapshot {
+  const { summary, cards, trend, channels, failures, units, unclassified, ...metadata } = model
+  const content = {
+    overview: summary,
+    'receiving-periods': { cards },
+    'receiving-trend': { trend },
+    'sending-channels': { channels, unclassified },
+    'sending-targets': { targets: summary.targets },
+    'sending-responsibilities': { responsibilities: summary.responsibilities },
+    'sending-trend': { trend },
+    'failure-summary': { ...summary, failed: summary.targets.failed, unknown: summary.targets.unknown },
+    'failure-reasons': { failures },
+    units: { units },
+    attention: { attention: summary.attention },
+  }
+  return { ...metadata, id: `${model.id}:${module}`, module, data: content[module] } as StatisticsSnapshot
+}
+function mockModules(model = fixture) {
+  vi.mocked(messageStatistics.create).mockImplementation(async module => snapshot(module, model))
+}
 class ResizeObserver {
   observe() {}
   unobserve() {}
@@ -96,7 +116,7 @@ function show(entry = '/admin?view=statistics-overview') {
   )
 }
 it('places the statistics explanation in the filter header without a timestamp row', async () => {
-  vi.mocked(messageStatistics.create).mockResolvedValue(fixture)
+  mockModules()
   show()
 
   const explanation = await screen.findByRole('button', { name: '统计口径说明' })
@@ -110,7 +130,7 @@ it('places the statistics explanation in the filter header without a timestamp r
 })
 
 it('shows the channel counting note only when opening the icon beside the sending metric', async () => {
-  vi.mocked(messageStatistics.create).mockResolvedValue(fixture)
+  mockModules()
   show('/admin?view=statistics-sending')
 
   const metric = await screen.findByRole('combobox', { name: '发送比较指标' })
@@ -123,7 +143,7 @@ it('shows the channel counting note only when opening the icon beside the sendin
 })
 
 it('shows the unit ranking note only when opening the icon beside the unit metric', async () => {
-  vi.mocked(messageStatistics.create).mockResolvedValue(fixture)
+  mockModules()
   show('/admin?view=statistics-units')
 
   const metric = await screen.findByRole('combobox', { name: '单位比较指标' })
@@ -136,7 +156,7 @@ it('shows the unit ranking note only when opening the icon beside the unit metri
 })
 
 it('puts the failure counting notes in the unknown results card header', async () => {
-  vi.mocked(messageStatistics.create).mockResolvedValue({
+  mockModules({
     ...fixture,
     summary: { ...fixture.summary, historical_risk: '3' },
   })
@@ -158,7 +178,7 @@ it.each([
   ['最终失败', 'target', 'failed', '3', '项'],
   ['未知结果', 'target', 'unknown', '4', '项'],
 ])('shows the %s count and opens its matching details', async (label, object, outcome, value, unit) => {
-  vi.mocked(messageStatistics.create).mockResolvedValue({
+  mockModules({
     ...fixture,
     summary: {
       ...fixture.summary,
@@ -175,7 +195,7 @@ it.each([
   fireEvent.click(within(card).getByRole('button', { name: `查看${label}明细` }))
   await waitFor(() =>
     expect(messageStatistics.details).toHaveBeenCalledWith(
-      'snapshot',
+      'snapshot:failure-summary',
       expect.objectContaining({ object, outcome, page: 1 }),
       expect.anything(),
     ),
@@ -184,7 +204,7 @@ it.each([
 })
 
 it('keeps targets and independent phone responsibilities separate and drills into the same version', async () => {
-  vi.mocked(messageStatistics.create).mockResolvedValue(fixture)
+  mockModules()
   vi.mocked(messageStatistics.details).mockResolvedValue({
     items: [],
     has_more: false,
@@ -196,7 +216,7 @@ it('keeps targets and independent phone responsibilities separate and drills int
   fireEvent.click(screen.getByText('处理中 3').closest('button')!)
   await waitFor(() =>
     expect(messageStatistics.details).toHaveBeenCalledWith(
-      'snapshot',
+      'snapshot:sending-responsibilities',
       expect.objectContaining({ object: 'responsibility', outcome: 'pending', page: 1 }),
       expect.anything(),
     ),
@@ -206,27 +226,39 @@ it('keeps targets and independent phone responsibilities separate and drills int
   ).toBeTruthy()
 })
 it('shows a compact overview and moves detailed analysis to its own view', async () => {
-  vi.mocked(messageStatistics.create).mockResolvedValue(fixture)
+  mockModules()
   show()
   expect(await screen.findByText('接收消息（条）')).toBeTruthy()
   expect(screen.getByText('最终失败目标（项）')).toBeTruthy()
-  expect(screen.getByText('当前关注（不限所选日期）')).toBeTruthy()
+  expect(await screen.findByText('当前关注（不限所选日期）')).toBeTruthy()
   expect(screen.queryByText('应执行责任 3 项')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '发送分析' }))
   expect(await screen.findByText('应执行责任 3 项')).toBeTruthy()
 })
-it('shows query failure without treating it as zero messages', async () => {
-  vi.mocked(messageStatistics.create).mockRejectedValue(new Error('数据库暂不可用'))
+it('renders the receiving trend without waiting for a slow overview and isolates its error', async () => {
+  let rejectOverview!: (error: Error) => void
+  vi.mocked(messageStatistics.create).mockImplementation(async module => {
+    if (module === 'overview') return new Promise((_, reject) => { rejectOverview = reject })
+    return snapshot(module)
+  })
   show()
-  expect(await screen.findByText('统计查询失败：数据库暂不可用')).toBeTruthy()
-  expect(screen.queryByText('应执行责任 0 项')).toBeNull()
+  expect(await screen.findByRole('region', { name: '接收消息趋势图' })).toBeTruthy()
+  expect(screen.queryByText('接收消息（条）')).toBeNull()
+  rejectOverview(new Error('数据库暂不可用'))
+  expect(await screen.findByText('期间概况统计查询失败：数据库暂不可用')).toBeTruthy()
+  expect(screen.getByRole('region', { name: '接收消息趋势图' })).toBeTruthy()
   expect(screen.getByRole('button', { name: '刷新' })).toBeTruthy()
+  vi.mocked(messageStatistics.create).mockClear()
+  mockModules()
+  fireEvent.click(screen.getByRole('button', { name: '重试' }))
+  expect(await screen.findByText('接收消息（条）')).toBeTruthy()
+  expect(vi.mocked(messageStatistics.create).mock.calls.map(([module]) => module)).toEqual(['overview'])
 })
 
 it('shows a statistics timeout without returning zero counts or automatically retrying', async () => {
   vi.mocked(messageStatistics.create).mockRejectedValue(new Error('统计查询超时，请稍后重试'))
-  show()
-  expect(await screen.findByText('统计查询失败：统计查询超时，请稍后重试')).toBeTruthy()
+  show('/admin?view=statistics-units')
+  expect(await screen.findByText('业务单位统计查询失败：统计查询超时，请稍后重试')).toBeTruthy()
   expect(screen.queryByText('应执行责任 0 项')).toBeNull()
   expect(messageStatistics.create).toHaveBeenCalledTimes(1)
   expect(screen.getByRole('button', { name: '刷新' })).toBeTruthy()
@@ -241,15 +273,12 @@ it('waits for a matching channel snapshot before drilling down and preserves the
     targets: { ...zero, total: '1', sent: '1' },
     responsibilities: { ...zero, total: '3', sent: '3' },
   }
-  let finish: (value: Overview) => void = () => {}
-  vi.mocked(messageStatistics.create)
-    .mockResolvedValueOnce({ ...fixture, channels: [channel] })
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve
-        }),
-    )
+  let finish: (value: StatisticsSnapshot) => void = () => {}
+  vi.mocked(messageStatistics.create).mockImplementation(async (module, filter) => {
+    if (module !== 'sending-channels') return snapshot(module)
+    if (!filter.channel) return snapshot(module, { ...fixture, channels: [channel] })
+    return new Promise((resolve) => { finish = resolve })
+  })
   vi.mocked(messageStatistics.details).mockResolvedValue({
     items: [],
     has_more: false,
@@ -268,20 +297,21 @@ it('waits for a matching channel snapshot before drilling down and preserves the
   )
   await waitFor(() =>
     expect(messageStatistics.create).toHaveBeenCalledWith(
+      'sending-channels',
       expect.objectContaining({ channel: 'mobile', client_kind: 'wechat' }),
       expect.anything(),
     ),
   )
   expect(messageStatistics.details).not.toHaveBeenCalled()
-  finish({
+  finish(snapshot('sending-channels', {
     ...fixture,
     id: 'channel-snapshot',
     filter: { ...fixture.filter, channel: 'mobile', client_kind: 'wechat' },
     channels: [channel],
-  })
+  }))
   await waitFor(() =>
     expect(messageStatistics.details).toHaveBeenCalledWith(
-      'channel-snapshot',
+      'channel-snapshot:sending-channels',
       expect.objectContaining({ object: 'target', outcome: 'sent' }),
       expect.anything(),
     ),
