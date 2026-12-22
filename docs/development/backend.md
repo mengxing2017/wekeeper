@@ -28,6 +28,8 @@ SQLx migration 放在 `backend/migrations/`，版本递增且 forward-only，普
 
 `/api/v1/device-control/channel` 是设备控制通道，经专用设备凭据认证。处理器位于 `distribution/north/remote/device_control.rs`，只承担传输，不在帧处理中执行 SQL 或业务发送。浏览器 Cookie 不能替代设备凭据。
 
+控制版本仍为 2。新 API 的 WSS 帧默认声明 `execution_busy_feedback_v1`，无需配置。设备仅在当次连接见到此能力后发送 `execution_rejections` / `execution_slot_releases`，分别等待 `execution_rejection_acks` / `execution_slot_release_acks`；反馈不替代成功收件回执或最终结果。先升级参与签发、WSS 与结算的全部 API 实例，再部署发送新反馈的设备版本。已有新状态时，不切回无法识别这些状态的服务版本。
+
 生产 Caddy 的 `/api/*` reverse proxy 自动转发 WebSocket 升级，文档路由不能覆盖它。验收需合法隔离设备的 101 握手与双向帧；401 或普通 GET 200 都不能证明连接成功。日志不打印令牌。
 
 完成改动后执行[测试与验收](testing.md)，接口变更同时更新[契约](contracts-and-auth.md)。
