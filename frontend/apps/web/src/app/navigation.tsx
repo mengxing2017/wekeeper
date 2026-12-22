@@ -31,6 +31,7 @@ export const DEFAULT_ADMIN_VIEW = 'statistics-overview'
 export const DEFAULT_ADMIN_URL = `/admin?view=${DEFAULT_ADMIN_VIEW}`
 export type NavigationDomain = 'overview' | 'source' | 'wecom' | 'mobile' | 'support'
 export const navigationDomains = [
+  { key: 'overview', label: '统计分析', icon: <BarChartOutlined /> },
   { key: 'source', label: '消息接收管理', icon: <MessageOutlined /> },
   { key: 'mobile', label: '移动端分发管理', icon: <MobileOutlined /> },
   { key: 'wecom', label: '企业微信分发管理', icon: <TeamOutlined /> },
@@ -38,7 +39,7 @@ export const navigationDomains = [
 ] as const
 export type NavigationPage =
   | {kind: 'mobile-target-bindings'}
-  | {kind: 'statistics-overview' | 'mobile-dispatch-records' | 'mobile-device-queue' | 'mobile-delivery-exchanges' | 'groups' | 'broadcast-tasks' | 'execution-devices' | 'mobile-business-schemes' | 'mobile-manual-tasks' | 'mobile-manual-compose' | 'mobile-task-detail' | 'mobile-targets' | 'wecom-senders' | 'audit' | 'wecom-assets' | 'wecom-directory' | 'administrators' | 'source-credentials' | 'ad-materials' | 'ad-placements' | 'ad-material-detail' | 'keyword-rules' | 'source-automation-tasks'}
+  | {kind: 'statistics-overview' | 'statistics-receiving' | 'statistics-sending' | 'statistics-failures' | 'statistics-units' | 'mobile-dispatch-records' | 'mobile-device-queue' | 'mobile-delivery-exchanges' | 'groups' | 'broadcast-tasks' | 'execution-devices' | 'mobile-business-schemes' | 'mobile-manual-tasks' | 'mobile-manual-compose' | 'mobile-task-detail' | 'mobile-targets' | 'wecom-senders' | 'audit' | 'wecom-assets' | 'wecom-directory' | 'administrators' | 'source-credentials' | 'ad-materials' | 'ad-placements' | 'ad-material-detail' | 'keyword-rules' | 'source-automation-tasks'}
   | {kind: 'receiving-configurations'; channel: 'mobile' | 'wecom'}
   | {kind: 'source-routes'; mode: 'receipts' | 'configuration'}
 
@@ -54,7 +55,11 @@ export interface NavigationItem {
   parentKey?: string
 }
 export const navigation: NavigationItem[] = [
-  {key:DEFAULT_ADMIN_VIEW,page:{kind:'statistics-overview'},label:'统计概览',description:'接收趋势、周期消息量、业务单位与各通道发送结果。',domain:'overview',topLevel:true,icon:<BarChartOutlined/>},
+  {key:DEFAULT_ADMIN_VIEW,page:{kind:'statistics-overview'},label:'统计概览',description:'查看消息接收和发送结果概览。',domain:'overview',icon:<BarChartOutlined/>},
+  {key:'statistics-receiving',page:{kind:'statistics-receiving'},label:'接收趋势',description:'查看消息接收趋势与周期对比。',domain:'overview',icon:<BarChartOutlined/>},
+  {key:'statistics-sending',page:{kind:'statistics-sending'},label:'发送分析',description:'按发送途径查看目标与执行责任。',domain:'overview',icon:<SendOutlined/>},
+  {key:'statistics-failures',page:{kind:'statistics-failures'},label:'失败与核对',description:'查看未下发、失败与未知结果。',domain:'overview',icon:<HistoryOutlined/>},
+  {key:'statistics-units',page:{kind:'statistics-units'},label:'业务单位',description:'按业务单位查看统计。',domain:'overview',icon:<ApartmentOutlined/>},
   {key:'mobile-dispatch-records',page:{kind:'mobile-dispatch-records'},label:'自动任务下发记录',description:'追踪自动来源的目标责任项、创建失败与执行结果。',domain:'mobile',icon:<HistoryOutlined/>},
   {key:'mobile-device-queue',page:{kind:'mobile-device-queue'},label:'手机设备队列',description:'查看手机占用、等待目标和计划重评时间。',domain:'mobile',icon:<OrderedListOutlined/>},
   {

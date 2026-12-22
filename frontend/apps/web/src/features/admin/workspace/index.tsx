@@ -89,7 +89,10 @@ function Admin({ user, logout }: { user: User; logout: () => Promise<void> }) {
     }
     next.set('view', view)
     next.delete('subview')
-    for (const key of [...next.keys()]) if (key.startsWith('stats_')) next.delete(key)
+    const statisticsViews = ['statistics-overview', 'statistics-receiving', 'statistics-sending', 'statistics-failures', 'statistics-units']
+    if (!statisticsViews.includes(view) || !statisticsViews.includes(previous.get('view') ?? DEFAULT_ADMIN_VIEW)) {
+      for (const key of [...next.keys()]) if (key.startsWith('stats_')) next.delete(key)
+    } else next.delete('stats_tab')
     return next
   })
   const updateDeviceLocation = (key: 'device_id' | 'page', value?: string) => setParams(previous => {
@@ -101,7 +104,11 @@ function Admin({ user, logout }: { user: User; logout: () => Promise<void> }) {
   const refresh = async () => { await cache.invalidateQueries({queryKey:['business']}) }
   function renderPage(page: NavigationPage) {
     switch (page.kind) {
-      case 'statistics-overview': return <Suspense fallback={<p role="status">正在加载统计…</p>}><StatisticsOverview /></Suspense>
+      case 'statistics-overview':
+      case 'statistics-receiving':
+      case 'statistics-sending':
+      case 'statistics-failures':
+      case 'statistics-units': return <Suspense fallback={<p role="status">正在加载统计…</p>}><StatisticsOverview /></Suspense>
       case 'mobile-dispatch-records': return <MobileDispatchRecords />
       case 'mobile-delivery-exchanges': return <MobileDeliveryExchanges />
       case 'mobile-device-queue': return <MobileDeviceQueue key={location.search} />

@@ -1,6 +1,10 @@
 // Static help URLs contain no business identifiers or credentials.
 export const pageHelp: Record<string, string> = {
   'statistics-overview': 'operator/message-statistics',
+  'statistics-receiving': 'operator/message-statistics',
+  'statistics-sending': 'operator/message-statistics',
+  'statistics-failures': 'operator/message-statistics',
+  'statistics-units': 'operator/message-statistics',
   'source-credentials': 'operator/source-access',
   'ad-materials': 'operator/source-access',
   'ad-placements': 'operator/source-access',

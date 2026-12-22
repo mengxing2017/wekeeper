@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
-import { Button, Empty, Select, Space, Table } from 'antd'
+import { Button, Empty, Popover, Select, Space, Table } from 'antd'
+import { InfoCircleOutlined } from '@ant-design/icons'
 import type { Bucket, Counts, Breakdown, DetailFilter, StatisticsOverview } from './api'
 import { receiptReasonLabels } from './api'
 import { ComparisonChart } from '../../../shared/charts/comparison'
@@ -264,24 +265,34 @@ export function GroupCharts({
   return (
     <>
       {!compact && (
-        <Select
-          aria-label={units ? '单位比较指标' : '发送比较指标'}
-          style={{ minWidth: 200 }}
-          value={metric}
-          onChange={setMetric}
-          options={[
-            { value: 'targets', label: '群目标结果（项）' },
-            { value: 'responsibilities', label: '执行责任结果（项）' },
-            ...(units ? [{ value: 'received', label: '接收量（条）' }] : []),
-            { value: 'allRate', label: '成功/全部目标' },
-            { value: 'settledRate', label: '成功/明确结果' },
-          ]}
-        />
-      )}
-      {units && (
-        <p>
-          按{title}排序，显示前 {rows.length} / 共 {data.length} 个业务单位。完整范围见下方数据表。
-        </p>
+        <Space size="small">
+          <Select
+            aria-label={units ? '单位比较指标' : '发送比较指标'}
+            style={{ minWidth: 200 }}
+            value={metric}
+            onChange={setMetric}
+            options={[
+              { value: 'targets', label: '群目标结果（项）' },
+              { value: 'responsibilities', label: '执行责任结果（项）' },
+              ...(units ? [{ value: 'received', label: '接收量（条）' }] : []),
+              { value: 'allRate', label: '成功/全部目标' },
+              { value: 'settledRate', label: '成功/明确结果' },
+            ]}
+          />
+          <Popover
+            trigger="click"
+            title={units ? '业务单位排序说明' : '发送途径统计口径'}
+            content={
+              <div style={{ maxWidth: 280 }}>
+                {units
+                  ? `按${title}排序，显示前 ${rows.length} / 共 ${data.length} 个业务单位。完整范围见下方数据表。`
+                  : '同一来源消息可涉及多个发送途径，途径消息数不可直接相加'}
+              </div>
+            }
+          >
+            <Button type="text" size="small" aria-label={units ? '业务单位排序说明' : '发送途径统计口径说明'} icon={<InfoCircleOutlined />} />
+          </Popover>
+        </Space>
       )}
       <ComparisonChart
         title={title}

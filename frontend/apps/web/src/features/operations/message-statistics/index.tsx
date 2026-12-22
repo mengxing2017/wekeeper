@@ -7,7 +7,9 @@ import {
   Card,
   Col,
   Drawer,
+  Flex,
   Input,
+  Popover,
   Row,
   Select,
   Space,
@@ -15,9 +17,11 @@ import {
   Table,
   Tabs,
   Tag,
+  theme,
   Typography,
   Skeleton,
 } from 'antd'
+import { InfoCircleOutlined } from '@ant-design/icons'
 import {
   messageStatistics,
   businessDirectory,
@@ -34,7 +38,6 @@ import {
   Trend,
   OutcomeTrend,
   ResultChart,
-  MessageChart,
   GroupCharts,
   FailureCharts,
   count,
@@ -117,7 +120,7 @@ function Details({
         <Alert
           type="error"
           title={q.error.message}
-          action={<Button onClick={onRefresh}>同步刷新统计</Button>}
+          action={<Button autoInsertSpace={false} onClick={onRefresh}>刷新</Button>}
         />
       )}
       <Table<Detail>
@@ -183,7 +186,10 @@ function Details({
   )
 }
 export default function StatisticsOverview() {
+  const { token } = theme.useToken()
   const [params, setParams] = useSearchParams()
+  const [advanced,setAdvanced]=useState(false)
+  const [customRange,setCustomRange]=useState(false)
   const [storedDetail, setDetail] = useState<{
     snapshot: string
     filter: DetailFilter
@@ -311,7 +317,12 @@ export default function StatisticsOverview() {
       URL.revokeObjectURL(url)
     },
   })
-  const tab = params.get('stats_tab') ?? 'overview'
+  const requestedView = params.get('view') ?? 'statistics-overview'
+  const tab = requestedView === 'statistics-overview' ? (params.get('stats_tab') ?? 'overview') : requestedView.replace('statistics-', '')
+  function selectTab(value: string) {
+    closeDetail()
+    setParams(previous => { const next = new URLSearchParams(previous); next.set('view', value === 'overview' ? 'statistics-overview' : `statistics-${value}`); next.delete('stats_tab'); return next })
+  }
   const received = (
     <>
       <Typography.Paragraph>
@@ -354,19 +365,25 @@ export default function StatisticsOverview() {
       const n = new URLSearchParams(previous)
       n.set('stats_channel', channel)
       n.set('stats_client_kind', client)
-      n.set('stats_tab', 'sending')
+      n.set('view', 'statistics-sending')
+      n.delete('stats_tab')
       return n
     })
   }
   function content(d: StatisticsOverview) {
     switch (tab) {
       case 'receiving':
-        return received
+        return <Space orientation="vertical" style={{width:'100%'}}>
+          <Row gutter={[12,12]}>{d.cards.map(c=><Col key={c.key} xs={12} xl={6}><Card size="small" title={`${titles[c.key]}接收（条）`}><Statistic value={c.count} formatter={()=>count(c.count)}/><Typography.Text type="secondary">前期同进度 {count(c.previous)} 条；变化 {change(c.count,c.previous)}</Typography.Text></Card></Col>)}</Row>
+          <Typography.Text type="secondary">周期卡片不受通道、客户端及主图日期影响。</Typography.Text>
+          <Card title="接收消息趋势（条）">{received}</Card>
+        </Space>
       case 'sending':
         return (
           <>
-            <Alert type="info" title="同一来源消息可涉及多个发送途径，途径消息数不可直接相加" />
             <GroupCharts data={d.channels} onSelect={selectChannel} />
+            <Row gutter={[12,12]}><Col xs={24} lg={12}><Card title="群目标结果（项）"><p>群目标 {count(d.summary.targets.total)} 项；成功/全部目标 {ratio(d.summary.targets)}，成功/明确结果 {ratio(d.summary.targets, true)}</p><ResultChart title="群目标结果" value={d.summary.targets} onSelect={outcome=>open({object:'target',outcome})}/></Card></Col><Col xs={24} lg={12}><Card title="执行责任结果（项）"><p>应执行责任 {count(d.summary.responsibilities.total)} 项</p><ResultChart title="执行责任结果" value={d.summary.responsibilities} onSelect={outcome=>open({object:'responsibility',outcome})}/></Card></Col></Row>
+            <Card title="目标结果趋势（项）"><OutcomeTrend buckets={d.trend} onSelect={(bucket,outcome)=>open({object:'target',bucket,outcome})}/></Card>
             <Button onClick={() => open({ object: 'responsibility' })}>查看独立执行责任</Button>
           </>
         )
@@ -381,22 +398,40 @@ export default function StatisticsOverview() {
       case 'failures':
         return (
           <Space orientation="vertical" style={{ width: '100%' }}>
-            <Space wrap>
-              <Button onClick={() => open({ object: 'message', outcome: 'not_dispatched' })}>
-                未下发消息 {count(d.summary.not_dispatched)} 条
-              </Button>
-              <Button onClick={() => open({ object: 'target', outcome: 'failed' })}>
-                最终失败 {count(d.summary.targets.failed)} 项
-              </Button>
-              <Button onClick={() => open({ object: 'target', outcome: 'unknown' })}>
-                结果未知 {count(d.summary.targets.unknown)} 项
-              </Button>
-            </Space>
-            <Alert
-              type="info"
-              title={`历史未知风险涉及 ${count(d.summary.historical_risk)} 个目标，与当前结果桶有交集，不加入失败合计。`}
-              description="未下发、最终失败和失败尝试是不同计数单位；超时或尚无反馈不等于确定未发送。"
-            />
+            <Row gutter={[12, 12]}>
+              {([
+                { label: '未下发消息', value: d.summary.not_dispatched, unit: '条', object: 'message', outcome: 'not_dispatched', color: token.colorText },
+                { label: '最终失败', value: d.summary.targets.failed, unit: '项', object: 'target', outcome: 'failed', color: token.colorError },
+                { label: '未知结果', value: d.summary.targets.unknown, unit: '项', object: 'target', outcome: 'unknown', color: token.colorWarningText },
+              ] as const).map(({ label, value, unit, object, outcome, color }) => (
+                <Col key={outcome} xs={24} md={8}>
+                  <Card size="small" title={
+                    <Space size="small">
+                      <span>{label}</span>
+                      {outcome === 'unknown' && (
+                        <Popover
+                          trigger="click"
+                          title="失败与核对统计口径"
+                          content={
+                            <Space orientation="vertical" style={{ maxWidth: 320 }}>
+                              <Typography.Text>历史未知风险涉及 {count(d.summary.historical_risk)} 个目标，与当前结果桶有交集，不加入失败合计。</Typography.Text>
+                              <Typography.Text>未下发、最终失败和失败尝试是不同计数单位；超时或尚无反馈不等于确定未发送。</Typography.Text>
+                            </Space>
+                          }
+                        >
+                          <Button type="text" size="small" aria-label="失败与核对统计口径说明" icon={<InfoCircleOutlined />} />
+                        </Popover>
+                      )}
+                    </Space>
+                  }>
+                    <Flex align="center" justify="space-between" wrap gap="small">
+                      <Statistic value={value} formatter={() => count(value)} styles={{ content: { color } }} suffix={<Typography.Text type="secondary">{unit}</Typography.Text>} />
+                      <Button type="link" size="small" aria-label={`查看${label}明细`} onClick={() => open({ object, outcome })}>查看明细</Button>
+                    </Flex>
+                  </Card>
+                </Col>
+              ))}
+            </Row>
             <FailureCharts failures={d.failures} onSelect={open} />
             <Table
               rowKey={(r) => `${r.object}:${r.reason_code}`}
@@ -435,76 +470,17 @@ export default function StatisticsOverview() {
           </Space>
         )
       default:
-        return (
-          <Space orientation="vertical" style={{ width: '100%' }}>
-            <Row gutter={[16, 16]}>
-              {d.cards.map((c) => (
-                <Col key={c.key} xs={24} sm={12} xl={6}>
-                  <Card title={`${titles[c.key]}接收（条）`}>
-                    <Statistic value={c.count} formatter={() => count(c.count)} />
-                    <Typography.Text>前期同进度 {count(c.previous)} 条；变化 {change(c.count, c.previous)}</Typography.Text>
-                  </Card>
-                </Col>
-              ))}
-            </Row>
-            <Typography.Paragraph type="secondary">
-              四张周期卡片跟随平台、业务单位、路由和来源方式；不受通道、客户端和主图日期范围影响。
-            </Typography.Paragraph>
-            <Card title="所选期间消息结果（条）">
-              <MessageChart summary={d.summary} onSelect={open} />
-            </Card>
-            <Row gutter={[16, 16]}>
-              <Col xs={24} lg={12}>
-                <Card title="群目标结果（项）">
-                  <p>
-                    群目标 {count(d.summary.targets.total)} 项；成功/全部目标{' '}
-                    {ratio(d.summary.targets)}，成功/明确结果 {ratio(d.summary.targets, true)}
-                  </p>
-                  <ResultChart
-                    title="群目标结果"
-                    value={d.summary.targets}
-                    onSelect={(outcome) => open({ object: 'target', outcome })}
-                  />
-                </Card>
-              </Col>
-              <Col xs={24} lg={12}>
-                <Card title="执行责任结果（项）">
-                  <p>应执行责任 {count(d.summary.responsibilities.total)} 项</p>
-                  <ResultChart
-                    title="执行责任结果"
-                    value={d.summary.responsibilities}
-                    onSelect={(outcome) => open({ object: 'responsibility', outcome })}
-                  />
-                </Card>
-              </Col>
-            </Row>
-            <Row gutter={[16, 16]}>
-              <Col xs={24} xl={12}>
-                <Card title="接收消息趋势（条）">{received}</Card>
-              </Col>
-              <Col xs={24} xl={12}>
-                <Card title="目标结果趋势（项）">
-                  <OutcomeTrend
-                    buckets={d.trend}
-                    onSelect={(bucket, outcome) => open({ object: 'target', bucket, outcome })}
-                  />
-                </Card>
-              </Col>
-            </Row>
-            <Card title="发送途径对比（所选期间）">
-              <GroupCharts compact data={d.channels} onSelect={selectChannel} />
-            </Card>
-            <Card title="当前关注（全部未结束目标，不限主图日期）">
-              <p>共 {count(d.summary.attention.total)} 项</p>
-              <ResultChart
-                attention
-                title="当前关注"
-                value={d.summary.attention}
-                onSelect={(outcome) => open({ object: 'target', outcome, attention: true })}
-              />
-            </Card>
-          </Space>
-        )
+        return <Space orientation="vertical" style={{width:'100%'}}>
+          <Row gutter={[12,12]}>{[
+            {label:'接收消息',value:d.summary.received,unit:'条',filter:{object:'message'} as DetailFilter},
+            {label:'已下发消息',value:d.summary.dispatched,unit:'条'},
+            {label:'最终失败目标',value:d.summary.targets.failed,unit:'项',filter:{object:'target',outcome:'failed'} as DetailFilter},
+            {label:'结果未知目标',value:d.summary.targets.unknown,unit:'项',filter:{object:'target',outcome:'unknown'} as DetailFilter},
+          ].map(item=><Col key={item.label} xs={12} xl={6}><Card size="small"><Typography.Text type="secondary">{item.label}（{item.unit}）</Typography.Text><Statistic value={item.value} formatter={()=>count(item.value)}/>{item.filter&&<Button type="link" onClick={()=>open(item.filter!)}>查看明细</Button>}</Card></Col>)}</Row>
+          <Row gutter={[12,12]}><Col xs={24} xl={15}><Card title="接收消息趋势（条）" extra={<Button type="link" onClick={()=>selectTab('receiving')}>接收分析</Button>}>{received}</Card></Col>
+          <Col xs={24} xl={9}><Card title="群目标结果（项）" extra={<Button type="link" onClick={()=>selectTab('sending')}>发送分析</Button>}><p>所选期间 · 共 {count(d.summary.targets.total)} 项</p><Table size="small" rowKey="key" pagination={false} dataSource={(['sent','failed','unknown','pending'] as const).map(key=>({key,label:outcomeNames[key],value:d.summary.targets[key]}))} columns={[{title:'状态',dataIndex:'label'},{title:'目标数',dataIndex:'value',render:count},{title:'明细',render:(_,row)=><Button type="link" onClick={()=>open({object:'target',outcome:row.key})}>查看</Button>}]} /></Card></Col></Row>
+          <Card size="small" title="当前关注（不限所选日期）" extra={<Button onClick={()=>open({object:'target',attention:true})}>查看关注明细</Button>}>筛选范围内尚未结束的目标 · {count(d.summary.attention.total)} 项</Card>
+        </Space>
     }
   }
   return (
@@ -514,176 +490,34 @@ export default function StatisticsOverview() {
       size="large"
       style={{ width: '100%', minWidth: 0 }}
     >
-      <Space wrap>
-        <label>
-          开始日期{' '}
-          <input
-            aria-label="统计开始日期"
-            type="date"
-            max={dateAt()}
-            value={filter.start ?? dateAt(-29)}
-            onChange={(e) => set('start', e.target.value)}
-          />
-        </label>
-        <label>
-          结束日期{' '}
-          <input
-            aria-label="统计结束日期"
-            type="date"
-            max={dateAt()}
-            value={filter.end ?? dateAt()}
-            onChange={(e) => set('end', e.target.value)}
-          />
-        </label>
-        <Select
-          aria-label="统计粒度"
-          value={filter.grain ?? 'day'}
-          onChange={(v) => set('grain', v)}
-          options={Object.entries({
-            hour: '小时',
-            day: '日',
-            week: '周',
-            month: '月',
-            year: '年',
-          }).map(([value, label]) => ({ value, label }))}
-        />
-        <Select
-          aria-label="来源平台"
-          allowClear
-          placeholder="所有来源平台"
-          style={{ minWidth: 160 }}
-          value={filter.platform_id}
-          onChange={(v) => set('platform_id', v)}
-          options={platforms.data?.map((p) => ({ value: p.id, label: p.name }))}
-        />
-        <Select
-          aria-label="业务单位"
-          allowClear
-          disabled={!filter.platform_id}
-          placeholder="所有业务单位"
-          style={{ minWidth: 160 }}
-          value={filter.business_unit_id}
-          onChange={(v) => set('business_unit_id', v)}
-          options={units.data?.map((u) => ({ value: u.id, label: u.name }))}
-        />
-
-        <Select
-          aria-label="来源方式"
-          value={filter.source_kind ?? 'all'}
-          onChange={(v) => set('source_kind', v)}
-          options={[
-            { value: 'all', label: '全部来源' },
-            { value: 'source_route', label: '来源自动分发' },
-            { value: 'manual', label: '手动任务' },
-          ]}
-        />
-      </Space>
-      <details>
-        <summary>高级筛选</summary>
-        <Space wrap>
-          {' '}
-          <Input.Search
-            aria-label="路由筛选"
-            placeholder="路由标识（可选）"
-            style={{ width: 180 }}
-            key={filter.route_id}
-            defaultValue={filter.route_id}
-            onSearch={(v) => set('route_id', v)}
-          />{' '}
-          <Select
-            aria-label="发送通道"
-            allowClear
-            placeholder="所有通道"
-            value={filter.channel}
-            onChange={(v) => set('channel', v)}
-            options={[
-              { value: 'wecom', label: '企业微信官方' },
-              { value: 'mobile', label: '手机分发' },
-            ]}
-          />
-          <Select
-            aria-label="客户端类型"
-            allowClear
-            placeholder="所有客户端"
-            value={filter.client_kind}
-            onChange={(v) => set('client_kind', v)}
-            options={[
-              { value: 'wecom', label: '企业微信' },
-              { value: 'wechat', label: '个人微信' },
-              { value: 'unclassified', label: '未识别' },
-            ]}
-          />
+      <Card size="small" title={
+        <Space size="small">
+          <span>统计筛选</span>
+          {data && (
+            <Popover trigger="click" title="统计口径" content={<div style={{maxWidth:320}}>按接收或确认归属时间统计。指标版本：{data.metric_version}。结果为查询时的持久事实；不代表群成员已读。</div>}>
+              <Button type="text" size="small" aria-label="统计口径说明" icon={<InfoCircleOutlined />} />
+            </Popover>
+          )}
         </Space>
-      </details>
-      <Space wrap>
-        {[
-          ['今日', dateAt(), dateAt()],
-          ['近 7 天', dateAt(-6), dateAt()],
-          ['近 30 天', dateAt(-29), dateAt()],
-          ['本月', `${dateAt().slice(0, 7)}-01`, dateAt()],
-          ['本年', `${dateAt().slice(0, 4)}-01-01`, dateAt()],
-        ].map(([label, start, end]) => (
-          <Button key={label} onClick={() => range(start, end)}>
-            {label}
-          </Button>
-        ))}
-        <Button
-          loading={q.isFetching}
-          onClick={() => {
-            closeDetail()
-            void q.refetch()
-          }}
-        >
-          刷新统计
-        </Button>
-        <Button
-          disabled={!data || q.isFetching || !!q.error}
-          loading={download.isPending}
-          onClick={() => download.mutate()}
-        >
-          导出汇总 CSV
-        </Button>
-      </Space>
-      <Space wrap>
-        {Object.entries(filter).map(([key, value]) => (
-          <Tag key={key} closable onClose={() => set(key, undefined)}>
-            {
-              (
-                {
-                  start: '开始日期',
-                  end: '结束日期',
-                  grain: '粒度',
-                  platform_id: '来源平台',
-                  business_unit_id: '业务单位',
-                  route_id: '路由',
-                  source_kind: '来源方式',
-                  channel: '发送通道',
-                  client_kind: '客户端',
-                } as Record<string, string>
-              )[key]
-            }
-            ：
-            {key === 'platform_id'
-              ? (platforms.data?.find((p) => p.id === value)?.name ?? value)
-              : key === 'business_unit_id'
-                ? (units.data?.find((u) => u.id === value)?.name ?? value)
-                : (filterValueNames[value] ?? value)}
-          </Tag>
-        ))}
-        <Button
-          onClick={() => {
-            closeDetail()
-            setParams((previous) => {
-              const next = new URLSearchParams(previous)
-              for (const key of [...next.keys()])
-                if (key.startsWith('stats_') && key !== 'stats_tab') next.delete(key)
-              return next
-            })
-          }}
-        >
-          清空筛选
-        </Button>
-      </Space>
+      } extra={<Space wrap><Button autoInsertSpace={false} loading={q.isFetching} onClick={()=>{closeDetail();void q.refetch()}}>刷新</Button><Button disabled={!data||q.isFetching||!!q.error} loading={download.isPending} onClick={()=>download.mutate()}>导出汇总 CSV</Button></Space>}>
+        <Space wrap>
+          <label>时间范围 <Select aria-label="时间范围" style={{minWidth:130}} value={customRange?'custom':(!filter.start&&!filter.end)||(filter.start===dateAt(-29)&&filter.end===dateAt())?'30':filter.start===dateAt()&&filter.end===dateAt()?'today':filter.start===dateAt(-6)&&filter.end===dateAt()?'7':filter.start===`${dateAt().slice(0,7)}-01`&&filter.end===dateAt()?'month':filter.start===`${dateAt().slice(0,4)}-01-01`&&filter.end===dateAt()?'year':'custom'} onChange={value=>{if(value==='today')range(dateAt(),dateAt());else if(value==='7')range(dateAt(-6),dateAt());else if(value==='30')range(dateAt(-29),dateAt());else if(value==='month')range(`${dateAt().slice(0,7)}-01`,dateAt());else if(value==='year')range(`${dateAt().slice(0,4)}-01-01`,dateAt());else setCustomRange(true);if(value!=='custom')setCustomRange(false)}} options={[{value:'today',label:'今日'},{value:'7',label:'近 7 天'},{value:'30',label:'近 30 天'},{value:'month',label:'本月'},{value:'year',label:'本年'},{value:'custom',label:'自定义'}]}/></label>
+          <label>来源方式 <Select aria-label="来源方式" value={filter.source_kind??'all'} onChange={v=>set('source_kind',v)} options={[{value:'all',label:'全部来源'},{value:'source_route',label:'来源自动分发'},{value:'manual',label:'手动任务'}]}/></label>
+          <label>来源平台 <Select aria-label="来源平台" allowClear placeholder="全部平台" style={{minWidth:160}} value={filter.platform_id} onChange={v=>set('platform_id',v)} options={platforms.data?.map(p=>({value:p.id,label:p.name}))}/></label>
+          <Button onClick={()=>setAdvanced(!advanced)} aria-expanded={advanced} aria-controls="statistics-advanced">更多筛选</Button>
+          <Button onClick={()=>{closeDetail();setCustomRange(false);setParams(previous=>{const next=new URLSearchParams(previous);for(const key of [...next.keys()])if(key.startsWith('stats_')&&key!=='stats_tab')next.delete(key);return next})}}>清空筛选</Button>
+        </Space>
+        {(advanced||customRange)&&<Space wrap id="statistics-advanced" style={{marginTop:12}}>
+          <label>开始日期 <input aria-label="统计开始日期" type="date" max={dateAt()} value={filter.start??dateAt(-29)} onChange={e=>set('start',e.target.value)}/></label>
+          <label>结束日期 <input aria-label="统计结束日期" type="date" max={dateAt()} value={filter.end??dateAt()} onChange={e=>set('end',e.target.value)}/></label>
+          <Select aria-label="统计粒度" value={filter.grain??'day'} onChange={v=>set('grain',v)} options={Object.entries({hour:'小时',day:'日',week:'周',month:'月',year:'年'}).map(([value,label])=>({value,label}))}/>
+          <Select aria-label="业务单位" allowClear disabled={!filter.platform_id} placeholder="全部业务单位" style={{minWidth:160}} value={filter.business_unit_id} onChange={v=>set('business_unit_id',v)} options={units.data?.map(u=>({value:u.id,label:u.name}))}/>
+          <Input.Search aria-label="路由筛选" placeholder="路由标识（可选）" style={{width:180}} key={filter.route_id} defaultValue={filter.route_id} onSearch={v=>set('route_id',v)}/>
+          <Select aria-label="发送通道" allowClear placeholder="所有通道" value={filter.channel} onChange={v=>set('channel',v)} options={[{value:'wecom',label:'企业微信官方'},{value:'mobile',label:'手机分发'}]}/>
+          <Select aria-label="客户端类型" allowClear placeholder="所有客户端" value={filter.client_kind} onChange={v=>set('client_kind',v)} options={[{value:'wecom',label:'企业微信'},{value:'wechat',label:'个人微信'},{value:'unclassified',label:'未识别'}]}/>
+        </Space>}
+        {Object.keys(filter).length>0&&<Space wrap style={{marginTop:12}}>{Object.entries(filter).map(([key,value])=><Tag key={key} closable onClose={()=>set(key,undefined)}>{({start:'开始日期',end:'结束日期',grain:'粒度',platform_id:'来源平台',business_unit_id:'业务单位',route_id:'路由',source_kind:'来源方式',channel:'发送通道',client_kind:'客户端'} as Record<string,string>)[key]}：{key==='platform_id'?(platforms.data?.find(p=>p.id===value)?.name??value):key==='business_unit_id'?(units.data?.find(u=>u.id===value)?.name??value):(filterValueNames[value]??value)}</Tag>)}</Space>}
+      </Card>
       {pendingDetail?.queryKey === queryKey && !detail && !q.error && (
         <p role="status">正在加载所选发送途径的统计明细…</p>
       )}
@@ -711,10 +545,6 @@ export default function StatisticsOverview() {
       )}
       {data && !q.error && (
         <>
-          <Typography.Text type="secondary">
-            按接收/确认归属时间 · 北京时间（Asia/Shanghai）· 统计生成于 {time(data.generated_at)} ·{' '}
-            {data.metric_version}。结果为查询时的持久事实；不代表群成员已读。
-          </Typography.Text>
           {data.summary.incomplete !== '0' && (
             <Alert
               type="warning"
@@ -728,8 +558,9 @@ export default function StatisticsOverview() {
             />
           )}
           <Tabs
+            className="statistics-mobile-tabs"
             activeKey={tab}
-            onChange={(v) => set('tab', v)}
+            onChange={selectTab}
             items={[
               ['overview', '概览'],
               ['receiving', '接收趋势'],
