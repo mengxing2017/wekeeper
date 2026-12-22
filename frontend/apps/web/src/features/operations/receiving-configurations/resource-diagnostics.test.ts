@@ -24,3 +24,17 @@ it('短ID碰撞时延长至可以区分，选择值仍使用完整UUID', () => {
   expect(shortResourceId(ids[1], ids)).toBe('12345678-ac')
   expect(shortResourceId('12345678-unique', ['other'])).toBe('12345678')
 })
+
+it('大型候选范围不在界面同步遍历全部组合，也不声称已经检查', () => {
+  const targets = Array.from({length: 201}, (_, i) => `target-${i}`)
+  const devices = Array.from({length: 100}, (_, i) => `phone-${i}`)
+  expect(resourceDiagnostics({...input, target_ids: targets, device_ids: devices}, resources))
+    .toEqual(['所选范围较大，未逐一检查候选绑定；请按群查看。'])
+})
+
+it('没有候选手机时也限制大量缺失目标的诊断输出', () => {
+  const targets = Array.from({length: 100}, (_, i) => `missing-${i}`)
+  const issues = resourceDiagnostics({...input, target_ids: targets, device_ids: []}, resources)
+  expect(issues).toHaveLength(21)
+  expect(issues.at(-1)).toBe('还有其他关联问题，请按群查看候选绑定。')
+})
