@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Avatar, Breadcrumb, Button, Dropdown, Menu } from 'antd'
-import { MenuFoldOutlined, MenuUnfoldOutlined } from '@ant-design/icons'
+import { MenuFoldOutlined, MenuUnfoldOutlined, QuestionCircleOutlined } from '@ant-design/icons'
 import { navigation, navigationDomains, DEFAULT_ADMIN_URL } from '../navigation'
 export { navigation } from '../navigation'
 import { Link } from 'react-router-dom'
@@ -178,9 +178,9 @@ export function AppShell({
               items={[{ title: '运营工作台' }, ...(current.domain === 'overview' ? [] : [{ title: navigationDomains.find(d => d.key === current.domain)?.label }]), { title: current.label }]}
             />
             <header className="page-heading">
-              <div>
+              <div className="page-title">
                 <h1>{current.label}</h1>
-                <a href={helpHref(active)}>使用说明</a>
+                <a className="page-help" href={helpHref(active)} aria-label="使用说明" title="使用说明"><QuestionCircleOutlined aria-hidden="true" /></a>
               </div>
               {pageExtra}
             </header>

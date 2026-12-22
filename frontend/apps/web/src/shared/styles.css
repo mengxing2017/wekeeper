@@ -195,6 +195,21 @@ a:focus-visible {
 .page-heading h1 {
   margin: 0;
 }
+.page-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.page-help {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  font-size: 16px;
+}
 .page-body {
   padding: 24px;
   min-width: 0;
