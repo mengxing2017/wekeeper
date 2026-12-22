@@ -12,5 +12,5 @@ pub(super) async fn request(tx: &mut Tx<'_>, a: &Actor, v: InspectionInput) -> R
     Ok(json!({"id":status["binding_id"],"state":status["state"],"readiness":status}))
 }
 pub(super) async fn busy(tx: &mut Tx<'_>, device: Uuid) -> Result<bool> {
-    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mobile_execution_grants WHERE device_id=$1 AND NOT session_closed)").bind(device).fetch_one(&mut **tx).await?)
+    busy_feedback::occupied(tx, device).await
 }

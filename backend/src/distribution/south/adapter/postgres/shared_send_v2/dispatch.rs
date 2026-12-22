@@ -10,6 +10,7 @@ impl Repository {
             let mut tx = self.0.begin().await?;
             guard(&mut tx).await?;
             execution::apply_results(&mut tx).await?;
+            busy_feedback::expire(&mut tx).await?;
             let released: Vec<Uuid> = sqlx::query_scalar("UPDATE mobile_execution_grants SET session_closed=true WHERE NOT session_closed AND execute_before<=clock_timestamp() RETURNING device_id").fetch_all(&mut *tx).await?;
             for device in released {
                 wake_device_queue(&mut tx, device).await?;
@@ -80,20 +81,32 @@ pub(super) async fn ready(
     candidate: &Value,
     item: Uuid,
 ) -> Result<CandidateReadiness> {
-    let facts:Value=sqlx::query_scalar("SELECT jsonb_build_object('presence',(SELECT state FROM device_control_presence WHERE id=$1),'enabled',d.enabled,'generation',d.credential_generation,'expected_generation',$2::bigint,'connection_available',EXISTS(SELECT 1 FROM device_control_sessions s JOIN device_credentials c ON c.device_id=s.device_id AND c.generation=s.credential_generation WHERE s.device_id=d.id AND s.connected AND s.transport='wss' AND s.runtime_epoch IS NOT NULL AND c.revoked_at IS NULL AND c.expires_at>clock_timestamp()+make_interval(secs=>$3::int)),'busy',(SELECT jsonb_build_object('execution_id',id,'attempt_id',attempt_id,'execute_before',execute_before) FROM mobile_execution_grants WHERE device_id=$1 AND NOT session_closed ORDER BY assigned_at LIMIT 1)) FROM execution_devices d WHERE id=$1")
+    let facts:Value=sqlx::query_scalar("SELECT jsonb_build_object('presence',(SELECT state FROM device_control_presence WHERE id=$1),'enabled',d.enabled,'generation',d.credential_generation,'expected_generation',$2::bigint,'connection_available',EXISTS(SELECT 1 FROM device_control_sessions s JOIN device_credentials c ON c.device_id=s.device_id AND c.generation=s.credential_generation WHERE s.device_id=d.id AND s.connected AND s.transport='wss' AND s.runtime_epoch IS NOT NULL AND c.revoked_at IS NULL AND c.expires_at>clock_timestamp()+make_interval(secs=>$3::int)),'busy',(SELECT jsonb_build_object('execution_id',execution_id,'attempt_id',attempt_id,'execute_before',execute_before,'reported_busy',reported_busy) FROM mobile_device_execution_occupancy WHERE device_id=$1 ORDER BY reported_busy DESC,assigned_at LIMIT 1)) FROM execution_devices d WHERE id=$1")
         .bind(uid(candidate,"device_id")?).bind(candidate["credential_generation"].as_i64()).bind(crate::distribution::domain::shared_mobile::execution::ExecutionTimingPolicy::SEND.grant_window_seconds).fetch_optional(&mut **tx).await?.unwrap_or(json!({}));
+    let reported_busy = facts["busy"]["reported_busy"] == true;
     let reason =
         crate::distribution::domain::shared_mobile::dispatch_records::candidate_reason(&facts);
+    let reason = if reported_busy && matches!(reason, "device_offline" | "device_presence_unknown")
+    {
+        "device_busy"
+    } else {
+        reason
+    };
     let reason = if matches!(reason, "passed" | "device_busy")
         && !resource_budgets::check(tx, uid(candidate, "binding_id")?).await?
     {
         "resource_budget_unavailable"
-    } else if matches!(reason, "passed" | "device_busy") && facts["connection_available"] != true {
+    } else if matches!(reason, "passed" | "device_busy")
+        && !reported_busy
+        && facts["connection_available"] != true
+    {
         "delivery_connection_unavailable"
     } else {
         reason
     };
-    let other_execution = if let Some(execution) = facts["busy"]["execution_id"].as_str() {
+    let other_execution = if reported_busy {
+        true
+    } else if let Some(execution) = facts["busy"]["execution_id"].as_str() {
         sqlx::query_scalar::<_, bool>("SELECT NOT EXISTS(SELECT 1 FROM mobile_execution_grants g JOIN mobile_v9_attempts a ON a.id=g.attempt_id WHERE g.id=$1 AND a.item_id=$2)")
             .bind(execution.parse::<Uuid>().map_err(|_| Error::Conflict)?).bind(item).fetch_one(&mut **tx).await?
     } else {
@@ -199,6 +212,18 @@ async fn reconcile_inner(tx: &mut Tx<'_>, item: Uuid) -> Result<()> {
         dispatch_candidates::resume_round(tx, item).await?;
     }
     let grant:Option<Value>=sqlx::query_scalar("SELECT (to_jsonb(g)-'envelope')||jsonb_build_object('deadline_reached',CASE WHEN accepted_at IS NULL AND result_id IS NULL THEN receipt_deadline_at ELSE result_deadline_at END<=clock_timestamp()) FROM mobile_execution_grants g WHERE attempt_id=$1").bind(aid).fetch_optional(&mut **tx).await?;
+    if grant
+        .as_ref()
+        .is_some_and(|value| value["superseded_reason"] == "device_busy")
+    {
+        if row["eligible"] != true {
+            if busy_feedback::occupied(tx, uid(&row["plan"], "device_id")?).await? {
+                return status(tx, item, "waiting_resources", "device_capacity_wait").await;
+            }
+            return status(tx, item, "scheduling", "business_interval").await;
+        }
+        return dispatch_candidates::reconcile(tx, &row, true).await;
+    }
     let state = row["state"].as_str().ok_or(Error::Conflict)?;
     let outcome = grant
         .as_ref()

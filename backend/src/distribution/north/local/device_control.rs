@@ -17,18 +17,40 @@ impl<R: Store> Service<R> {
             if p.heartbeat_sequence < 0
                 || (p.heartbeat_sequence == 0
                     && p.receipts.is_empty()
-                    && p.execution_receipts.is_empty())
+                    && p.execution_receipts.is_empty()
+                    && !p.has_execution_feedback())
                 || (p.heartbeat_sequence == 0 && p.probe_id.is_some())
             {
-                return Err(Error::Invalid(
-                    "心跳序号必须递增；零序号仅用于命令回执".into(),
-                ));
+                return Err(Error::Invalid("心跳序号必须递增；零序号仅用于回执".into()));
             }
             if p.protocol_version != 2 {
                 return Err(Error::Policy("control_protocol_unsupported"));
             }
-            if p.receipts.len() > 100 || p.execution_receipts.len() > 100 {
+            if p.receipts.len() > 100
+                || p.execution_receipts.len()
+                    + p.execution_rejections.len()
+                    + p.execution_slot_releases.len()
+                    > 100
+            {
                 return Err(Error::Invalid("回执数量超限".into()));
+            }
+            let mut execution_ids = p
+                .execution_receipts
+                .iter()
+                .copied()
+                .collect::<std::collections::HashSet<_>>();
+            let mut release_ids = std::collections::HashSet::new();
+            if p.execution_rejections.iter().any(|rejection| {
+                rejection.execution_id.is_nil()
+                    || rejection.transmission_id.is_nil()
+                    || rejection.blocking_execution_id.is_nil()
+                    || rejection.execution_id == rejection.blocking_execution_id
+                    || !execution_ids.insert(rejection.execution_id)
+            }) || p.execution_slot_releases.iter().any(|release| {
+                release.blocking_execution_id.is_nil()
+                    || !release_ids.insert(release.blocking_execution_id)
+            }) {
+                return Err(Error::Invalid("执行回执标识重复或无效".into()));
             }
             for r in &p.receipts {
                 if let Some(code) = &r.result_code

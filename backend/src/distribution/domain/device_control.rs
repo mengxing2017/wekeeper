@@ -34,6 +34,52 @@ pub enum ReceiptState {
     Completed,
     Rejected,
 }
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlCapability {
+    ExecutionBusyFeedbackV1,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutionRejectionReason {
+    DeviceBusy,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutionRejection {
+    pub execution_id: Uuid,
+    pub transmission_id: Uuid,
+    pub reason: ExecutionRejectionReason,
+    pub blocking_execution_id: Uuid,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutionRejectionStatus {
+    CapacityRequeued,
+    LateIgnored,
+    Conflict,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ExecutionRejectionAck {
+    pub execution_id: Uuid,
+    pub status: ExecutionRejectionStatus,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutionSlotRelease {
+    pub blocking_execution_id: Uuid,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutionSlotReleaseStatus {
+    Released,
+    Conflict,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ExecutionSlotReleaseAck {
+    pub blocking_execution_id: Uuid,
+    pub status: ExecutionSlotReleaseStatus,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Pulse {
@@ -42,6 +88,10 @@ pub struct Pulse {
     pub epoch: i64,
     pub runtime_epoch: Uuid,
     pub execution_receipts: Vec<Uuid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub execution_rejections: Vec<ExecutionRejection>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub execution_slot_releases: Vec<ExecutionSlotRelease>,
     #[serde(default)]
     pub heartbeat_id: Option<Uuid>,
     /// Increasing within a connection; zero denotes a command receipt, not a heartbeat.
@@ -51,6 +101,11 @@ pub struct Pulse {
     pub probe_id: Option<Uuid>,
     #[serde(default)]
     pub receipts: Vec<Receipt>,
+}
+impl Pulse {
+    pub fn has_execution_feedback(&self) -> bool {
+        !self.execution_rejections.is_empty() || !self.execution_slot_releases.is_empty()
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Command {
@@ -78,6 +133,12 @@ pub struct Frame {
     pub commands: Vec<Command>,
     pub executions: Vec<super::shared_mobile::execution::ExecutionDelivery>,
     pub execution_receipts: Vec<Uuid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub control_capabilities: Vec<ControlCapability>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub execution_rejection_acks: Vec<ExecutionRejectionAck>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub execution_slot_release_acks: Vec<ExecutionSlotReleaseAck>,
     pub credential_expires_at: chrono::DateTime<chrono::Utc>,
 }
 pub enum Operation {

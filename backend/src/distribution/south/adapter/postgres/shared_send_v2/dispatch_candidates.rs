@@ -10,13 +10,21 @@ pub(super) async fn resume_round(tx: &mut Tx<'_>, item: Uuid) -> Result<()> {
 }
 
 pub(super) async fn pause_round(tx: &mut Tx<'_>, item: Uuid) -> Result<()> {
-    sqlx::query("UPDATE mobile_v9_dispatch_state SET round_chargeable_ms=round_chargeable_ms+CASE WHEN round_charge_started_at IS NULL THEN 0 ELSE greatest(0,floor(extract(epoch FROM clock_timestamp()-round_charge_started_at)*1000))::bigint END,round_charge_started_at=NULL,assigned_at=NULL WHERE item_id=$1")
-        .bind(item).execute(&mut **tx).await?;
+    pause_round_at(tx, item, None).await
+}
+
+pub(super) async fn pause_round_at(
+    tx: &mut Tx<'_>,
+    item: Uuid,
+    charged_until: Option<chrono::DateTime<chrono::Utc>>,
+) -> Result<()> {
+    sqlx::query("UPDATE mobile_v9_dispatch_state SET round_chargeable_ms=round_chargeable_ms+CASE WHEN round_charge_started_at IS NULL THEN 0 ELSE greatest(0,floor(extract(epoch FROM coalesce($2::timestamptz,clock_timestamp())-round_charge_started_at)*1000))::bigint END,round_charge_started_at=NULL,assigned_at=NULL WHERE item_id=$1")
+        .bind(item).bind(charged_until).execute(&mut **tx).await?;
     Ok(())
 }
 
 async fn designated_result_pending(tx: &mut Tx<'_>, item: Uuid) -> Result<bool> {
-    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mobile_dispatch_intakes i JOIN receiving_dispatch_deliveries d ON d.id=i.delivery_id WHERE i.item_id=$1 AND d.device_id IS NOT NULL) AND EXISTS(SELECT 1 FROM mobile_v9_attempts a JOIN mobile_execution_grants g ON g.attempt_id=a.id WHERE a.item_id=$1 AND a.state NOT IN ('verified_not_sent','failed_before_call','observed_sent','manually_confirmed_sent') AND (g.result_id IS NULL OR g.result_body->>'outcome'='unknown'))")
+    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mobile_dispatch_intakes i JOIN receiving_dispatch_deliveries d ON d.id=i.delivery_id WHERE i.item_id=$1 AND d.device_id IS NOT NULL) AND EXISTS(SELECT 1 FROM mobile_v9_attempts a JOIN mobile_execution_grants g ON g.attempt_id=a.id WHERE a.item_id=$1 AND a.state NOT IN ('verified_not_sent','failed_before_call','observed_sent','manually_confirmed_sent') AND g.superseded_reason IS DISTINCT FROM 'device_busy' AND (g.result_id IS NULL OR g.result_body->>'outcome'='unknown'))")
         .bind(item).fetch_one(&mut **tx).await?)
 }
 

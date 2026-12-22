@@ -102,12 +102,18 @@ impl Repository {
     }
     pub async fn delivery_written(&self, id: Uuid, completed: bool) -> Result<()> {
         let mut tx = self.0.begin().await?;
+        if !completed {
+            guard(&mut tx).await?;
+        }
         sqlx::query("UPDATE mobile_delivery_exchanges SET response_state=$2,response_at=clock_timestamp(),reason_code=CASE WHEN $3 THEN reason_code ELSE 'delivery_write_failed' END WHERE id=$1")
             .bind(id).bind(if completed {"server_write_completed"} else {"server_write_interrupted"}).bind(completed).execute(&mut *tx).await?;
         if !completed {
-            sqlx::query("UPDATE mobile_execution_grants SET state='superseded',superseded_reason='delivery_write_failed' WHERE id=(SELECT execution_id FROM mobile_delivery_exchanges WHERE id=$1) AND state='active' AND accepted_at IS NULL AND result_id IS NULL").bind(id).execute(&mut *tx).await?;
-            sqlx::query("UPDATE mobile_v9_dispatch_state ds SET next_retry_at=clock_timestamp() FROM mobile_v9_attempts a JOIN mobile_delivery_exchanges x ON x.attempt_id=a.id WHERE x.id=$1 AND ds.item_id=a.item_id AND ds.state NOT IN ('completed','stopped','confirmation_expired','dispatch_failed')").bind(id).execute(&mut *tx).await?;
-            sqlx::query("INSERT INTO mobile_v9_dispatch_events(intake_id,item_id,attempt_id,device_id,execution_id,delivery_request_id,kind,reason) SELECT x.intake_id,a.item_id,x.attempt_id,x.device_id,x.execution_id,x.id,'delivery_failed','delivery_write_failed' FROM mobile_delivery_exchanges x JOIN mobile_v9_attempts a ON a.id=x.attempt_id WHERE x.id=$1").bind(id).execute(&mut *tx).await?;
+            let closed = sqlx::query("UPDATE mobile_execution_grants SET state='superseded',superseded_reason='delivery_write_failed' WHERE id=(SELECT execution_id FROM mobile_delivery_exchanges WHERE id=$1) AND state='active' AND accepted_at IS NULL AND result_id IS NULL")
+                .bind(id).execute(&mut *tx).await?.rows_affected() > 0;
+            if closed {
+                sqlx::query("UPDATE mobile_v9_dispatch_state ds SET next_retry_at=clock_timestamp() FROM mobile_v9_attempts a JOIN mobile_delivery_exchanges x ON x.attempt_id=a.id WHERE x.id=$1 AND ds.item_id=a.item_id AND ds.state NOT IN ('completed','stopped','confirmation_expired','dispatch_failed')").bind(id).execute(&mut *tx).await?;
+                sqlx::query("INSERT INTO mobile_v9_dispatch_events(intake_id,item_id,attempt_id,device_id,execution_id,delivery_request_id,kind,reason) SELECT x.intake_id,a.item_id,x.attempt_id,x.device_id,x.execution_id,x.id,'delivery_failed','delivery_write_failed' FROM mobile_delivery_exchanges x JOIN mobile_v9_attempts a ON a.id=x.attempt_id WHERE x.id=$1").bind(id).execute(&mut *tx).await?;
+            }
         }
         tx.commit().await?;
         Ok(())

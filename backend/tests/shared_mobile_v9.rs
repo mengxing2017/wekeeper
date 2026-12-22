@@ -2700,6 +2700,8 @@ async fn acknowledge_execution(
             epoch,
             runtime_epoch,
             execution_receipts: vec![id],
+            execution_rejections: vec![],
+            execution_slot_releases: vec![],
             heartbeat_id: Some(Uuid::new_v4()),
             heartbeat_sequence: 0,
             probe_id: None,

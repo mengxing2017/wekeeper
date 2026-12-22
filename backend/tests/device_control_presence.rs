@@ -50,6 +50,8 @@ fn pulse(frame: &Frame, id: Uuid, sequence: i64) -> Operation {
         protocol_version: 2,
         runtime_epoch: Uuid::new_v4(),
         execution_receipts: vec![],
+        execution_rejections: vec![],
+        execution_slot_releases: vec![],
         connection_id: frame.connection_id,
         epoch: frame.epoch,
         heartbeat_id: Some(id),

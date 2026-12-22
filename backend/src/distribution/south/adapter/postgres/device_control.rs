@@ -1,3 +1,4 @@
+use super::shared_send_v2::{busy_feedback, guard};
 use crate::{
     business::{Error, Result, hash},
     distribution::{domain::device_control::*, south::port::device_control::Store},
@@ -39,6 +40,10 @@ impl Store for Repository {
 
     async fn device(&self, c: &Credential, op: Operation) -> Result<Frame> {
         let mut tx = self.0.begin().await?;
+        if matches!(&op, Operation::Pulse(p) if p.has_execution_feedback() || !p.execution_receipts.is_empty())
+        {
+            guard(&mut tx).await?;
+        }
         let expires:chrono::DateTime<chrono::Utc>=sqlx::query_scalar("SELECT c.expires_at FROM device_credentials c JOIN execution_devices d ON d.id=c.device_id WHERE c.token_hash=$1 AND c.device_id=$2 AND c.generation=$3 AND c.revoked_at IS NULL AND c.expires_at>clock_timestamp() AND d.enabled AND d.credential_generation=c.generation FOR SHARE OF c,d")
    .bind(&c.token_hash).bind(c.device_id).bind(c.generation).fetch_optional(&mut *tx).await?.ok_or(Error::Unauthorized)?;
         if matches!(&op, Operation::Renew { .. } | Operation::Activate) {
@@ -55,10 +60,9 @@ impl Store for Repository {
         let mut closing = false;
         let mut heartbeat_id = None;
         let mut heartbeat_fresh = false;
-        let execution_receipts = match &op {
-            Operation::Pulse(p) => p.execution_receipts.clone(),
-            _ => vec![],
-        };
+        let mut execution_receipts = Vec::new();
+        let mut execution_rejection_acks = Vec::new();
+        let mut execution_slot_release_acks = Vec::new();
         match op {
             Operation::Renew { candidate_hash } => {
                 if candidate_hash.len() != 64
@@ -119,23 +123,42 @@ impl Store for Repository {
                 if p.runtime_epoch.is_nil() {
                     return Err(Error::Policy("execution_request_invalid"));
                 }
-                sqlx::query("UPDATE device_control_sessions SET runtime_epoch=$4 WHERE device_id=$1 AND connection_id=$2 AND epoch=$3 AND connected")
-                    .bind(c.device_id).bind(p.connection_id).bind(p.epoch).bind(p.runtime_epoch).execute(&mut *tx).await?;
-                for id in &p.execution_receipts {
-                    super::shared_send_v2::execution::receipt(
+                let session = sqlx::query("UPDATE device_control_sessions SET runtime_epoch=$4 WHERE device_id=$1 AND connection_id=$2 AND epoch=$3 AND connected AND transport='wss' AND credential_generation=$5 AND (NOT $6 OR runtime_epoch IS NULL OR runtime_epoch=$4)")
+                    .bind(c.device_id).bind(p.connection_id).bind(p.epoch).bind(p.runtime_epoch).bind(c.generation).bind(p.has_execution_feedback()).execute(&mut *tx).await?;
+                if session.rows_affected() == 0 {
+                    return Err(Error::Policy("control_session_changed"));
+                }
+                for release in p.execution_slot_releases {
+                    execution_slot_release_acks.push(ExecutionSlotReleaseAck {
+                        blocking_execution_id: release.blocking_execution_id,
+                        status: busy_feedback::release(
+                            &mut tx,
+                            c.device_id,
+                            release.blocking_execution_id,
+                        )
+                        .await?,
+                    });
+                }
+                for rejection in p.execution_rejections {
+                    execution_rejection_acks.push(ExecutionRejectionAck {
+                        execution_id: rejection.execution_id,
+                        status: busy_feedback::reject(&mut tx, c, rejection).await?,
+                    });
+                }
+                for id in p.execution_receipts {
+                    let receipt = super::shared_send_v2::execution::receipt(
                         &mut tx,
                         c,
                         crate::distribution::domain::shared_mobile::execution::ExecutionReceipt {
-                            execution_id: *id,
+                            execution_id: id,
                         },
                     )
                     .await?;
+                    if receipt["recorded"] == true {
+                        execution_receipts.push(id);
+                    }
                 }
                 heartbeat_id = p.heartbeat_id;
-                // Lock the current session before deduplicating or renewing presence.
-                let _: String = sqlx::query_scalar("SELECT transport FROM device_control_sessions WHERE device_id=$1 AND connection_id=$2 AND epoch=$3 AND connected FOR UPDATE")
-                    .bind(c.device_id).bind(p.connection_id).bind(p.epoch)
-                    .fetch_optional(&mut *tx).await?.ok_or(Error::Policy("control_session_changed"))?;
                 let fresh = if p.heartbeat_sequence > 0 {
                     sqlx::query("INSERT INTO device_control_pulse_receipts(device_id,connection_id,heartbeat_id,heartbeat_sequence) VALUES($1,$2,$3,$4) ON CONFLICT(device_id) DO UPDATE SET connection_id=EXCLUDED.connection_id,heartbeat_id=EXCLUDED.heartbeat_id,heartbeat_sequence=EXCLUDED.heartbeat_sequence WHERE device_control_pulse_receipts.connection_id=EXCLUDED.connection_id AND device_control_pulse_receipts.heartbeat_sequence<EXCLUDED.heartbeat_sequence")
                         .bind(c.device_id).bind(p.connection_id).bind(p.heartbeat_id.ok_or_else(|| Error::Invalid("缺少心跳标识".into()))?).bind(p.heartbeat_sequence)
@@ -192,6 +215,8 @@ impl Store for Repository {
         let mut frame: Frame =
             serde_json::from_value(raw).map_err(|e| Error::Database(e.to_string()))?;
         frame.execution_receipts = execution_receipts;
+        frame.execution_rejection_acks = execution_rejection_acks;
+        frame.execution_slot_release_acks = execution_slot_release_acks;
         frame.heartbeat_id = heartbeat_id;
         frame.heartbeat_fresh = heartbeat_fresh;
         if !closing {

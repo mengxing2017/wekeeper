@@ -74,8 +74,7 @@ pub(super) async fn grant(tx: &mut Tx<'_>, c: &Credential, v: GrantRequest) -> R
         ExecutionTimingPolicy::SEND
     };
     require(sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM device_credentials WHERE token_hash=$1 AND expires_at>clock_timestamp()+make_interval(secs=>$2::int))").bind(&c.token_hash).bind(policy.grant_window_seconds).fetch_one(&mut **tx).await?,"execution_credential_renewal_required")?;
-    let busy:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mobile_execution_grants WHERE device_id=$1 AND NOT session_closed)").bind(c.device_id).fetch_one(&mut **tx).await?;
-    if busy {
+    if busy_feedback::occupied(tx, c.device_id).await? {
         return Ok(json!({"id":c.device_id,"state":"waiting","reason":"device_busy"}));
     }
     if let Some(binding) = v.inspection_id {
@@ -231,17 +230,20 @@ async fn reject_attempt(tx: &mut Tx<'_>, attempt: Uuid, reason: &str) -> Result<
     Ok(())
 }
 pub(crate) async fn receipt(tx: &mut Tx<'_>, c: &Credential, v: ExecutionReceipt) -> Result<Value> {
+    let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mobile_execution_grants WHERE id=$1 AND device_id=$2 AND credential_generation=$3)").bind(v.execution_id).bind(c.device_id).bind(c.generation).fetch_one(&mut **tx).await?;
+    require(exists, "execution_identity_mismatch")?;
+    if busy_feedback::record_contradiction(tx, v.execution_id, None).await? {
+        return Ok(json!({"id":v.execution_id,"accepted":false,"recorded":false}));
+    }
     let count = sqlx::query("WITH clock AS MATERIALIZED (SELECT clock_timestamp() AS now) UPDATE mobile_execution_grants SET accepted_at=clock.now,state=CASE WHEN state='active' AND receipt_deadline_at<=clock.now AND result_id IS NULL THEN 'superseded' ELSE state END,superseded_reason=CASE WHEN state='active' AND receipt_deadline_at<=clock.now AND result_id IS NULL THEN 'receipt_timeout' ELSE superseded_reason END,result_deadline_at=CASE WHEN state='active' AND receipt_deadline_at>clock.now AND result_id IS NULL THEN clock.now+make_interval(secs=>CASE kind WHEN 'send' THEN $4::int ELSE $5::int END) ELSE result_deadline_at END FROM clock WHERE id=$1 AND device_id=$2 AND credential_generation=$3 AND accepted_at IS NULL")
         .bind(v.execution_id).bind(c.device_id).bind(c.generation)
         .bind(ExecutionTimingPolicy::SEND.result_wait_seconds)
         .bind(ExecutionTimingPolicy::INSPECTION.result_wait_seconds)
         .execute(&mut **tx).await?.rows_affected();
     sqlx::query("UPDATE mobile_v9_dispatch_state ds SET next_retry_at=clock_timestamp() FROM mobile_v9_attempts a JOIN mobile_execution_grants g ON g.attempt_id=a.id WHERE g.id=$1 AND ds.item_id=a.item_id AND ds.state NOT IN ('completed','stopped','confirmation_expired','dispatch_failed')").bind(v.execution_id).execute(&mut **tx).await?;
-    let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mobile_execution_grants WHERE id=$1 AND device_id=$2 AND credential_generation=$3)").bind(v.execution_id).bind(c.device_id).bind(c.generation).fetch_one(&mut **tx).await?;
-    require(exists, "execution_identity_mismatch")?;
     Ok(json!({"id":v.execution_id,"accepted":count==1,"recorded":true}))
 }
-pub(super) async fn complete(tx: &mut Tx<'_>, v: Completion) -> Result<Value> {
+pub(super) async fn complete(tx: &mut Tx<'_>, v: Completion) -> Result<Option<Value>> {
     v.validate()?;
     let mut body = json!(v);
     body.as_object_mut()
@@ -254,7 +256,7 @@ pub(super) async fn complete(tx: &mut Tx<'_>, v: Completion) -> Result<Value> {
             row["result_id"] == json!(v.result_id) && row["result_hash"] == h,
             "execution_result_conflict",
         )?;
-        return Ok(row["receipt"].clone());
+        return Ok(Some(row["receipt"].clone()));
     }
     require(
         (row["kind"] == "send" && !v.outcome.starts_with("inspection_"))
@@ -264,13 +266,20 @@ pub(super) async fn complete(tx: &mut Tx<'_>, v: Completion) -> Result<Value> {
                 && !v.calling_marked),
         "execution_kind_mismatch",
     )?;
+    if busy_feedback::record_contradiction(tx, v.execution_id, Some((v.result_id, &v.outcome)))
+        .await?
+    {
+        return Ok(None);
+    }
     let receipt = json!({"id":Uuid::now_v7(),"result_id":v.result_id,"execution_id":v.execution_id,"body_digest":h,"recorded":true});
     sqlx::query("UPDATE mobile_execution_grants SET result_id=$2,result_body=$3,result_hash=$4,receipt=$5,result_received_at=clock_timestamp(),session_closed=true,device_started_at=$6,device_finished_at=$7 WHERE id=$1").bind(v.execution_id).bind(v.result_id).bind(body).bind(h).bind(&receipt).bind(v.device_started_at).bind(v.device_finished_at).execute(&mut **tx).await?;
     sqlx::query("UPDATE mobile_v9_dispatch_state ds SET next_retry_at=clock_timestamp() FROM mobile_v9_attempts a WHERE a.id=$1 AND ds.item_id=a.item_id AND ds.state NOT IN ('completed','stopped','confirmation_expired','dispatch_failed')").bind(row["attempt_id"].as_str().and_then(|v|v.parse::<Uuid>().ok())).execute(&mut **tx).await?;
+    let device = uid(&row, "device_id")?;
+    busy_feedback::result_releases_slot(tx, device, v.execution_id).await?;
     if row["session_closed"] == false {
-        dispatch::wake_device_queue(tx, uid(&row, "device_id")?).await?;
+        dispatch::wake_device_queue(tx, device).await?;
     }
-    Ok(receipt)
+    Ok(Some(receipt))
 }
 /// Apply immutable result facts once. Unknown frees the physical session but retains its deadline.
 pub(super) async fn apply_results(tx: &mut Tx<'_>) -> Result<()> {

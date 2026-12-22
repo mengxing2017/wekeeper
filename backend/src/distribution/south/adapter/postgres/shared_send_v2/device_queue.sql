@@ -43,7 +43,7 @@ WITH matching_devices AS MATERIALIZED (
            count(*) FILTER (WHERE reason IN ('business_interval', 'business_scheme_wait', 'quota_wait')) AS business
     FROM matched_pending
 ), occupied AS MATERIALIZED (
-    SELECT grant_row.id, grant_row.device_id, grant_row.attempt_id, grant_row.assigned_at, grant_row.execute_before,
+    SELECT DISTINCT ON (grant_row.device_id) grant_row.id, grant_row.device_id, grant_row.attempt_id, grant_row.assigned_at, grant_row.execute_before,
            grant_row.receipt_deadline_at, grant_row.result_deadline_at, grant_row.accepted_at, grant_row.state, grant_row.kind,
            item.id AS item_id, task.id AS task_id, task.business_unit_id, unit.name AS business_unit_name,
            task.authorization_kind, plan.plan->>'target_name' AS target_name, plan.plan->>'client_kind' AS client_kind,
@@ -53,14 +53,16 @@ WITH matching_devices AS MATERIALIZED (
              AND ($4::text IS NULL OR task.authorization_kind = $4)
              AND $5::text IS NULL
              AND ($8::uuid IS NULL OR item.id = $8)) IS TRUE AS matches_filter
-    FROM mobile_execution_grants grant_row
+    FROM mobile_device_execution_occupancy occupancy
+    JOIN mobile_execution_grants grant_row ON grant_row.id = occupancy.execution_id
     LEFT JOIN mobile_v9_attempts attempt ON attempt.id = grant_row.attempt_id
     LEFT JOIN mobile_v9_plans plan ON plan.id = attempt.plan_id
     LEFT JOIN mobile_v9_task_items item ON item.id = attempt.item_id
     LEFT JOIN mobile_v9_tasks task ON task.id = item.task_id
     LEFT JOIN business_units unit ON unit.id = task.business_unit_id
     LEFT JOIN mobile_dispatch_intakes intake ON intake.item_id = item.id
-    WHERE NOT grant_row.session_closed AND grant_row.device_id IN (SELECT id FROM matching_devices)
+    WHERE grant_row.device_id IN (SELECT id FROM matching_devices)
+    ORDER BY grant_row.device_id, occupancy.reported_busy DESC, grant_row.assigned_at DESC, grant_row.id
 ), devices AS MATERIALIZED (
     SELECT * FROM matching_devices
     ORDER BY name, id LIMIT $6 OFFSET $7

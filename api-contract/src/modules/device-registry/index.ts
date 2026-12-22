@@ -23,9 +23,22 @@ export interface DeviceControlPresence extends DeviceControlSnapshot {
   commands: DeviceControlCommand[];
 }
 export type DeviceControlResultCode='applied'|'status_reported'|'execution_cancelled'|'execution_not_found'|'already_finished'|'unsupported'|'protocol_error';
+export type DeviceControlCapability = 'execution_busy_feedback_v1';
+export interface ExecutionRejection {
+  execution_id: UUID; transmission_id: UUID; reason: 'device_busy'; blocking_execution_id: UUID;
+}
+export interface ExecutionSlotRelease { blocking_execution_id: UUID; }
+export interface ExecutionRejectionAck {
+  execution_id: UUID; status: 'capacity_requeued' | 'late_ignored' | 'conflict';
+}
+export interface ExecutionSlotReleaseAck extends ExecutionSlotRelease {
+  status: 'released' | 'conflict';
+}
 export interface DeviceControlPulse {
   connection_id: UUID; epoch: number; heartbeat_id: UUID; heartbeat_sequence: number; probe_id?: UUID | null;
   runtime_epoch: UUID; execution_receipts: UUID[];
+  execution_rejections?: ExecutionRejection[];
+  execution_slot_releases?: ExecutionSlotRelease[];
   protocol_version: 2;
   receipts: Array<{ id: UUID; state: "accepted" | "completed" | "rejected"; result_code: DeviceControlResultCode | null }>;
 }
@@ -36,6 +49,9 @@ export interface ExecutionDelivery {
 export interface DeviceControlFrame {
   executions:ExecutionDelivery[];execution_receipts:UUID[];
   id: UUID; connection_id: UUID; epoch: number; protocol_version: 2;
+  control_capabilities?: DeviceControlCapability[];
+  execution_rejection_acks?: ExecutionRejectionAck[];
+  execution_slot_release_acks?: ExecutionSlotReleaseAck[];
   probe_id?: UUID; heartbeat_id: UUID | null; heartbeat_interval_seconds: number; offline_after_seconds: number;
   server_time: string;
   credential_expires_at: string; commands: Array<Omit<DeviceControlCommand, "result_code"> & { resource_id: UUID | null; }>;

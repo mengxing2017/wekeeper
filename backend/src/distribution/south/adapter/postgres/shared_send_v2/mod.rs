@@ -13,6 +13,7 @@ type Tx<'a> = Transaction<'a, Postgres>;
 #[derive(Clone)]
 pub struct Repository(pub PgPool);
 mod business_scheme;
+pub(super) mod busy_feedback;
 mod candidate_results;
 mod device;
 mod diagnostics;
@@ -31,7 +32,7 @@ mod task_queries;
 mod task_status;
 mod tasks;
 mod wait_states;
-async fn guard(tx: &mut Tx<'_>) -> Result<()> {
+pub(super) async fn guard(tx: &mut Tx<'_>) -> Result<()> {
     sqlx::query("SELECT pg_advisory_xact_lock(78234610243)")
         .execute(&mut **tx)
         .await?;
@@ -188,7 +189,7 @@ impl Store for Repository {
         guard(&mut tx).await?;
         let value = execution::complete(&mut tx, v).await?;
         tx.commit().await?;
-        Ok(value)
+        value.ok_or(Error::Policy("execution_rejection_conflict"))
     }
 
     async fn inbox_read(&self, c: &Credential, q: InboxQuery) -> Result<Value> {

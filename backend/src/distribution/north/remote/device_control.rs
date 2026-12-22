@@ -105,7 +105,7 @@ async fn run(a: Application, c: Credential, mut socket: WebSocket) {
     let executions = crate::distribution::north::local::shared_send_v2::Service(
         crate::distribution::south::adapter::postgres::shared_send_v2::Repository(a.pool.clone()),
     );
-    let Ok(frame) = service
+    let Ok(mut frame) = service
         .device(
             &c,
             Operation::Open {
@@ -118,6 +118,9 @@ async fn run(a: Application, c: Credential, mut socket: WebSocket) {
     };
     let id = frame.connection_id;
     let epoch = frame.epoch;
+    frame
+        .control_capabilities
+        .push(ControlCapability::ExecutionBusyFeedbackV1);
     if !matches!(
         tokio::time::timeout(std::time::Duration::from_secs(5), send(&mut socket, &frame)).await,
         Ok(Ok(()))
@@ -169,6 +172,8 @@ async fn run(a: Application, c: Credential, mut socket: WebSocket) {
         };
         match result {
             Ok(mut f) => {
+                f.control_capabilities
+                    .push(ControlCapability::ExecutionBusyFeedbackV1);
                 match executions.pending_deliveries(&c, id, epoch).await {
                     Ok(deliveries) => f.executions = deliveries,
                     Err(_) => break,
