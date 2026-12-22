@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Card, Descriptions, Input, InputNumber, Modal, Select, Space, Steps, Table } from 'antd'
+import { Alert, Button, Card, Descriptions, Input, InputNumber, Modal, Popover, Select, Space, Steps, Table } from 'antd'
+import { InfoCircleOutlined } from '@ant-design/icons'
 import { api, sharedSend, type SharedDraft, type SharedPreview, type SharedTask, type MobileClient, mobileClientLabels } from './api'
 import { createIdempotencyKey } from '../../../shared/idempotency-key'
 import { TableText } from '../../../shared/table-text'
@@ -80,9 +81,9 @@ export function ManualCompose({admin, initialDraft, copyFrom, onComplete, backHr
   return <Card className="efficient-page" title="编辑与确认" extra={<Button href={backHref} onClick={event=>{if(unsaved&&!window.confirm('离开编辑？尚未预览的修改不会保存。'))event.preventDefault()}}>返回列表</Button>}>
     {errorContext}
     <Steps current={editing?0:1} items={[{title:'编辑消息'},{title:'预览确认'}]}/>
-    <h2 ref={heading} tabIndex={-1}>{editing?'编辑消息':'预览确认'}</h2>
+    <div className="manual-compose-heading"><h2 ref={heading} tabIndex={-1}>{editing?'编辑消息':'预览确认'}</h2>{editing&&<Popover trigger="click" title="填写发送内容" content={<div style={{maxWidth:320}}>选择一种客户端、业务单位和目标群。预览会自动保存草稿，不会发送消息。</div>}><Button type="text" aria-label="填写发送内容说明" icon={<InfoCircleOutlined />} /></Popover>}</div>
     <Space orientation="vertical" style={{width:'100%'}}>
-      <Alert type="info" showIcon title={editing?"填写发送内容":"核对发送计划与授权范围"} description={editing?"选择一种客户端、业务单位和目标群。预览会自动保存草稿，不会发送消息。":"所选手机为首选，同时授权每群全部有效候选。系统可按原范围自动换机；历史未知结果保留风险，跨手机可能重复发送。"}/>
+      {!editing&&<Alert type="info" showIcon title="核对发送计划与授权范围" description="所选手机为首选，同时授权每群全部有效候选。系统可按原范围自动换机；历史未知结果保留风险，跨手机可能重复发送。"/>}
       {overview.data?.sending_status&&<Alert type={overview.data.sending_status.can_confirm?'info':'warning'} title={overview.data.sending_status.message}/>}
       {overview.isError&&<Alert type="warning" title="当前状态同步失败，预览快照不能作为实时状态" description={<Button onClick={()=>void overview.refetch()}>重试</Button>}/>}
       {error && <Alert type="error" title={taskError(error)} />}

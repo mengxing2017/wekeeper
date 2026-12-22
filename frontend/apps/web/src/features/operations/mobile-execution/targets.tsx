@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Card, Descriptions, Drawer, Form, Input, Modal, Select, Space, Switch, Table, Tag } from 'antd'
+import { Alert, Button, Card, Descriptions, Drawer, Form, Input, Modal, Popover, Select, Space, Switch, Table, Tag } from 'antd'
+import { InfoCircleOutlined } from '@ant-design/icons'
 import { api, type MobileTarget, type TargetInput, type MobileClient, mobileClientLabels } from './api'
 import { TableRowActions } from '../../../shared/table-row-actions'
 import { TableIdentifier, TableText } from '../../../shared/table-text'
@@ -55,16 +56,15 @@ export function MobileTargets({ admin }: { admin: boolean }) {
     if (form.isFieldsTouched() || Boolean(editing && editingEnabled !== editing.enabled)) Modal.confirm({ title: '放弃未保存的群资料？', onOk: () => { setOpen(false); setPendingDuplicate(undefined) } })
     else { setOpen(false); setPendingDuplicate(undefined) }
   }
-  return <Card title="手机目标群" extra={admin && <Button type="primary" onClick={() => startEdit()}>新增目标群</Button>}>
-    <p>维护群类型、群名称和备注。候选手机及关系约束在“手机候选绑定”管理；填写一个群名称即可。</p>
+  return <Card title={<Space size={4}>手机目标群<Popover trigger="click" content={<div style={{maxWidth:320}}>维护群类型、群名称和备注。候选手机及关系约束在“手机候选绑定”管理；填写一个群名称即可。</div>}><Button type="text" aria-label="手机目标群说明" icon={<InfoCircleOutlined />} /></Popover></Space>} extra={admin && <Button type="primary" onClick={() => startEdit()}>新增目标群</Button>}>
     <Space wrap>
       <Select aria-label="筛选群类型" placeholder="全部群类型" allowClear value={clientKind} onChange={value => change({ client_kind: value, page: undefined })} options={Object.entries(mobileClientLabels).map(([value, label]) => ({ value, label }))} />
       <Input.Search key={search} aria-label="搜索手机目标群" placeholder="搜索群名称" allowClear defaultValue={search} onSearch={value => change({ search: value, page: undefined })} />
-      <Button onClick={() => change({ search: undefined, client_kind: undefined, page: undefined })}>重置筛选</Button>
+      <Button onClick={() => change({ search: undefined, client_kind: undefined, page: undefined })}>清空筛选</Button>
     </Space>
     {targets.error && <Alert type="error" title={targets.error.message} action={<Button onClick={() => void targets.refetch()}>重试</Button>} />}
     {archive.error && <Alert type="error" title={archive.error.message} />}
-    {!targets.isError && <Table<MobileTarget> tableLayout="fixed" scroll={{ x: 760 }} rowKey="id" loading={targets.isFetching} dataSource={targets.data?.items ?? []} pagination={false} locale={{ emptyText: search || clientKind ? '未找到匹配的目标群，请调整或重置筛选。' : '暂无手机目标群。新增后可在接收配置或手机任务中选择，无需先绑定手机。' }} columns={[
+    {!targets.isError && <Table<MobileTarget> tableLayout="fixed" scroll={{ x: 760 }} rowKey="id" loading={targets.isFetching} dataSource={targets.data?.items ?? []} pagination={false} locale={{ emptyText: search || clientKind ? '未找到匹配的目标群，请调整或清空筛选。' : '暂无手机目标群。新增后可在接收配置或手机任务中选择，无需先绑定手机。' }} columns={[
       { title: '群类型', width: 120, render: (_, row) => mobileClientLabels[row.client_kind] },
       { title: '群名称', width: 240, render: (_, row) => <><Button type="link" onClick={() => change({ target_id: row.id })}><TableText value={row.search_text} /></Button><TableIdentifier value={row.id} /></> },
       { title: '备注', dataIndex: 'remark', render: value => <TableText value={value} /> },

@@ -4,7 +4,8 @@ import { TableText, TableIdentifier } from '../../../shared/table-text'
 import { TableRowActions } from '../../../shared/table-row-actions'
 import {useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
-import {Alert,Button,Card,Checkbox,Descriptions,Drawer,Form,Input,Select,Space,Table,Tag,Typography} from 'antd'
+import {Alert,Button,Card,Checkbox,Descriptions,Drawer,Form,Input,Popover,Select,Space,Table,Tag,Typography} from 'antd'
+import {InfoCircleOutlined} from '@ant-design/icons'
 import {sourceAccess,type SourceRow,type SourceInput,type Association} from './api'
 import {CallerRoutes} from './routes'
 import {CallerSecret} from './secret'
@@ -29,9 +30,8 @@ function CallerCredentials() {
  await sourceAccess.save(kind,input,editing?.id);setEditing(undefined);await q.refetch()
  }catch(e){setError((e as Error).message??'请核对输入')}finally{setBusy(false)}}
  const act=async(action:()=>Promise<unknown>)=>{setError('');try{await action();await q.refetch()}catch(e){setError((e as Error).message)}}
- return <Card title="调用方凭据" extra={<Button onClick={()=>open(null)}>新增</Button>}>
+ return <Card title={<Space size={4}>调用方凭据<Popover trigger="click" content={<div style={{maxWidth:320}}>每个下游对应一条凭据：key_id 是唯一的调用方凭据 ID，secret 是配套签名密钥。下游只需填写 WeKeeper 地址、key_id 和 secret。</div>}><Button type="text" aria-label="调用方凭据说明" icon={<InfoCircleOutlined/>}/></Popover></Space>} extra={<Button onClick={()=>open(null)}>新增</Button>}>
  {(error||q.error)&&<Alert type="error" title={error||q.error?.message}/>}
- <Alert type="info" title="每个下游对应一条凭据：key_id 是唯一的调用方凭据 ID，secret 是配套签名密钥。下游只需填写 WeKeeper 地址、key_id 和 secret。"/>
  <Space wrap><Input.Search aria-label="搜索调用方" onSearch={s=>{setSearch(s);setPage(1)}}/><Input aria-label="凭据 ID 筛选" placeholder="调用方凭据 ID（key_id）" value={source} onChange={e=>{setSource(e.target.value);setPage(1)}}/><Input aria-label="有效期截止筛选" placeholder="失效时间不晚于（UTC）" onBlur={e=>{setExpiry(e.target.value);setPage(1)}}/><Select aria-label="状态筛选" value={status} onChange={s=>{setStatus(s);setPage(1)}} options={['','active','disabled','revoked'].map(value=>({value,label:value||'全部状态'}))}/></Space>
  <Table<SourceRow> rowKey="id" loading={q.isFetching} dataSource={q.data?.items??[]} pagination={false} tableLayout="fixed" scroll={{x:960}} columns={[
  {title:'平台 / 凭据',width:240,render:(_,r)=><div className="table-record"><TableText value={r.unit_name??r.route_name} limit={24} label="平台名称"/><TableIdentifier value={r.id}/></div>},{title:'备注',dataIndex:'remark',render:value=><TableText value={value} label="备注"/>},

@@ -7,11 +7,13 @@ import {
   Drawer,
   Grid,
   Input,
+  Popover,
   Select,
   Space,
   Table,
   Tag,
 } from 'antd'
+import { InfoCircleOutlined } from '@ant-design/icons'
 import { dispatchRecords, type DispatchIntake, type DispatchQuery } from './api'
 import { dispatchReasonLabel } from './task-model'
 import {
@@ -31,7 +33,6 @@ import {
   recordFilterLabels,
   recordQueryError,
   recordTab,
-  recordTimeZone,
   type RecordResource,
 } from './dispatch-record-query'
 import { formatDate } from '../../../shared/format-date'
@@ -119,7 +120,7 @@ export function RecordFilters({
           </label>
         ))}
       </div>
-      <details className="dispatch-advanced">
+      <div className="dispatch-filter-actions"><details className="dispatch-advanced">
         <summary>高级筛选</summary>
         <div className="dispatch-filter-grid">
           {fields
@@ -143,8 +144,8 @@ export function RecordFilters({
               ),
             )}
         </div>
-      </details>
-      <Space wrap>
+      </details><Button onClick={clear}>清空筛选</Button></div>
+      {fields.some((name) => query[name]) && <Space wrap>
         {fields
           .filter((name) => query[name])
           .map((name) => (
@@ -166,9 +167,7 @@ export function RecordFilters({
                   : query[name]}
             </Tag>
           ))}
-        <Button onClick={clear}>清空筛选</Button>
-        <small>时间显示于 {recordTimeZone()}；默认全部时间。</small>
-      </Space>
+      </Space>}
     </Space>
   )
 }
@@ -329,7 +328,7 @@ function AutomaticRecords() {
   const screens = Grid.useBreakpoint()
   return (
     <Card
-      title="自动任务下发记录"
+      title={<Space size={4}>自动任务下发记录<Popover trigger="click" content={<div style={{ maxWidth: 320 }}>按目标责任项查看自动分发；任务尚未创建也保留记录。查询不会补发消息。</div>}><Button type="text" aria-label="自动任务下发记录说明" icon={<InfoCircleOutlined />} /></Popover></Space>}
       extra={
         <Button aria-label="刷新" disabled={!!error} onClick={() => void query.refetch()}>
           刷新
@@ -337,7 +336,6 @@ function AutomaticRecords() {
       }
     >
       <Space orientation="vertical" className="dispatch-stack">
-        <p>按目标责任项查看自动分发；任务尚未创建也保留记录。查询不会补发消息。</p>
         <RecordFilters
           resource="intakes"
           query={location.query}
@@ -346,11 +344,6 @@ function AutomaticRecords() {
         />
         {error && <Alert type="error" title={error} />}
         <RecordError error={query.error} cached={!!query.data} retry={() => void query.refetch()} />
-        {query.data && (
-          <small>
-            本页观察时间：{formatDate(query.data.observed_at)} · 自动来源 · 按进入时间倒序
-          </small>
-        )}
         {!error && (!query.error || query.data) && (
           <IntakeList
             records={query.data?.items ?? []}

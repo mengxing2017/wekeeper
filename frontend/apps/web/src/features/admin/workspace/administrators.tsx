@@ -2,7 +2,8 @@ import { TableText } from '../../../shared/table-text'
 import { TableRowActions } from '../../../shared/table-row-actions'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Card, Input, Modal, Space, Switch, Table, Tag } from 'antd'
+import { Alert, Button, Card, Input, Modal, Popover, Space, Switch, Table, Tag } from 'antd'
+import { InfoCircleOutlined } from '@ant-design/icons'
 import { identity, type Administrator, type User } from './api'
 
 export function Administrators({ user }: { user: User }) {
@@ -50,9 +51,8 @@ export function Administrators({ user }: { user: User }) {
     save.reset(); setEditor({ row }); setUsername(row?.username ?? ''); setName(row?.display_name ?? '')
     setActive(row?.active ?? true); setInitialPassword('')
   }
-  return <Card title="系统管理员">
+  return <Card title={<Space size={4}>系统管理员<Popover trigger="click" content={<div style={{maxWidth:320}}>维护系统管理员账号、姓名和启用状态。停用或删除后该账号不能登录，现有会话立即失效。</div>}><Button type="text" aria-label="系统管理员说明" icon={<InfoCircleOutlined />} /></Popover></Space>}>
     <Space orientation="vertical" style={{ width: '100%' }}>
-      <p>维护系统管理员账号、姓名和启用状态。停用或删除后该账号不能登录，现有会话立即失效。</p>
       <Space wrap>
         <Input.Search aria-label="查询管理员" placeholder="按账号或姓名查询" value={keyword} maxLength={100} allowClear enterButton="查询" onChange={e => setKeyword(e.target.value)} onSearch={value => setSearch(value.trim())} />
         <Button onClick={() => { setKeyword(''); setSearch('') }}>重置</Button>

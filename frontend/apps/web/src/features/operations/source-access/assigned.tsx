@@ -3,7 +3,8 @@ import { TableRowActions } from '../../../shared/table-row-actions'
 import {RouteAdvertising} from '../advertising'
 import {useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
-import {Alert,Card,Drawer,Space,Table} from 'antd'
+import {Alert,Button,Card,Drawer,Popover,Space,Table} from 'antd'
+import {InfoCircleOutlined} from '@ant-design/icons'
 import {sourceRouting} from './api'
 import {SourceReceipts} from './receipts'
 import {RouteConfigurationEditor} from './configuration'
@@ -11,8 +12,7 @@ export function AssignedRoutes({receiptsOnly=false}:{receiptsOnly?:boolean}){
  const [receipts,setReceipts]=useState<string|null>(receiptsOnly?new URLSearchParams(window.location.search).get('route'):null)
  const [route,setRoute]=useState<string|null>(null)
  const q=useQuery({queryKey:['assigned-source-routes'],queryFn:()=>sourceRouting.assigned()})
- return <Card title={receiptsOnly?'收件与回执':'路由执行配置'}>
-  {receiptsOnly&&<Alert type="info" title="选择路由查看收件、处理和发送结果。系统管理员可查看全部路由。"/>}
+ return <Card title={receiptsOnly?<Space size={4}>收件与回执<Popover trigger="click" content={<div style={{maxWidth:320}}>选择路由查看收件、处理和发送结果。系统管理员可查看全部路由。</div>}><Button type="text" aria-label="收件与回执说明" icon={<InfoCircleOutlined/>}/></Popover></Space>:'路由执行配置'}>
   {q.error&&<Alert type="error" title={q.error.message}/>}
   <Table rowKey="id" loading={q.isFetching} dataSource={q.data?.items??[]} pagination={{pageSize:20}} tableLayout="fixed" scroll={{x:600}} columns={[
    {title:'调用方',width:160,dataIndex:'caller_name',render:value=><TableText value={value} limit={24}/>},{title:'路由名称 / ID',render:(_,r)=><div className="table-record"><TableText value={r.route_name} limit={24}/><TableIdentifier value={r.id}/></div>},

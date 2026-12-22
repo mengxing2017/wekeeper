@@ -15,7 +15,6 @@ import { SharedMobileResources } from '../mobile-resources'
 import { MobileTargets } from '../../operations/mobile-execution/targets'
 import { TargetBindings } from '../mobile-resources/target-bindings'
 import { navigation, visibleNavigationKeys, DEFAULT_ADMIN_VIEW, type NavigationPage } from '../../../app/navigation'
-import { ListPanel } from '../../../shared/list-panel'
 import { formatDate } from '../../../shared/format-date'
 import { Disclosure } from '../../../shared/disclosure'
 import { Navigate, useLocation, useSearchParams } from 'react-router-dom'
@@ -27,6 +26,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Alert,
   Button,
+  Card,
   Descriptions,
   Drawer,
   Input,
@@ -230,26 +230,9 @@ function Panel({
           )}
         </>
       )}
-      <ListPanel
-        filters={
-          <>
-            <Space wrap>
-              <Input.Search
-                aria-label="搜索内容"
-                placeholder="搜索标题或正文"
-                onSearch={(v) => {
-                  setSearch(v)
-                  setPage(1)
-                }}
-              />
-              <Button onClick={() => q.refetch()} loading={q.isFetching}>
-                刷新
-              </Button>
-            </Space>
-          </>
-        }
+      <Card
         title="查询结果"
-        actions={
+        extra={<Space wrap><Button onClick={() => q.refetch()} loading={q.isFetching}>刷新</Button>{
           resource === 'groups' && administrator && (
             <Button
               type="primary"
@@ -260,9 +243,9 @@ function Panel({
             >
               关联客户群
             </Button>
-          )
-        }
+          )}</Space>}
       >
+        <Input.Search aria-label="搜索内容" placeholder="搜索标题或正文" style={{width:'min(100%, 360px)',marginBottom:16}} onSearch={(v) => { setSearch(v); setPage(1) }} />
         <Table<Row>
           rowKey="id"
           loading={q.isFetching}
@@ -334,7 +317,7 @@ function Panel({
             },
           ]}
         />
-      </ListPanel>
+      </Card>
       {q.data?.items
         .filter((r) => r.id === selectedId)
         .map((r) => (

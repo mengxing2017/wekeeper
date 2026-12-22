@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Card, Input, Select, Space, Table, Tabs, Tag } from 'antd'
+import { Alert, Button, Card, Input, Popover, Select, Space, Table, Tabs, Tag } from 'antd'
+import { InfoCircleOutlined } from '@ant-design/icons'
 import { useSearchParams } from 'react-router-dom'
 import { useEffect, useRef } from 'react'
 import { sharedSend, mobileClientLabels, type ManualTaskQuery, type ManualTaskRow, type SharedDraft, type SharedTaskStatus, type MobileClient } from './api'
@@ -58,9 +59,8 @@ export function ManualTaskList() {
   }
   const returnTo=`&return_to=${encodeURIComponent(`/admin?${params}`)}`
   const statuses:SharedTaskStatus[]=['dispatching','completed','stopped','dispatch_failed','confirmation_expired','needs_review']
-  return <Card className="efficient-page" title="发送任务与草稿" extra={<Button type="primary" href={`/admin?view=mobile-manual-compose${returnTo}`}>新建发送</Button>}>
+  return <Card className="efficient-page" title={<Space size={4}>发送任务与草稿<Popover trigger="click" content={<div style={{maxWidth:320}}>人工创建并逐任务确认的手机群消息。来源消息请到「自动任务下发记录」查看，不在此办理确认。</div>}><Button type="text" aria-label="手动发送说明" icon={<InfoCircleOutlined />} /></Popover></Space>} extra={<Button type="primary" href={`/admin?view=mobile-manual-compose${returnTo}`}>新建发送</Button>}>
     <Space orientation="vertical" style={{width:'100%'}}>
-      <p>人工创建并逐任务确认的手机群消息。来源消息请到「自动任务下发记录」查看，不在此办理确认。</p>
       <Tabs activeKey={drafts?'drafts':'tasks'} onChange={value=>filter('manual_tab',value)} items={[{key:'tasks',label:'发送任务'},{key:'drafts',label:'草稿'}]}/>
       <div className="filter-grid">
         <label>客户端<Select aria-label="手动任务客户端" allowClear placeholder="全部客户端" value={query.client_kind} onChange={value=>filter('manual_client',value)} options={Object.entries(mobileClientLabels).map(([value,label])=>({value,label}))}/></label>
@@ -68,11 +68,10 @@ export function ManualTaskList() {
         <label>业务单位<Select aria-label="手动任务业务单位" allowClear placeholder="全部业务单位" value={params.get('manual_unit')??undefined} onChange={value=>filter('manual_unit',value)} options={[{value:'none',label:'无业务单位'},...(units.data??[]).map(unit=>({value:unit.id,label:unit.name}))]}/></label>
         <label>搜索<Input.Search key={query.search??''} aria-label="搜索手动任务" defaultValue={query.search} placeholder="正文摘要 / 任务 ID" maxLength={200} onSearch={value=>filter('manual_search',value)}/></label>
       </div>
-      <div className="page-actions"><details className="evidence-disclosure" open={params.has('manual_from')||params.has('manual_until')||undefined}><summary>高级筛选 · 创建时间</summary><div className="filter-grid">
+      <div className="page-actions manual-filter-actions"><details className="evidence-disclosure manual-time-filter" open={params.has('manual_from')||params.has('manual_until')||undefined}><summary>高级筛选 · 创建时间</summary><div className="filter-grid manual-time-fields">
         <label>创建起点<Input type="datetime-local" aria-label="手动任务创建起点" value={params.get('manual_from_local')??''} onChange={event=>timeFilter('manual_from',event.target.value)}/></label>
         <label>创建终点<Input type="datetime-local" aria-label="手动任务创建终点" value={params.get('manual_until_local')??''} onChange={event=>timeFilter('manual_until',event.target.value)}/></label>
-      </div></details><Button onClick={()=>setParams({view:'mobile-manual-tasks'})}>重置筛选</Button>
-      {active.data&&<small>观察时间：{formatDate(active.data.observed_at)}</small>}</div>
+      </div></details><Button onClick={()=>setParams({view:'mobile-manual-tasks'})}>清空筛选</Button></div>
       {(active.error||units.error)&&<Alert type="warning" title="列表同步失败，不能据此判断没有任务；已显示的数据可能过期" description={taskError(active.error??units.error)} action={<Button onClick={()=>{void active.refetch();void units.refetch()}}>重试</Button>}/>}
       {drafts?<Table<SharedDraft> rowKey="id" tableLayout="fixed" scroll={{x:760}} loading={saved.isFetching} dataSource={saved.data?.items??[]} pagination={false} columns={[
         {title:'正文摘要 / 草稿',render:(_,draft)=><><TableText value={draft.message}/><TableIdentifier value={draft.id}/></>},

@@ -681,7 +681,7 @@ export default function StatisticsOverview() {
             })
           }}
         >
-          重置筛选
+          清空筛选
         </Button>
       </Space>
       {pendingDetail?.queryKey === queryKey && !detail && !q.error && (

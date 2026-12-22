@@ -100,27 +100,6 @@ export default function BroadcastTasks({
       {channelError&&<Alert type="error" title={channelError}/>}
       {capability.data?.execution&&<Alert type="info" title="官方客户群通道：成员在企业微信客户端确认属于外部流程；来源自动任务无需平台逐条确认。创建任务不等于逐群发送成功。"/>}
       {capability.error && <Alert type="error" title={capability.error.message} />}
-          <div className="query-filter">
-            <Space wrap>
-              <Select
-                aria-label="任务状态"
-                value={status}
-                onChange={(v) => {
-                  setStatus(v)
-                  setPage(1)
-                }}
-                options={[
-                  { value: '', label: '全部任务' },
-                  { value: 'draft', label: '草稿' },
-                  { value: 'confirmed', label: '已确认' },
-                  { value: 'pending', label: '待执行' },
-                  { value: 'issues', label: '异常' },
-                  { value: 'abandoned', label: '已放弃' },
-                ]}
-              />
-              <Button onClick={() => void refresh()}>刷新</Button>
-            </Space>
-          </div>
           {editing && (
             <Drawer
               open
@@ -169,7 +148,7 @@ export default function BroadcastTasks({
             className="data-panel"
             title="群发任务列表"
             extra={
-              <Button
+              <Space><Button onClick={() => void refresh()} loading={query.isFetching}>刷新</Button><Button
                 type="primary"
                 onClick={() => {
                   setEditing({})
@@ -177,9 +156,29 @@ export default function BroadcastTasks({
                 }}
               >
                 新建
-              </Button>
+              </Button></Space>
             }
           >
+          <div>
+            <Space wrap>
+              <Select
+                aria-label="任务状态"
+                value={status}
+                onChange={(v) => {
+                  setStatus(v)
+                  setPage(1)
+                }}
+                options={[
+                  { value: '', label: '全部任务' },
+                  { value: 'draft', label: '草稿' },
+                  { value: 'confirmed', label: '已确认' },
+                  { value: 'pending', label: '待执行' },
+                  { value: 'issues', label: '异常' },
+                  { value: 'abandoned', label: '已放弃' },
+                ]}
+              />
+            </Space>
+          </div>
             <Table<BroadcastTask>
               rowKey="id"
               loading={query.isFetching}

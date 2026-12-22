@@ -2,7 +2,8 @@ import {BusinessSchemePage} from '../../admin/mobile-resources/business-scheme'
 import { TableText } from '../../../shared/table-text'
 import {useEffect,useRef,useState} from 'react'
 import {useMutation,useQueries,useQuery,useQueryClient} from '@tanstack/react-query'
-import {Alert,Button,Card,Drawer,Form,Input,Modal,Pagination,Select,Space,Switch,Table,Tag} from 'antd'
+import {Alert,Button,Card,Drawer,Form,Input,Modal,Pagination,Popover,Select,Space,Switch,Table,Tag} from 'antd'
+import {InfoCircleOutlined} from '@ant-design/icons'
 import {PaginationControls} from '../../../shared/pagination-controls'
 import {receivingConfigurations,receivingUnits,type ReceivingChannel,type ReceivingConfiguration,type ReceivingConfigurationInput,type ReceivingTargetInput} from './api'
 import {invalidateMobileResources} from '../mobile-execution/resource-queries'
@@ -116,17 +117,15 @@ export function ReceivingConfigurations({channel,scope,admin,platformAdmin}:{cha
   <Button disabled={!targetName.trim()||(channel==='wecom'&&!directory)} loading={target.isPending} onClick={()=>createTarget(kind)}>添加</Button>
   {target.error&&<Alert type="error" title={target.error.message}/>}
  </div>
- return <Card className="efficient-page" title={mobile?'按业务单位管理接收配置':'接收范围与自动发送配置'} extra={admin&&<Button type="primary" disabled={!mobile&&!unit} onClick={()=>mobile?setPickingUnit(true):edit()}>{mobile?'新增配置':'新增'}</Button>}>
+ return <Card className="efficient-page" title={mobile?<Space size={4}>按业务单位管理接收配置<Popover trigger="click" title="自动发送授权与配置规则" content={<div style={{maxWidth:320}}><p>一个业务单位对应一条配置，可同时管理个人微信和企业微信。</p><p>启用即授权系统自动处理该单位之后的新消息。每单位维护一条手机接收配置，两个客户端共用选群方式。全部手机模式由每台手机分别发送，可能向同一群发送多次。配置变更只影响新消息。</p></div>}><Button type="text" aria-label="手机接收配置说明" icon={<InfoCircleOutlined/>}/></Popover></Space>:<Space size={4}>接收范围与自动发送配置<Popover trigger="click" title="自动发送授权与配置规则" content={<div style={{maxWidth:320}}>启用即授权系统自动处理该单位之后的新消息。使用现有企业微信发送账号，官方成员确认仍属于外部流程。配置变更只影响新消息。</div>}><Button type="text" aria-label="企业微信接收配置说明" icon={<InfoCircleOutlined/>}/></Popover></Space>} extra={admin&&<Button type="primary" disabled={!mobile&&!unit} onClick={()=>mobile?setPickingUnit(true):edit()}>{mobile?'新增配置':'新增'}</Button>}>
  <Space orientation="vertical" style={{width:'100%'}}>
  {!mobile&&!scope&&<div className="filter-grid"><label>业务单位<Select aria-label="业务单位" placeholder="选择业务单位" value={selected||undefined} onChange={v=>{setSelected(v);setPage(1)}} options={units.data?.map(u=>({value:u.id,label:u.name}))}/></label></div>}
- {!savedInput&&<details className="evidence-disclosure"><summary>自动发送授权与配置规则</summary><p>启用即授权系统自动处理该单位之后的新消息。{channel==='mobile'?'每单位维护一条手机接收配置，两个客户端共用选群方式。全部手机模式由每台手机分别发送，可能向同一群发送多次。':'使用现有企业微信发送账号，官方成员确认仍属于外部流程。'}配置变更只影响新消息。</p></details>}
  {savedInput&&!editor&&<Alert type={channel==='mobile'&&(!resources.isSuccess||resources.isError||resourceDiagnostics(savedInput,resources.data).length>0)?'warning':'success'} title="配置已保存" closable onClose={()=>setSavedInput(undefined)} description={channel==='mobile'?<>候选绑定独立维护。<div>{resources.isSuccess&&!resources.isError?resourceDiagnostics(savedInput,resources.data).join('；')||'所选范围内的候选关系均已启用。执行时独立校验资源、额度与单次授权。':'资源尚未成功同步，暂不能判断绑定关系'}</div></>:'配置只影响后续新消息，官方发送账号与实际发送结果独立核验。'}/>}
  {focused.isError&&<Alert type="warning" title="定位的接收配置读取失败，可能已删除或不可访问" description={focused.error.message}/>}
  {focused.data&&unit===params.get('unit')&&<div className="page-actions"><strong>定位的接收配置：{focused.data.name}</strong><Tag>{focused.data.enabled?'启用':'停用'}</Tag>{admin&&<Button onClick={()=>edit(focused.data)}>编辑此配置</Button>}<details className="evidence-disclosure"><summary>定位详情</summary><p>配置 ID：{focused.data.id}。此配置单独定位读取，不受列表分页限制。修改仅影响后续新消息。</p></details></div>}
  {(query.error||resources.error||units.error)&&<Alert type="error" title={query.error?.message||resources.error?.message||units.error?.message}/>}
  {channel==='mobile'&&unit&&admin&&<details className="evidence-disclosure"><summary>查看本单位手机业务方案</summary><BusinessSchemePage key={unit} unit={unit} unitName={units.data?.find(u=>u.id===unit)?.name??unit}/></details>}
  {mobile ? <>
-  <p>一个业务单位对应一条配置，可同时管理个人微信和企业微信。</p>
   <MobileUnitDirectory units={directoryUnits} loading={!scope&&units.isFetching} admin={admin} open={openForUnit} />
  </> : <Table<ReceivingConfiguration> tableLayout="fixed" scroll={{x:600}} rowKey="id" dataSource={query.data?.items??[]} loading={!!unit&&query.isFetching} pagination={false} columns={[
   {title:'名称',dataIndex:'name',render:value=><TableText value={value}/>},

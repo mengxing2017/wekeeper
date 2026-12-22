@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Card, Drawer, Form, Input, InputNumber, Modal, Popover, Select, Space, Switch, Table, Tag } from 'antd'
+import { InfoCircleOutlined } from '@ant-design/icons'
 import { api, mobileClientLabels, type MobileClient, type TargetBinding } from './api'
 import { CreateBindingDrawer } from './create-binding-drawer'
 import { PaginationControls } from '../../../shared/pagination-controls'
@@ -106,12 +107,8 @@ export function TargetBindings() {
   const returnTo = location.state?.mobileResourceReturn ?? params.get('return_to')
   const returnPage = typeof returnTo === 'string' && /^\/admin\?/.test(returnTo) ? returnTo : undefined
   const returnLabel = returnPage?.includes('receiving-configurations') ? '返回接收配置' : returnPage?.includes('execution-devices') ? '返回手机设备' : returnPage?.includes('task') || returnPage?.includes('compose') ? '返回任务预览' : '返回目标群'
-  return <Card className="efficient-page" title="候选关系与约束" extra={<Button ref={createTrigger} type="primary" onClick={() => { if (!createSession) setCreateSession({ open: true, targetId }) }}>新增候选绑定</Button>}>
-    <p>维护手机与目标群的候选关系，不替代任务确认和发送授权。累计预算跨业务单位共享，修改或重新启用不清零。</p>
-    <Space wrap>
-      <Button onClick={() => returnPage ? location.state?.mobileResourceReturn ? navigate(-1) : navigate(returnPage) : navigate('/admin?view=mobile-targets')}>{returnLabel}</Button>
-      {(targetId || deviceId) && <Button onClick={() => change({ target_id: undefined, device_id: undefined })}>清除关联条件</Button>}
-    </Space>
+  return <Card className="efficient-page" title={<Space size={4}>候选关系与约束<Popover trigger="click" content={<div style={{maxWidth:320}}>维护手机与目标群的候选关系，不替代任务确认和发送授权。累计预算跨业务单位共享，修改或重新启用不清零。</div>}><Button type="text" aria-label="手机候选绑定说明" icon={<InfoCircleOutlined />} /></Popover></Space>} extra={<Space wrap><Button onClick={() => returnPage ? location.state?.mobileResourceReturn ? navigate(-1) : navigate(returnPage) : navigate('/admin?view=mobile-targets')}>{returnLabel}</Button><Button ref={createTrigger} type="primary" onClick={() => { if (!createSession) setCreateSession({ open: true, targetId }) }}>新增候选绑定</Button></Space>}>
+    {(targetId || deviceId) && <Button onClick={() => change({ target_id: undefined, device_id: undefined })}>清除关联条件</Button>}
     {targetId && <div className="page-actions">当前目标：{target.data?.search_text ?? '目标信息待核对'}<details className="evidence-disclosure"><summary>目标标识</summary><TableIdentifier value={targetId}/></details></div>}
     {target.error && <Alert type="error" title={target.error.message} />}
     {disabledBindings.length > 0 && <Alert type="warning" title="已有候选绑定仍为停用；新增不会启用" description={<details className="evidence-disclosure"><summary>查看 {disabledBindings.length} 条停用关系</summary><div className="page-actions">{disabledBindings.map(row => <Button key={row.id} onClick={() => startEdit(row)}>显式编辑约束：{row.device_name ?? row.device_id}</Button>)}</div></details>} />}
@@ -123,13 +120,13 @@ export function TargetBindings() {
         <Button>手机：{deviceId ?? '全部'}</Button>
       </Popover>
       <Input.Search key={search} aria-label="搜索候选绑定" placeholder="群名或手机名" defaultValue={search} allowClear onSearch={value => change({ search: value })} />
-      <Button onClick={() => change({ target_id: undefined, device_id: undefined, search: undefined })}>重置筛选</Button>
+      <Button onClick={() => change({ target_id: undefined, device_id: undefined, search: undefined })}>清空筛选</Button>
     </div>
     {query.error && <Alert type="error" title={query.error.message} action={<Button onClick={() => void query.refetch()}>重试绑定列表</Button>} />}
     {!query.isError && <Table<TargetBinding> rowKey="id" tableLayout="fixed" scroll={{ x: 1050 }} loading={query.isFetching} dataSource={query.data?.items ?? []} pagination={false} locale={{ emptyText: targetId || deviceId || search ? '未找到匹配的候选绑定，可调整条件或新增关系。' : '暂无候选绑定，可选择目标群和手机建立关系。' }} columns={[
       { title: '手机', width: 170, render: (_, row) => <><TableText value={row.device_name} /><TableIdentifier value={row.device_id} /></> },
       { title: '目标群 / 类型', width: 220, render: (_, row) => <><TableText value={row.search_text} /><p>{row.client_kind ? mobileClientLabels[row.client_kind] : '未提供群类型'}</p><TableIdentifier value={row.target_id} /></> },
-      { title: '绑定状态', width: 95, render: (_, row) => <Tag>{row.enabled ? '启用' : '停用'}</Tag> },
+      { title: <Space size={0}>绑定状态<Popover trigger="click" content={<div style={{maxWidth:320}}>启用状态仅表示候选关系，不代表当前可以发送。期限、真实资源预算、业务方案及单次执行授权仍独立校验。</div>}><Button type="text" size="small" aria-label="绑定状态说明" icon={<InfoCircleOutlined />} /></Popover></Space>, width: 125, render: (_, row) => <Tag>{row.enabled ? '启用' : '停用'}</Tag> },
       { title: '累计调用 / 上限', width: 150, render: (_, row) => `${row.used_calls ?? '未提供'} / ${row.max_calls ?? '未设上限'}` },
       { title: '有效至', width: 180, render: (_, row) => row.valid_until ? new Date(row.valid_until).toLocaleString() : '未设期限' },
       { title: '操作', width: 140, render: (_, row) => <TableRowActions rowLabel={`${row.device_name ?? row.device_id} / ${row.search_text ?? row.target_id}`} actions={[
@@ -140,7 +137,6 @@ export function TargetBindings() {
       ]} /> },
     ]} />}
     <PaginationControls page={page} more={query.data?.page?.has_more} busy={query.isFetching} change={value => change({ page: String(value) })} subject="候选绑定" />
-    <p>启用状态仅表示候选关系，不代表当前可以发送。期限、真实资源预算、业务方案及单次执行授权仍独立校验。</p>
     {createSession && <CreateBindingDrawer open={createSession.open} initialTargetId={createSession.targetId} onClose={closeCreate}
       onClosed={() => { setCreateSession(undefined); createTrigger.current?.focus() }}
       onCreated={bindings => { setDisabledBindings(bindings.filter(row => !row.enabled)); closeCreate(); void invalidate() }}

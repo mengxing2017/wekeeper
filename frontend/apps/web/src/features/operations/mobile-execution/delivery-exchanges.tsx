@@ -1,5 +1,6 @@
 import { useRef } from 'react'
-import { Alert, Button, Card, Drawer, Grid, Space, Table } from 'antd'
+import { Alert, Button, Card, Drawer, Grid, Popover, Space, Table } from 'antd'
+import { InfoCircleOutlined } from '@ant-design/icons'
 import { dispatchRecords, type DeliveryExchange } from './api'
 import { dispatchReasonLabel } from './task-model'
 import {
@@ -80,7 +81,7 @@ function DeliveryExchanges() {
   ]
   return (
     <Card
-      title="手机执行包记录"
+      title={<Space size={4}>手机执行包记录<Popover trigger="click" content={<div style={{ maxWidth: 320 }}>按执行包传输事实查询，服务端写出不代表手机接收。与自动业务记录独立筛选；查询不会补发。</div>}><Button type="text" aria-label="手机执行包记录说明" icon={<InfoCircleOutlined />} /></Popover></Space>}
       extra={
         <Button aria-label="刷新" disabled={!!error} onClick={() => void query.refetch()}>
           刷新
@@ -88,9 +89,6 @@ function DeliveryExchanges() {
       }
     >
       <Space orientation="vertical" className="dispatch-stack">
-        <p>
-          按执行包传输事实查询，服务端写出不代表手机接收。与自动业务记录独立筛选；查询不会补发。
-        </p>
         <RecordFilters
           resource="exchanges"
           query={location.query}
@@ -99,9 +97,6 @@ function DeliveryExchanges() {
         />
         {error && <Alert type="error" title={error} />}
         <RecordError error={query.error} cached={!!query.data} retry={() => void query.refetch()} />
-        {query.data && (
-          <small>本页观察时间：{formatDate(query.data.observed_at)} · WSS 执行包记录</small>
-        )}
         {!error &&
           (!query.error || query.data) &&
           (screens.md === false ? (

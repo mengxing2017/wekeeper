@@ -4,7 +4,8 @@ import { formatDate } from '../../../shared/format-date'
 import { TableText, TableIdentifier } from '../../../shared/table-text'
 import {useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
-import {Alert,Button,Card,Drawer,Select,Space,Table,Tag,Timeline,Typography} from 'antd'
+import {Alert,Button,Card,Drawer,Popover,Select,Space,Table,Tag,Timeline,Typography} from 'antd'
+import {InfoCircleOutlined} from '@ant-design/icons'
 import {businessMessages,receiptReasonLabels,type BusinessMessage,type MessageDiagnostic,type MessageProgressFilter} from './api'
 
 const adReasons:Record<string,string>={selected:'已追加广告',no_available_ad:'无可用广告，使用原文',ad_content_too_long:'组合正文超限，使用原文',invalid_ad_content:'广告素材不可用，使用原文',ad_counter_unavailable:'广告计数不可用，使用原文',ad_dependency_unavailable:'广告处理不可用，使用原文',ad_lock_timeout:'广告锁等待超时，使用原文',ad_decision_timeout:'广告处理超时，使用原文'}
@@ -56,8 +57,7 @@ export function SourceAutomationTasks(){
  const q=useQuery({queryKey:['business-messages',route,receipt,page,filter],queryFn:()=>businessMessages.list(route,receipt,page,30,filter),refetchInterval:5000})
  const refresh=()=>{void q.refetch()}
  function choose(key:keyof MessageProgressFilter,value:string|undefined){setFilter({...filter,[key]:value});setPage(1)}
- return <Card className="efficient-page" title="消息进度与目标投递" extra={<Button loading={q.isFetching} onClick={refresh}>刷新</Button>}><Space orientation="vertical" style={{width:'100%'}}>
- <details className="evidence-disclosure"><summary>统计口径与处理规则</summary><p>按通道 × 目标群统计投递数量；手机换机不增加群投递数。通道受理只表示任务已创建，当前进度以目标执行事实为准。没有目标群的消息显示未下发成功。</p></details>
+ return <Card className="efficient-page" title={<Space size={4}>消息进度与目标投递<Popover trigger="click" title="统计口径与处理规则" content={<div style={{maxWidth:320}}>按通道 × 目标群统计投递数量；手机换机不增加群投递数。通道受理只表示任务已创建，当前进度以目标执行事实为准。没有目标群的消息显示未下发成功。</div>}><Button type="text" aria-label="统计口径与处理规则" icon={<InfoCircleOutlined/>}/></Popover></Space>} extra={<Button loading={q.isFetching} onClick={refresh}>刷新</Button>}><Space orientation="vertical" style={{width:'100%'}}>
  <div className="filter-grid">
   <label>发送通道<Select aria-label="筛选发送通道" allowClear placeholder="所有通道" value={filter.channel} onChange={v=>choose('channel',v)} options={Object.entries(channels).map(([value,label])=>({value,label}))}/></label>
   <label>处理阶段<Select aria-label="筛选处理阶段" allowClear placeholder="所有阶段" value={filter.stage} onChange={v=>choose('stage',v)} options={Object.entries(stages).map(([value,label])=>({value,label}))}/></label>

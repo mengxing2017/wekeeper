@@ -26,11 +26,23 @@
   width: 100%;
 }
 .dispatch-advanced {
-  width: 100%;
+  flex: 1 1 240px;
+  min-width: 0;
   padding: 12px 0;
+}
+.dispatch-filter-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px;
+}
+.dispatch-filter-actions > button {
+  margin-top: 6px;
 }
 .dispatch-advanced > summary {
   cursor: pointer;
+}
+.dispatch-advanced[open] > summary {
   margin-bottom: 12px;
 }
 .dispatch-pager {
