@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Button, Empty, Popover, Select, Space, Table } from 'antd'
 import { InfoCircleOutlined } from '@ant-design/icons'
-import type { Bucket, Counts, Breakdown, DetailFilter, StatisticsOverview } from './api'
+import type { Counts, Breakdown, DetailFilter, StatisticsOverview, ReceivingBucket, TargetBucket } from './api'
 import { receiptReasonLabels } from './api'
 import { ComparisonChart } from '../../../shared/charts/comparison'
 import { formatCount } from '../../../shared/charts/numbers'
@@ -19,7 +19,7 @@ import {
 export const count = formatCount
 const formatDate = (value: string) =>
   new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })
-function bucketLabel(start: string, buckets: Bucket[]) {
+function bucketLabel(start: string, buckets: { start: string }[]) {
   const date = (value: string) =>
     new Date(value).toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' })
   const day = date(start)
@@ -46,7 +46,7 @@ export function Trend({
   buckets,
   onSelect,
 }: {
-  buckets: Bucket[]
+  buckets: ReceivingBucket[]
   onSelect: (start: string) => void
 }) {
   return (
@@ -66,7 +66,7 @@ export function Trend({
         onSelect={(id) => onSelect(id)}
       />
       <DataTable>
-        <Table<Bucket>
+        <Table<ReceivingBucket>
           rowKey="start"
           size="small"
           dataSource={buckets}
@@ -83,10 +83,6 @@ export function Trend({
               ),
             },
             { title: '接收（条）', dataIndex: 'received', render: count },
-            ...(['total', ...outcomes] as const).map((key) => ({
-              title: key === 'total' ? '目标（项）' : outcomeLabels[key],
-              render: (_: unknown, b: Bucket) => count(b.targets[key]),
-            })),
           ]}
         />
       </DataTable>
@@ -97,7 +93,7 @@ export function OutcomeTrend({
   buckets,
   onSelect,
 }: {
-  buckets: Bucket[]
+  buckets: TargetBucket[]
   onSelect: (bucket: string, outcome: Outcome) => void
 }) {
   return (
@@ -118,7 +114,7 @@ export function OutcomeTrend({
         }}
       />
       <DataTable>
-        <Table<Bucket>
+        <Table<TargetBucket>
           rowKey="start"
           size="small"
           dataSource={buckets}
@@ -128,7 +124,7 @@ export function OutcomeTrend({
             { title: '周期起点（北京时间）', dataIndex: 'start', render: formatDate },
             ...outcomes.map((key) => ({
               title: `${outcomeLabels[key]}（项）`,
-              render: (_: unknown, b: Bucket) => (
+              render: (_: unknown, b: TargetBucket) => (
                 <Button
                   type="link"
                   disabled={b.targets[key] === '0'}

@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { useQuery, useMutation } from '@tanstack/react-query'
+import { useMemo, useState, type ReactNode } from 'react'
+import { queryOptions, useQueries, useQuery, useMutation } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import {
   Alert,
@@ -7,6 +7,7 @@ import {
   Card,
   Col,
   Drawer,
+  Dropdown,
   Flex,
   Input,
   Popover,
@@ -19,7 +20,6 @@ import {
   Tag,
   theme,
   Typography,
-  Skeleton,
 } from 'antd'
 import { InfoCircleOutlined } from '@ant-design/icons'
 import {
@@ -27,7 +27,9 @@ import {
   businessDirectory,
   receiptReasonLabels,
   type StatisticsFilter,
-  type StatisticsOverview,
+  type StatisticsModule,
+  type StatisticsSnapshot,
+  type StatisticsModules,
   type Counts,
   type Breakdown,
   type DetailFilter,
@@ -45,6 +47,26 @@ import {
 
 const filterKey = (value: StatisticsFilter) =>
   JSON.stringify(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+const pageModules = {
+  overview: ['overview', 'receiving-trend', 'attention'],
+  receiving: ['receiving-periods', 'receiving-trend'],
+  sending: ['sending-channels', 'sending-targets', 'sending-responsibilities', 'sending-trend'],
+  failures: ['failure-summary', 'failure-reasons'],
+  units: ['units'],
+} satisfies Record<string, StatisticsModule[]>
+const moduleTitles: Record<StatisticsModule, string> = {
+  overview: '期间概况',
+  'receiving-trend': '接收消息趋势',
+  'receiving-periods': '接收周期对比',
+  'sending-channels': '发送途径',
+  'sending-targets': '群目标结果',
+  'sending-responsibilities': '执行责任结果',
+  'sending-trend': '目标结果趋势',
+  'failure-summary': '失败汇总',
+  'failure-reasons': '失败原因',
+  units: '业务单位',
+  attention: '当前关注',
+}
 const filterValueNames: Record<string, string> = {
   hour: '小时',
   day: '日',
@@ -61,6 +83,7 @@ const filterValueNames: Record<string, string> = {
 }
 const titles: Record<string, string> = { day: '今日', week: '本周', month: '本月', year: '本年' }
 const outcomeNames: Record<string, string> = {
+  received: '已接收',
   sent: '成功',
   failed: '失败',
   unknown: '未知',
@@ -192,6 +215,7 @@ export default function StatisticsOverview() {
   const [customRange,setCustomRange]=useState(false)
   const [storedDetail, setDetail] = useState<{
     snapshot: string
+    module: StatisticsModule
     filter: DetailFilter
     queryKey: string
   }>()
@@ -220,16 +244,21 @@ export default function StatisticsOverview() {
     }
     return f as StatisticsFilter
   }, [params])
-  const queryKey = filterKey(filter)
-  const q = useQuery({
-    queryKey: ['message-statistics', filter],
-    queryFn: ({ signal }) => messageStatistics.create(filter, signal),
+  const requestedView = params.get('view') ?? 'statistics-overview'
+  const requestedTab = requestedView === 'statistics-overview' ? (params.get('stats_tab') ?? 'overview') : requestedView.replace('statistics-', '')
+  const tab = Object.hasOwn(pageModules, requestedTab) ? requestedTab as keyof typeof pageModules : 'overview'
+  const modules: StatisticsModule[] = pageModules[tab]
+  const queryKey = `${tab}:${filterKey(filter)}`
+  const queries = useQueries({ queries: modules.map(module => queryOptions({
+    queryKey: ['message-statistics', module, filter],
+    queryFn: ({ signal }) => messageStatistics.create(module, filter, signal),
     retry: false,
     refetchInterval:
       storedDetail?.queryKey === queryKey || pendingDetail?.queryKey === queryKey ? false : 60000,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: false,
-  })
+  })) })
+  const queryFor = (module: StatisticsModule) => queries.find((_, index) => modules[index] === module)
   const platforms = useQuery({
     queryKey: ['statistics-platforms'],
     queryFn: async () => {
@@ -279,13 +308,14 @@ export default function StatisticsOverview() {
       return next
     })
   }
-  const data = q.data
+  const channels = queryFor('sending-channels')
+  const data = channels?.data
   const pendingMatches =
     !!pendingDetail &&
     pendingDetail.queryKey === queryKey &&
     !!data &&
-    !q.isFetching &&
-    !q.error &&
+    !channels.isFetching &&
+    !channels.error &&
     data.id !== pendingDetail.previous &&
     filter.channel === pendingDetail.channel &&
     filter.client_kind === pendingDetail.client &&
@@ -294,20 +324,21 @@ export default function StatisticsOverview() {
   const detail =
     (storedDetail?.queryKey === queryKey ? storedDetail : undefined) ??
     (pendingMatches && pendingDetail && data
-      ? { snapshot: data.id, filter: pendingDetail.filter }
+      ? { snapshot: data.id, module: 'sending-channels' as const, filter: pendingDetail.filter }
       : undefined)
   function closeDetail() {
     setDetail(undefined)
     setPendingDetail(undefined)
   }
-  function open(f: DetailFilter) {
-    if (data && !q.error && !q.isFetching) {
+  function open(module: StatisticsModule, f: DetailFilter) {
+    const query = queryFor(module)
+    if (query?.data && !query.error && !query.isFetching) {
       setPendingDetail(undefined)
-      setDetail({ snapshot: data.id, filter: f, queryKey })
+      setDetail({ snapshot: query.data.id, module, filter: f, queryKey })
     }
   }
   const download = useMutation({
-    mutationFn: () => messageStatistics.export(data!.id),
+    mutationFn: (snapshot: string) => messageStatistics.export(snapshot),
     onSuccess: (r) => {
       const url = URL.createObjectURL(new Blob([r.content], { type: 'text/csv;charset=utf-8' }))
       const a = document.createElement('a')
@@ -317,22 +348,25 @@ export default function StatisticsOverview() {
       URL.revokeObjectURL(url)
     },
   })
-  const requestedView = params.get('view') ?? 'statistics-overview'
-  const tab = requestedView === 'statistics-overview' ? (params.get('stats_tab') ?? 'overview') : requestedView.replace('statistics-', '')
   function selectTab(value: string) {
     closeDetail()
     setParams(previous => { const next = new URLSearchParams(previous); next.set('view', value === 'overview' ? 'statistics-overview' : `statistics-${value}`); next.delete('stats_tab'); return next })
   }
-  const received = (
+  function section<M extends StatisticsModule>(module: M, render: (data: StatisticsModules[M]) => ReactNode) {
+    const query = queryFor(module)
+    const snapshot = query?.data as StatisticsSnapshot<M> | undefined
+    if (query?.error) return <Alert type="error" title={`${moduleTitles[module]}统计查询失败：${query.error.message}`} action={<Button autoInsertSpace={false} onClick={() => void query.refetch()}>重试</Button>} />
+    if (!snapshot) return <Card size="small" title={moduleTitles[module]} loading aria-busy />
+    return render(snapshot.data)
+  }
+  const received = () => section('receiving-trend', ({ trend }) => (
     <>
       <Typography.Paragraph>
         接收按唯一收件计数，重复投递不增加。时间桶起点采用北京时间。
       </Typography.Paragraph>
-      {data && (
-        <Trend buckets={data.trend} onSelect={(bucket) => open({ object: 'message', bucket })} />
-      )}
+      <Trend buckets={trend} onSelect={(bucket) => open('receiving-trend', { object: 'message', bucket })} />
     </>
-  )
+  ))
   function selectChannel(
     row: Breakdown,
     object: 'message' | 'target' | 'responsibility' = 'target',
@@ -349,7 +383,7 @@ export default function StatisticsOverview() {
     closeDetail()
     if (outcome) {
       if (filter.channel === channel && filter.client_kind === client) {
-        open({ object, outcome })
+        open('sending-channels', { object, outcome })
         return
       }
       if (data)
@@ -358,7 +392,7 @@ export default function StatisticsOverview() {
           client,
           previous: data.id,
           filter: { object, outcome },
-          queryKey: filterKey({ ...filter, channel, client_kind: client }),
+          queryKey: `sending:${filterKey({ ...filter, channel, client_kind: client })}`,
         })
     }
     setParams((previous) => {
@@ -370,39 +404,50 @@ export default function StatisticsOverview() {
       return n
     })
   }
-  function content(d: StatisticsOverview) {
+  function content() {
     switch (tab) {
       case 'receiving':
         return <Space orientation="vertical" style={{width:'100%'}}>
-          <Row gutter={[12,12]}>{d.cards.map(c=><Col key={c.key} xs={12} xl={6}><Card size="small" title={`${titles[c.key]}接收（条）`}><Statistic value={c.count} formatter={()=>count(c.count)}/><Typography.Text type="secondary">前期同进度 {count(c.previous)} 条；变化 {change(c.count,c.previous)}</Typography.Text></Card></Col>)}</Row>
-          <Typography.Text type="secondary">周期卡片不受通道、客户端及主图日期影响。</Typography.Text>
-          <Card title="接收消息趋势（条）">{received}</Card>
+          {section('receiving-periods', ({ cards }) => <>
+            <Row gutter={[12,12]}>{cards.map(c=><Col key={c.key} xs={12} xl={6}><Card size="small" title={`${titles[c.key]}接收（条）`}><Statistic value={c.count} formatter={()=>count(c.count)}/><Typography.Text type="secondary">前期同进度 {count(c.previous)} 条；变化 {change(c.count,c.previous)}</Typography.Text></Card></Col>)}</Row>
+            <Typography.Text type="secondary">周期卡片不受通道、客户端及主图日期影响。</Typography.Text>
+          </>)}
+          <Card title="接收消息趋势（条）">{received()}</Card>
         </Space>
       case 'sending':
         return (
           <>
-            <GroupCharts data={d.channels} onSelect={selectChannel} />
-            <Row gutter={[12,12]}><Col xs={24} lg={12}><Card title="群目标结果（项）"><p>群目标 {count(d.summary.targets.total)} 项；成功/全部目标 {ratio(d.summary.targets)}，成功/明确结果 {ratio(d.summary.targets, true)}</p><ResultChart title="群目标结果" value={d.summary.targets} onSelect={outcome=>open({object:'target',outcome})}/></Card></Col><Col xs={24} lg={12}><Card title="执行责任结果（项）"><p>应执行责任 {count(d.summary.responsibilities.total)} 项</p><ResultChart title="执行责任结果" value={d.summary.responsibilities} onSelect={outcome=>open({object:'responsibility',outcome})}/></Card></Col></Row>
-            <Card title="目标结果趋势（项）"><OutcomeTrend buckets={d.trend} onSelect={(bucket,outcome)=>open({object:'target',bucket,outcome})}/></Card>
-            <Button onClick={() => open({ object: 'responsibility' })}>查看独立执行责任</Button>
+            {section('sending-channels', ({ channels, unclassified }) => <>
+              {unclassified !== '0' && <Alert type="warning" title={`有 ${count(unclassified)} 项手机目标无法从冻结事实识别客户端类型，已单独列出。`} />}
+              <GroupCharts data={channels} onSelect={selectChannel} />
+            </>)}
+            <Row gutter={[12,12]}>
+              <Col xs={24} lg={12}>
+                {section('sending-targets', ({ targets }) => <Card title="群目标结果（项）"><p>群目标 {count(targets.total)} 项；成功/全部目标 {ratio(targets)}，成功/明确结果 {ratio(targets, true)}</p><ResultChart title="群目标结果" value={targets} onSelect={outcome=>open('sending-targets',{object:'target',outcome})}/></Card>)}
+              </Col>
+              <Col xs={24} lg={12}>
+                {section('sending-responsibilities', ({ responsibilities }) => <Card title="执行责任结果（项）"><p>应执行责任 {count(responsibilities.total)} 项</p><ResultChart title="执行责任结果" value={responsibilities} onSelect={outcome=>open('sending-responsibilities',{object:'responsibility',outcome})}/><Button onClick={() => open('sending-responsibilities', { object: 'responsibility' })}>查看独立执行责任</Button></Card>)}
+              </Col>
+            </Row>
+            {section('sending-trend', ({ trend }) => <Card title="目标结果趋势（项）"><OutcomeTrend buckets={trend} onSelect={(bucket,outcome)=>open('sending-trend',{object:'target',bucket,outcome})}/></Card>)}
           </>
         )
       case 'units':
-        return (
+        return section('units', ({ units }) => (
           <GroupCharts
             units
-            data={d.units}
-            onSelect={(row, object, outcome) => open({ object, unit: row.id, outcome })}
+            data={units}
+            onSelect={(row, object, outcome) => open('units', { object, unit: row.id, outcome })}
           />
-        )
+        ))
       case 'failures':
         return (
           <Space orientation="vertical" style={{ width: '100%' }}>
-            <Row gutter={[12, 12]}>
+            {section('failure-summary', (d) => <Row gutter={[12, 12]}>
               {([
-                { label: '未下发消息', value: d.summary.not_dispatched, unit: '条', object: 'message', outcome: 'not_dispatched', color: token.colorText },
-                { label: '最终失败', value: d.summary.targets.failed, unit: '项', object: 'target', outcome: 'failed', color: token.colorError },
-                { label: '未知结果', value: d.summary.targets.unknown, unit: '项', object: 'target', outcome: 'unknown', color: token.colorWarningText },
+                { label: '未下发消息', value: d.not_dispatched, unit: '条', object: 'message', outcome: 'not_dispatched', color: token.colorText },
+                { label: '最终失败', value: d.failed, unit: '项', object: 'target', outcome: 'failed', color: token.colorError },
+                { label: '未知结果', value: d.unknown, unit: '项', object: 'target', outcome: 'unknown', color: token.colorWarningText },
               ] as const).map(({ label, value, unit, object, outcome, color }) => (
                 <Col key={outcome} xs={24} md={8}>
                   <Card size="small" title={
@@ -414,7 +459,7 @@ export default function StatisticsOverview() {
                           title="失败与核对统计口径"
                           content={
                             <Space orientation="vertical" style={{ maxWidth: 320 }}>
-                              <Typography.Text>历史未知风险涉及 {count(d.summary.historical_risk)} 个目标，与当前结果桶有交集，不加入失败合计。</Typography.Text>
+                              <Typography.Text>历史未知风险涉及 {count(d.historical_risk)} 个目标，与当前结果桶有交集，不加入失败合计。</Typography.Text>
                               <Typography.Text>未下发、最终失败和失败尝试是不同计数单位；超时或尚无反馈不等于确定未发送。</Typography.Text>
                             </Space>
                           }
@@ -426,16 +471,17 @@ export default function StatisticsOverview() {
                   }>
                     <Flex align="center" justify="space-between" wrap gap="small">
                       <Statistic value={value} formatter={() => count(value)} styles={{ content: { color } }} suffix={<Typography.Text type="secondary">{unit}</Typography.Text>} />
-                      <Button type="link" size="small" aria-label={`查看${label}明细`} onClick={() => open({ object, outcome })}>查看明细</Button>
+                      <Button type="link" size="small" aria-label={`查看${label}明细`} onClick={() => open('failure-summary', { object, outcome })}>查看明细</Button>
                     </Flex>
                   </Card>
                 </Col>
               ))}
-            </Row>
-            <FailureCharts failures={d.failures} onSelect={open} />
+            </Row>)}
+            {section('failure-reasons', ({ failures }) => <>
+            <FailureCharts failures={failures} onSelect={filter => open('failure-reasons', filter)} />
             <Table
               rowKey={(r) => `${r.object}:${r.reason_code}`}
-              dataSource={d.failures}
+              dataSource={failures}
               pagination={{ pageSize: 20 }}
               columns={[
                 {
@@ -453,7 +499,7 @@ export default function StatisticsOverview() {
                   render: (_, r) => (
                     <Button
                       onClick={() =>
-                        open({
+                        open('failure-reasons', {
                           object: r.object,
                           reason_code: r.reason_code,
                           issues: r.object === 'target',
@@ -467,22 +513,28 @@ export default function StatisticsOverview() {
                 },
               ]}
             />
+            </>)}
           </Space>
         )
       default:
         return <Space orientation="vertical" style={{width:'100%'}}>
-          <Row gutter={[12,12]}>{[
-            {label:'接收消息',value:d.summary.received,unit:'条',filter:{object:'message'} as DetailFilter},
-            {label:'已下发消息',value:d.summary.dispatched,unit:'条'},
-            {label:'最终失败目标',value:d.summary.targets.failed,unit:'项',filter:{object:'target',outcome:'failed'} as DetailFilter},
-            {label:'结果未知目标',value:d.summary.targets.unknown,unit:'项',filter:{object:'target',outcome:'unknown'} as DetailFilter},
-          ].map(item=><Col key={item.label} xs={12} xl={6}><Card size="small"><Typography.Text type="secondary">{item.label}（{item.unit}）</Typography.Text><Statistic value={item.value} formatter={()=>count(item.value)}/>{item.filter&&<Button type="link" onClick={()=>open(item.filter!)}>查看明细</Button>}</Card></Col>)}</Row>
-          <Row gutter={[12,12]}><Col xs={24} xl={15}><Card title="接收消息趋势（条）" extra={<Button type="link" onClick={()=>selectTab('receiving')}>接收分析</Button>}>{received}</Card></Col>
-          <Col xs={24} xl={9}><Card title="群目标结果（项）" extra={<Button type="link" onClick={()=>selectTab('sending')}>发送分析</Button>}><p>所选期间 · 共 {count(d.summary.targets.total)} 项</p><Table size="small" rowKey="key" pagination={false} dataSource={(['sent','failed','unknown','pending'] as const).map(key=>({key,label:outcomeNames[key],value:d.summary.targets[key]}))} columns={[{title:'状态',dataIndex:'label'},{title:'目标数',dataIndex:'value',render:count},{title:'明细',render:(_,row)=><Button type="link" onClick={()=>open({object:'target',outcome:row.key})}>查看</Button>}]} /></Card></Col></Row>
-          <Card size="small" title="当前关注（不限所选日期）" extra={<Button onClick={()=>open({object:'target',attention:true})}>查看关注明细</Button>}>筛选范围内尚未结束的目标 · {count(d.summary.attention.total)} 项</Card>
+          {section('overview', (d) => <>
+            {d.incomplete !== '0' && <Alert type="warning" title="部分消息目标范围尚未完整，当前目标结果不代表整条消息全部成功" />}
+            <Row gutter={[12,12]}>{[
+              {label:'接收消息',value:d.received,unit:'条',filter:{object:'message'} as DetailFilter},
+              {label:'已下发消息',value:d.dispatched,unit:'条'},
+              {label:'最终失败目标',value:d.targets.failed,unit:'项',filter:{object:'target',outcome:'failed'} as DetailFilter},
+              {label:'结果未知目标',value:d.targets.unknown,unit:'项',filter:{object:'target',outcome:'unknown'} as DetailFilter},
+            ].map(item=><Col key={item.label} xs={12} xl={6}><Card size="small"><Typography.Text type="secondary">{item.label}（{item.unit}）</Typography.Text><Statistic value={item.value} formatter={()=>count(item.value)}/>{item.filter&&<Button type="link" onClick={()=>open('overview',item.filter!)}>查看明细</Button>}</Card></Col>)}</Row>
+            <Card title="群目标结果（项）" extra={<Button type="link" onClick={()=>selectTab('sending')}>发送分析</Button>}><p>所选期间 · 共 {count(d.targets.total)} 项</p><Table size="small" rowKey="key" pagination={false} dataSource={(['sent','failed','unknown','pending'] as const).map(key=>({key,label:outcomeNames[key],value:d.targets[key]}))} columns={[{title:'状态',dataIndex:'label'},{title:'目标数',dataIndex:'value',render:count},{title:'明细',render:(_,row)=><Button type="link" onClick={()=>open('overview',{object:'target',outcome:row.key})}>查看</Button>}]} /></Card>
+          </>)}
+          <Card title="接收消息趋势（条）" extra={<Button type="link" onClick={()=>selectTab('receiving')}>接收分析</Button>}>{received()}</Card>
+          {section('attention', ({ attention }) => <Card size="small" title="当前关注（不限所选日期）" extra={<Button onClick={()=>open('attention',{object:'target',attention:true})}>查看关注明细</Button>}>筛选范围内尚未结束的目标 · {count(attention.total)} 项</Card>)}
         </Space>
     }
   }
+  const available = queries.flatMap(query => query.data && !query.error && !query.isFetching ? [query.data] : [])
+  const metadata = queries.find(query => query.data)?.data
   return (
     <Space
       className="statistics-page"
@@ -493,13 +545,18 @@ export default function StatisticsOverview() {
       <Card size="small" title={
         <Space size="small">
           <span>统计筛选</span>
-          {data && (
-            <Popover trigger="click" title="统计口径" content={<div style={{maxWidth:320}}>按接收或确认归属时间统计。指标版本：{data.metric_version}。结果为查询时的持久事实；不代表群成员已读。</div>}>
+          {metadata && (
+            <Popover trigger="click" title="统计口径" content={<div style={{maxWidth:320}}>按接收或确认归属时间统计。指标版本：{metadata.metric_version}。各模块按各自的查询版本展示；结果不代表群成员已读。</div>}>
               <Button type="text" size="small" aria-label="统计口径说明" icon={<InfoCircleOutlined />} />
             </Popover>
           )}
         </Space>
-      } extra={<Space wrap><Button autoInsertSpace={false} loading={q.isFetching} onClick={()=>{closeDetail();void q.refetch()}}>刷新</Button><Button disabled={!data||q.isFetching||!!q.error} loading={download.isPending} onClick={()=>download.mutate()}>导出汇总 CSV</Button></Space>}>
+      } extra={<Space wrap>
+        <Button autoInsertSpace={false} loading={queries.some(query => query.isRefetching)} onClick={() => { closeDetail(); for (const query of queries) void query.refetch() }}>刷新</Button>
+        <Dropdown menu={{ items: available.map(snapshot => ({ key: snapshot.id, label: moduleTitles[snapshot.module] })), onClick: ({ key }) => download.mutate(key) }} trigger={['click']}>
+          <Button disabled={!available.length} loading={download.isPending}>导出模块 CSV</Button>
+        </Dropdown>
+      </Space>}>
         <Space wrap>
           <label>时间范围 <Select aria-label="时间范围" style={{minWidth:130}} value={customRange?'custom':(!filter.start&&!filter.end)||(filter.start===dateAt(-29)&&filter.end===dateAt())?'30':filter.start===dateAt()&&filter.end===dateAt()?'today':filter.start===dateAt(-6)&&filter.end===dateAt()?'7':filter.start===`${dateAt().slice(0,7)}-01`&&filter.end===dateAt()?'month':filter.start===`${dateAt().slice(0,4)}-01-01`&&filter.end===dateAt()?'year':'custom'} onChange={value=>{if(value==='today')range(dateAt(),dateAt());else if(value==='7')range(dateAt(-6),dateAt());else if(value==='30')range(dateAt(-29),dateAt());else if(value==='month')range(`${dateAt().slice(0,7)}-01`,dateAt());else if(value==='year')range(`${dateAt().slice(0,4)}-01-01`,dateAt());else setCustomRange(true);if(value!=='custom')setCustomRange(false)}} options={[{value:'today',label:'今日'},{value:'7',label:'近 7 天'},{value:'30',label:'近 30 天'},{value:'month',label:'本月'},{value:'year',label:'本年'},{value:'custom',label:'自定义'}]}/></label>
           <label>来源方式 <Select aria-label="来源方式" value={filter.source_kind??'all'} onChange={v=>set('source_kind',v)} options={[{value:'all',label:'全部来源'},{value:'source_route',label:'来源自动分发'},{value:'manual',label:'手动任务'}]}/></label>
@@ -518,7 +575,7 @@ export default function StatisticsOverview() {
         </Space>}
         {Object.keys(filter).length>0&&<Space wrap style={{marginTop:12}}>{Object.entries(filter).map(([key,value])=><Tag key={key} closable onClose={()=>set(key,undefined)}>{({start:'开始日期',end:'结束日期',grain:'粒度',platform_id:'来源平台',business_unit_id:'业务单位',route_id:'路由',source_kind:'来源方式',channel:'发送通道',client_kind:'客户端'} as Record<string,string>)[key]}：{key==='platform_id'?(platforms.data?.find(p=>p.id===value)?.name??value):key==='business_unit_id'?(units.data?.find(u=>u.id===value)?.name??value):(filterValueNames[value]??value)}</Tag>)}</Space>}
       </Card>
-      {pendingDetail?.queryKey === queryKey && !detail && !q.error && (
+      {pendingDetail?.queryKey === queryKey && !detail && !channels?.error && (
         <p role="status">正在加载所选发送途径的统计明细…</p>
       )}
 
@@ -529,34 +586,7 @@ export default function StatisticsOverview() {
           description={(platforms.error ?? units.error)?.message}
         />
       )}
-      {q.error && (
-        <Alert
-          type="error"
-          title={`统计查询失败：${q.error.message}`}
-          description="不会影响消息接收和发送，可通过导航继续使用业务页面。"
-        />
-      )}
       {download.error && <Alert type="error" title={`导出失败：${download.error.message}`} />}
-      {q.isPending && (
-        <div role="status">
-          正在统计消息…
-          <Skeleton active style={{ minHeight: 300 }} />
-        </div>
-      )}
-      {data && !q.error && (
-        <>
-          {data.summary.incomplete !== '0' && (
-            <Alert
-              type="warning"
-              title="部分消息目标范围尚未完整，当前目标结果不代表整条消息全部成功"
-            />
-          )}
-          {data.unclassified !== '0' && (
-            <Alert
-              type="warning"
-              title={`有 ${count(data.unclassified)} 项手机目标无法从冻结事实识别客户端类型，已单独列出。`}
-            />
-          )}
           <Tabs
             className="statistics-mobile-tabs"
             activeKey={tab}
@@ -569,9 +599,7 @@ export default function StatisticsOverview() {
               ['units', '业务单位'],
             ].map(([key, label]) => ({ key, label }))}
           />
-          <div key={`${tab}:${JSON.stringify(filter)}`}>{content(data)}</div>
-        </>
-      )}
+          <div key={queryKey}>{content()}</div>
       {detail && (
         <Details
           key={JSON.stringify(detail)}
@@ -580,7 +608,7 @@ export default function StatisticsOverview() {
           onClose={closeDetail}
           onRefresh={() => {
             closeDetail()
-            void q.refetch()
+            void queryFor(detail.module)?.refetch()
           }}
         />
       )}
