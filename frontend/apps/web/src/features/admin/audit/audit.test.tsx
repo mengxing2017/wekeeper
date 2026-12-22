@@ -31,6 +31,9 @@ it('keeps request identifiers and complete JSON in accessible evidence without w
     </QueryClientProvider>,
   )
   await screen.findByText('mobile.confirm')
+  const card = screen.getByText('审计记录').closest('.ant-card')!
+  expect(card.contains(screen.getByLabelText('搜索审计记录'))).toBe(true)
+  expect(card.contains(screen.getByRole('button', { name: /^刷\s*新$/ }))).toBe(true)
   expect(screen.queryByText('request-evidence-1')).toBeNull()
   expect(screen.queryByRole('combobox')).toBeNull()
   expect(screen.getByText('系统')).toBeTruthy()

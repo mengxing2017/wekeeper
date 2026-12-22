@@ -78,6 +78,16 @@ it('管理员可点击确认，预览检查问题由提交接口明确反馈', a
   expect(screen.getByRole('button',{name:'确认发送'})).toBeTruthy()
 })
 
+it('编辑说明通过标题旁图标查看，预览时保留授权提示', async () => {
+ await compose()
+ expect(screen.queryByText(/选择一种客户端、业务单位和目标群/)).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:'填写发送内容说明'}))
+ expect(await screen.findByText(/选择一种客户端、业务单位和目标群/)).toBeTruthy()
+ previewMessage()
+ expect(await screen.findByText('核对发送计划与授权范围')).toBeTruthy()
+ expect(screen.queryByRole('button',{name:'填写发送内容说明'})).toBeNull()
+})
+
 it('手机连接离线不阻止确认，平台继续受理并调度候选',async()=>{
  const pending=structuredClone(preview)
  const phone:SharedCandidate={client_kind:'wecom',execution:{contract:'device_owned/2',client_kind:'wecom',capability:'wecom.group_text'},target_id:'target',target_name:'实际搜索文字',device_name:'测试手机',device_id:'phone',binding_id:'binding',binding_locator_revision:1,target_locator_revision:1,target:{kind:'group',search_query:'实际搜索文字',match_policy:'exact_unique',identity_constraints:[]},credential_generation:1,confirmable:true}

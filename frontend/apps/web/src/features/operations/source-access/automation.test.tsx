@@ -11,6 +11,8 @@ afterEach(cleanup)
 function mount(){render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><SourceAutomationTasks/></QueryClientProvider>)}
 it('shows frozen content and actual channel task results without old controls',async()=>{
  mount();await screen.findByText('event-1')
+ fireEvent.click(screen.getByRole('button',{name:'统计口径与处理规则'}))
+ expect(await screen.findByText(/按通道 × 目标群统计投递数量/)).toBeTruthy()
  expect(screen.getByText('成功 1 / 失败 0')).toBeTruthy()
  expect(screen.getByText('处理中 1 / 不确定 0')).toBeTruthy()
  expect(api.deliveries).not.toHaveBeenCalled()

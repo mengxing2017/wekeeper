@@ -20,6 +20,8 @@ function show() {
 it('queries by account or name and resets the query', async () => {
   show()
   await screen.findByText('其他管理员')
+  fireEvent.click(screen.getByRole('button',{name:'系统管理员说明'}))
+  expect(await screen.findByText(/维护系统管理员账号、姓名和启用状态/)).toBeTruthy()
   fireEvent.change(screen.getByLabelText('查询管理员'), {target:{value:'other & 姓名'}})
   fireEvent.click(screen.getByRole('button',{name:/^查\s*询$/}))
   await waitFor(() => expect(identity.administrators).toHaveBeenCalledWith('other & 姓名'))

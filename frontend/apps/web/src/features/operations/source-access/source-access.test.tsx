@@ -9,6 +9,8 @@ beforeEach(()=>{api.list.mockResolvedValue({items:[{id:'key-1',unit_name:'运营
 it('separates credential and route remarks without a secret display',async()=>{
  const cache=new QueryClient({defaultOptions:{queries:{retry:false}}});cache.setQueryData(['source-admin','source-credentials',1,'','','',''],await api.list())
  render(<QueryClientProvider client={cache}><SourceAccess/></QueryClientProvider>)
+ fireEvent.click(screen.getByRole('button',{name:'调用方凭据说明'}))
+ expect(await screen.findByText(/key_id 是唯一的调用方凭据 ID/)).toBeTruthy()
  fireEvent.click(await screen.findByRole('button',{name:/更多操作/}))
  fireEvent.click(await screen.findByRole('menuitem',{name:'编辑'}))
  expect(await screen.findByRole('cell',{name:'路由备注'}, {timeout:15000})).toBeTruthy()
@@ -17,7 +19,6 @@ it('separates credential and route remarks without a secret display',async()=>{
  expect(screen.queryByRole('columnheader',{name:'调用方 ID（source_id）'})).toBeNull()
  expect(screen.getByText('下游连接配置')).toBeTruthy()
  expect(screen.getByText('签名密钥（secret）')).toBeTruthy()
- expect(screen.getByText(/key_id 是唯一的调用方凭据 ID/)).toBeTruthy()
  expect(screen.queryByRole('textbox',{name:'签名密钥（secret）'})).toBeNull()
  expect(screen.getByRole('button',{name:'查看密钥'})).toBeTruthy()
  expect(api.revealSecret).not.toHaveBeenCalled()

@@ -14,7 +14,7 @@ function show(admin=true){return render(<QueryClientProvider client={new QueryCl
 function review(){fireEvent.click(screen.getByRole('button',{name:'下一步'}))}
 function save(){review();fireEvent.click(screen.getByRole('button',{name:/保\s*存/}))}
 it('saves unit resources without workspace, version or exclusive ownership controls',async()=>{
- show();fireEvent.click(await screen.findByRole('button',{name:/编\s*辑/}));fireEvent.change(screen.getByLabelText('名称'),{target:{value:'新名称'}});save()
+ show();fireEvent.click(screen.getByRole('button',{name:'手机接收配置说明'}));expect(await screen.findByText(/一个业务单位对应一条配置/)).toBeTruthy();expect(screen.getByText(/启用即授权系统自动处理/)).toBeTruthy();fireEvent.click(await screen.findByRole('button',{name:/编\s*辑/}));fireEvent.change(screen.getByLabelText('名称'),{target:{value:'新名称'}});save()
  await waitFor(()=>expect(mocks.save).toHaveBeenCalledWith('unit','configuration',{expected_revision:1,name:'新名称',enabled:true,target_selection_mode:'all',device_dispatch_mode:null,target_ids:['target'],device_ids:[],sender_ids:[],client_rules:[{client_kind:'wecom',target_ids:['target'],device_ids:['phone'],device_dispatch_mode:'round_robin'}]}));
  expect(screen.queryByText('版本')).toBeNull();expect(screen.queryByText('通道工作空间')).toBeNull()
 })

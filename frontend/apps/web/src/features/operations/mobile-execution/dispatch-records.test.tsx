@@ -147,6 +147,9 @@ it.each([
 it('loads only automatic responsibility items, not device transport or hidden evidence', async () => {
   show(`/admin?view=mobile-dispatch-records&receipt_id=${receiptId}`)
   await screen.findByText('冻结授权候选为空')
+  expect(screen.queryByText(/按目标责任项查看自动分发/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '自动任务下发记录说明' }))
+  expect(await screen.findByText(/按目标责任项查看自动分发/)).toBeTruthy()
   expect(dispatchRecords.list).toHaveBeenCalledWith({
     source_kind: 'source_route',
     receipt_id: receiptId,
@@ -287,15 +290,15 @@ it('reports reading failure without claiming an empty list or a failed delivery'
   expect(screen.getByRole('button', { name: '重试读取' })).toBeTruthy()
 })
 
-it('retains cached rows and their observation time when background refresh fails', async () => {
+it('retains cached rows when background refresh fails', async () => {
   show()
   await screen.findByText('冻结授权候选为空')
-  const observed = screen.getByText(/本页观察时间/).textContent
+  expect(screen.queryByText(/本页观察时间/)).toBeNull()
+  expect(screen.queryByText(/时间显示于/)).toBeNull()
   vi.mocked(dispatchRecords.list).mockRejectedValue(new Error('同步网络中断'))
   fireEvent.click(screen.getByRole('button', { name: '刷新' }))
   await screen.findByText('同步失败，显示上次读取结果')
   expect(screen.getByText('冻结授权候选为空')).toBeTruthy()
-  expect(screen.getByText(/本页观察时间/).textContent).toBe(observed)
 })
 
 it('removes cached evidence after administrator access is revoked', async () => {
@@ -356,6 +359,11 @@ it('keeps device filtering independent and invalidates the whole query on date c
     <MobileDeliveryExchanges />,
   )
   await screen.findByText(/未关联目标/)
+  expect(screen.queryByText(/时间显示于/)).toBeNull()
+  expect(screen.queryByText(/本页观察时间/)).toBeNull()
+  expect(screen.queryByText(/按执行包传输事实查询/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '手机执行包记录说明' }))
+  expect(await screen.findByText(/按执行包传输事实查询/)).toBeTruthy()
   expect(dispatchRecords.exchanges).toHaveBeenCalledWith({ device_id: deviceId })
   expect(dispatchRecords.list).not.toHaveBeenCalled()
   fireEvent.change(screen.getByLabelText('开始时间'), { target: { value: '2026-12-01T00:00' } })
