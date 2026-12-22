@@ -26,6 +26,12 @@ client 统一编码/解码协议，向 feature 提供 `{id,...attributes}` 领�
 `GET /api/v2/admin/messages` 仅允许已登录、账号启用的系统管理员查询，支持 `route_id`、UUID `receipt_id` 与上述分页参数，支持 `channel`、目标 `stage` 与 `attention` 筛选，在分页前生效；不接受 `search/status/mine/kind`。响应仍为 JSON:API `messages/result`，attributes 为 `{items: BusinessMessage[], has_more: boolean}`。行 `id` 为 receipt_id，message_id 在内部交接前为 null；主状态由实时目标结果推导。progress 包含按通道和群统计的总数、诊断、观察时间、版本与汇总滞后标识，milestones 记录接收、交接、通道任务创建事实。`GET /api/v2/admin/messages/{receipt_id}/deliveries` 按相同分页参数返回目标群、当前阶段和原因、设备/发送身份、任务和尝试引用，以及快照版本；仅系统管理员可读。这些管理协议不属于对外来源消息 SDK。
 
 
+## 消息统计模块
+
+`POST /api/v2/admin/message-statistics/modules/{module}/queries` 按模块创建统计快照，请求资源类型为 `message-statistics-queries`，attributes 为统计筛选。模块支持 `overview`、`receiving-trend`、`receiving-periods`、`sending-channels`、`sending-targets`、`sending-responsibilities`、`sending-trend`、`failure-summary`、`failure-reasons`、`units` 和 `attention`。不再提供创建全量快照的 `POST /api/v2/admin/message-statistics/queries`。
+
+快照属性含 `module`、归一化 `filter`、指标版本、生成/过期时间，以及仅属于该模块的 `data`。读取、明细及 CSV 导出使用 `/api/v2/admin/message-statistics/queries/{id}` 下原有路径，绑定同一账号和模块快照。超时仍返回 `503 statistics_timeout`，不会退化为零值；其他模块可独立加载或重试。
+
 ## 验证
 
 ```bash
