@@ -44,7 +44,7 @@ export function PlacementList() {
       ]}/>
       <PaginationControls page={page} more={placements.data?.has_more} busy={placements.isFetching} change={value=>update({page:String(value)},false)} subject="投放配置"/>
     </Space>
-    <Drawer title="新建投放" open={compose} destroyOnHidden closable={false} maskClosable={false} keyboard={false}>{compose&&<PlacementEditor initialMaterial={query.material_id} onClose={()=>update({compose:undefined},false)} onSaved={async()=>{await changed();update({compose:undefined},false)}}/>}</Drawer>
+    <Drawer title="新建投放" open={compose} size="default" styles={{wrapper:{width:'min(640px, 100vw)'},body:{padding:0,overflow:'hidden'}}} destroyOnHidden closable={false} maskClosable={false} keyboard={false}>{compose&&<PlacementEditor initialMaterial={query.material_id} onClose={()=>update({compose:undefined},false)} onSaved={async()=>{await changed();update({compose:undefined},false)}}/>}</Drawer>
     <Drawer title="投放配置详情" open={!!detail} onClose={()=>setDetail(undefined)}>{detail&&<Descriptions column={1} items={[{key:'material',label:'广告素材',children:<a href={detailUrl(detail.material_id,returnTo)}>{detail.material_summary.name}</a>},{key:'scope',label:'投放范围',children:detail.scope_label},{key:'from',label:'生效时间',children:formatDate(detail.valid_from)},{key:'until',label:'到期时间',children:detail.valid_until?formatDate(detail.valid_until):'长期有效'},{key:'enabled',label:'开关状态',children:detail.enabled?'已启用':'已停用'},{key:'revision',label:'配置修订',children:detail.revision}]}/>}</Drawer>
   </Card>
 }
