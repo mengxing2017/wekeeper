@@ -58,12 +58,13 @@ async fn credential(tx: &mut Tx<'_>, d: Uuid) -> Result<Value> {
 impl Repository {
     async fn apply(tx: &mut Tx<'_>, p: &Principal, s: &Scope, c: Command) -> Result<Value> {
         match c {
-            Command::CreateDevice { name } => {
+            Command::CreateDevice { name, enabled } => {
                 platform(tx, p).await?;
                 let d = Uuid::now_v7();
-                sqlx::query("INSERT INTO execution_devices(id,name,enabled) VALUES($1,$2,true)")
+                sqlx::query("INSERT INTO execution_devices(id,name,enabled) VALUES($1,$2,$3)")
                     .bind(d)
                     .bind(text(&name, 1, 100)?)
+                    .bind(enabled)
                     .execute(&mut **tx)
                     .await?;
                 object(tx, "execution_devices", d).await

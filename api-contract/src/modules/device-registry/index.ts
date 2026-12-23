@@ -101,8 +101,8 @@ export function createDeviceRegistryClient({requestResource, requestCollection}:
   return {
     devices: (page?: number, size?: number) => list<Device>(devices, page, size),
     device: (id: UUID) => requestResource<Device>(`${devices}/${segment(id)}`),
-    /** New registrations are enabled; existing disabled/revoked devices are not re-enabled. */
-    createDevice: (input: { name: string }, key: string) =>
+    /** New registrations default to enabled when the state is omitted. */
+    createDevice: (input: { name: string; enabled?: boolean }, key: string) =>
       write<Device>(devices, "POST", input, key),
     updateDevice: (
       id: UUID,

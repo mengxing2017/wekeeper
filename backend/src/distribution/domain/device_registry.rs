@@ -33,11 +33,16 @@ pub enum Query {
     Devices,
     Device,
 }
+fn enabled_by_default() -> bool {
+    true
+}
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     CreateDevice {
         name: String,
+        #[serde(default = "enabled_by_default")]
+        enabled: bool,
     },
     UpdateDevice {
         expected_revision: i64,
