@@ -3,7 +3,7 @@ import { TableText, TableIdentifier } from '../../../shared/table-text'
 import { ControlStatus, useControlFreshness } from './control-status'
 import { DeviceControlPanel } from './device-control'
 import { createIdempotencyKey as key } from '../../../shared/idempotency-key'
-import { DeviceStateEditor } from './device-state'
+import { DeviceStateControl } from './device-state'
 import { useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -137,11 +137,7 @@ export function ExecutionDevices({ selectedDeviceId, onSelectDevice, onViewBindi
             { title: '设备 ID',width:220, dataIndex: 'id', render:value=><TableIdentifier value={value}/> },
             {
               title: '启用状态', width:104,
-              render: (_, d) => (
-                <Tag color={d.enabled ? 'success' : 'default'}>
-                  {d.enabled ? '已启用' : '已停用'}
-                </Tag>
-              ),
+              render: (_, d) => <DeviceStateControl device={d} refresh={refresh} />,
             },
             { title: '控制连接', width:144, render: (_, d) => <ControlStatus state={d.control?.state} fresh={devicesFresh} /> },
             { title: '最近控制心跳', width:180, render: (_, d) => formatDate(d.control?.last_control_heartbeat_at, '尚未收到心跳') },
@@ -218,10 +214,8 @@ export function ExecutionDevices({ selectedDeviceId, onSelectDevice, onViewBindi
                 </Button>
               </Space>
               {!d.enabled && <Alert type="warning" title="此设备已停用"
-                description="可以配对，但连接验证和执行会被拒绝。请确认管理意图，需要恢复时在下方启用设备。" />}
+                description="可以配对，但连接验证和执行会被拒绝。需要恢复时可在手机设备列表中启用。" />}
               <DeviceControlPanel deviceId={d.id} />
-              <DeviceStateEditor key={`state-${d.id}`} device={d} refresh={refresh} />
-
               <Editor
                 key={`revoke-${d.revision}`}
                 submit="撤销设备凭据"
