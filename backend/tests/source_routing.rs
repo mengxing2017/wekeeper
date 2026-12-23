@@ -965,7 +965,7 @@ async fn admin_list_http_pagination_and_message_authorization() {
 
 #[tokio::test]
 #[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
-async fn complete_text_is_preserved_and_internal_pause_only_blocks_dispatch() {
+async fn complete_text_is_preserved_and_stopping_intake_keeps_accepted_dispatch() {
     let f = Fixture::new().await;
     f.configure(vec![f.target]).await;
     let text = " 完整标题\r\n正文\n#小程序://Linjian/示例 ";
@@ -985,20 +985,20 @@ async fn complete_text_is_preserved_and_internal_pause_only_blocks_dispatch() {
         .unwrap();
     let (paused, receipt) = f.message().await;
     f.run().await;
-    let reason: String =
+    let reason: Option<String> =
         sqlx::query_scalar("SELECT reason_code FROM orchestration_dispatches WHERE message_id=$1")
             .bind(paused)
             .fetch_one(&f.pool)
             .await
             .unwrap();
-    assert_eq!(reason, "route_execution_disabled");
+    assert_ne!(reason.as_deref(), Some("route_execution_disabled"));
     let delegated: i64 =
         sqlx::query_scalar("SELECT count(*) FROM orchestration_delegates WHERE message_id=$1")
             .bind(paused)
             .fetch_one(&f.pool)
             .await
             .unwrap();
-    assert_eq!(delegated, 0);
+    assert!(delegated > 0);
     assert!(
         sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS(SELECT 1 FROM source_inbox WHERE receipt_id=$1)"

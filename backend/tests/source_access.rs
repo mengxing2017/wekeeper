@@ -271,7 +271,7 @@ async fn two_instances_replay_scope_lifetime_and_deletion() {
                 .unwrap();
         assert_eq!(count, 0);
     }
-    // Execution state is an internal setting, not intake authorization.
+    // Disabled route status is reported as unavailable even if the association is active.
     sqlx::query("UPDATE source_routes SET status='disabled' WHERE route_id=$1")
         .bind(route)
         .execute(&pool)
@@ -303,13 +303,18 @@ async fn two_instances_replay_scope_lifetime_and_deletion() {
         )
         .await;
         assert_eq!(status, 200, "{value}");
-        assert_eq!(value["data"]["attributes"]["routes"][0]["available"], true);
+        assert_eq!(value["data"]["attributes"]["routes"][0]["available"], false);
         assert!(
             value["data"]["attributes"]["routes"][0]
                 .get("execution_state")
                 .is_none()
         );
     }
+    sqlx::query("UPDATE source_routes SET status='active' WHERE route_id=$1")
+        .bind(route)
+        .execute(&pool)
+        .await
+        .unwrap();
     let nonce = Uuid::new_v4();
     let (r1, r2) = tokio::join!(
         one.clone()
@@ -658,6 +663,187 @@ async fn two_instances_replay_scope_lifetime_and_deletion() {
         .0,
         409
     );
+    // Route status and its credential association change atomically. An already
+    // accepted event remains retryable while new events are rejected.
+    let revision: i64 = sqlx::query_scalar("SELECT revision FROM source_routes WHERE route_id=$1")
+        .bind(route)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    svc.manage(&a,"source-routes",Some(route),"PATCH",Some(serde_json::from_value(json!({"business_unit_name":"M1","remark":"route remark","status":"disabled","revision":revision})).unwrap()),1,"","",None).await.unwrap();
+    let association_status: String =
+        sqlx::query_scalar("SELECT status FROM source_key_routes WHERE key_id=$1 AND route_id=$2")
+            .bind(key)
+            .bind(route)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(association_status, "revoked");
+    let (retry_status, retry) = read(
+        one.clone()
+            .oneshot(signed(
+                key,
+                &material,
+                path,
+                "POST",
+                event,
+                Uuid::new_v4(),
+                &body,
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(retry_status, 200);
+    assert_eq!(retry["data"]["id"], receipt);
+    assert_eq!(
+        read(
+            one.clone()
+                .oneshot(signed(
+                    key,
+                    &material,
+                    path,
+                    "POST",
+                    event,
+                    Uuid::new_v4(),
+                    &changed
+                ))
+                .await
+                .unwrap()
+        )
+        .await
+        .0,
+        409
+    );
+    let fresh_event = Uuid::now_v7();
+    let mut fresh: Value = serde_json::from_slice(&body).unwrap();
+    fresh["data"]["id"] = json!(fresh_event);
+    fresh["data"]["attributes"]["event_id"] = json!(fresh_event);
+    let fresh_body = serde_json::to_vec(&fresh).unwrap();
+    assert_eq!(
+        read(
+            one.clone()
+                .oneshot(signed(
+                    key,
+                    &material,
+                    path,
+                    "POST",
+                    fresh_event,
+                    Uuid::new_v4(),
+                    &fresh_body
+                ))
+                .await
+                .unwrap()
+        )
+        .await
+        .0,
+        403
+    );
+    // A missing association fails closed for new messages but does not erase
+    // the owning caller's already accepted result.
+    sqlx::query("DELETE FROM source_key_routes WHERE key_id=$1 AND route_id=$2")
+        .bind(key)
+        .bind(route)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (retry_status, retry) = read(
+        one.clone()
+            .oneshot(signed(
+                key,
+                &material,
+                path,
+                "POST",
+                event,
+                Uuid::new_v4(),
+                &body,
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(retry_status, 200);
+    assert_eq!(retry["data"]["id"], receipt);
+    let revision: i64 = sqlx::query_scalar("SELECT revision FROM source_routes WHERE route_id=$1")
+        .bind(route)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    svc.manage(&a,"source-routes",Some(route),"PATCH",Some(serde_json::from_value(json!({"business_unit_name":"M1","remark":"route remark","status":"active","revision":revision})).unwrap()),1,"","",None).await.unwrap();
+    let association_status: String =
+        sqlx::query_scalar("SELECT status FROM source_key_routes WHERE key_id=$1 AND route_id=$2")
+            .bind(key)
+            .bind(route)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(association_status, "active");
+    assert_eq!(
+        read(
+            one.clone()
+                .oneshot(signed(
+                    key,
+                    &material,
+                    path,
+                    "POST",
+                    fresh_event,
+                    Uuid::new_v4(),
+                    &fresh_body
+                ))
+                .await
+                .unwrap()
+        )
+        .await
+        .0,
+        202
+    );
+    // The shared source lock serializes admission behind an in-flight stop.
+    let mut stop = pool.begin().await.unwrap();
+    sqlx::query("SELECT source_id FROM source_callers WHERE source_id=$1 FOR UPDATE")
+        .bind(source.parse::<Uuid>().unwrap())
+        .fetch_one(&mut *stop)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE source_routes SET status='disabled' WHERE route_id=$1")
+        .bind(route)
+        .execute(&mut *stop)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE source_key_routes SET status='revoked' WHERE key_id=$1 AND route_id=$2")
+        .bind(key)
+        .bind(route)
+        .execute(&mut *stop)
+        .await
+        .unwrap();
+    let during_stop = Uuid::now_v7();
+    let mut waiting: Value = serde_json::from_slice(&body).unwrap();
+    waiting["data"]["id"] = json!(during_stop);
+    waiting["data"]["attributes"]["event_id"] = json!(during_stop);
+    let waiting = serde_json::to_vec(&waiting).unwrap();
+    let request = signed(
+        key,
+        &material,
+        path,
+        "POST",
+        during_stop,
+        Uuid::new_v4(),
+        &waiting,
+    );
+    let app = one.clone();
+    let mut pending = tokio::spawn(async move { app.oneshot(request).await.unwrap() });
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(200), &mut pending)
+            .await
+            .is_err()
+    );
+    stop.commit().await.unwrap();
+    assert_eq!(read(pending.await.unwrap()).await.0, 403);
+    let revision: i64 = sqlx::query_scalar("SELECT revision FROM source_routes WHERE route_id=$1")
+        .bind(route)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    svc.manage(&a,"source-routes",Some(route),"PATCH",Some(serde_json::from_value(json!({"business_unit_name":"M1","remark":"route remark","status":"active","revision":revision})).unwrap()),1,"","",None).await.unwrap();
     // A second independent platform cannot use the first platform's route or receipt.
     let other_source = Uuid::now_v7();
     let other_key = Uuid::now_v7().to_string();
@@ -991,4 +1177,195 @@ async fn two_instances_replay_scope_lifetime_and_deletion() {
         .await
         .is_err()
     );
+}
+
+#[tokio::test]
+#[ignore = "requires isolated WEKEEPER_TEST_DATABASE_URL and source encryption key"]
+async fn route_status_synchronizes_association_and_fails_closed() {
+    let url = std::env::var("WEKEEPER_TEST_DATABASE_URL").expect("isolated test database required");
+    let pool = PgPoolOptions::new()
+        .max_connections(5)
+        .connect(&url)
+        .await
+        .unwrap();
+    wekeeper_api::database::migrate(&pool).await.unwrap();
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO accounts(id,username,display_name,platform_admin) VALUES($1,$2,'test',true)",
+    )
+    .bind(id)
+    .bind(id.to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let a = actor(id);
+    let svc = Service(pool.clone());
+    let credential=svc.manage(&a,"source-credentials",None,"POST",Some(serde_json::from_value(json!({"unit_name":"status-test","status":"active","valid_from":chrono::Utc::now()-chrono::Duration::hours(1)})).unwrap()),1,"","",None).await.unwrap();
+    let key = credential["id"].as_str().unwrap();
+    let created = svc
+        .manage(
+            &a,
+            "source-routes",
+            None,
+            "POST",
+            Some(
+                serde_json::from_value(
+                    json!({"key_id":key,"business_unit_name":"disabled-unit","status":"disabled"}),
+                )
+                .unwrap(),
+            ),
+            1,
+            "",
+            "",
+            None,
+        )
+        .await
+        .unwrap();
+    let route = created["id"].as_str().unwrap();
+    let association: String =
+        sqlx::query_scalar("SELECT status FROM source_key_routes WHERE key_id=$1 AND route_id=$2")
+            .bind(key)
+            .bind(route)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(association, "revoked");
+    // A stale raw active state cannot override the revoked association.
+    sqlx::query("UPDATE source_routes SET status='active' WHERE route_id=$1")
+        .bind(route)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let listed = svc
+        .manage(
+            &a,
+            "source-routes",
+            Some(route),
+            "GET",
+            None,
+            1,
+            "",
+            "",
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(listed["items"][0]["status"], "disabled");
+    let rev = listed["items"][0]["revision"].as_i64().unwrap();
+    svc.manage(
+        &a,
+        "source-routes",
+        Some(route),
+        "PATCH",
+        Some(
+            serde_json::from_value(
+                json!({"business_unit_name":"disabled-unit","status":"active","revision":rev}),
+            )
+            .unwrap(),
+        ),
+        1,
+        "",
+        "",
+        None,
+    )
+    .await
+    .unwrap();
+    let association: String =
+        sqlx::query_scalar("SELECT status FROM source_key_routes WHERE key_id=$1 AND route_id=$2")
+            .bind(key)
+            .bind(route)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(association, "active");
+    assert!(matches!(
+        svc.manage(
+            &a,
+            "source-routes",
+            Some(route),
+            "PATCH",
+            Some(
+                serde_json::from_value(
+                    json!({"business_unit_name":"disabled-unit","status":"disabled","revision":rev})
+                )
+                .unwrap()
+            ),
+            1,
+            "",
+            "",
+            None
+        )
+        .await,
+        Err(Fault("revision_conflict"))
+    ));
+    let status: (String,String)=sqlx::query_as("SELECT r.status,k.status FROM source_routes r JOIN source_key_routes k USING(route_id,source_id) WHERE r.route_id=$1").bind(route).fetch_one(&pool).await.unwrap();
+    assert_eq!(status, ("active".to_string(), "active".to_string()));
+    sqlx::query("DELETE FROM source_key_routes WHERE key_id=$1 AND route_id=$2")
+        .bind(key)
+        .bind(route)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let missing = svc
+        .manage(
+            &a,
+            "source-routes",
+            Some(route),
+            "GET",
+            None,
+            1,
+            "",
+            "",
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(missing["items"][0]["status"], "disabled");
+    let revision = missing["items"][0]["revision"].as_i64().unwrap();
+    svc.manage(
+        &a,
+        "source-routes",
+        Some(route),
+        "PATCH",
+        Some(
+            serde_json::from_value(
+                json!({"business_unit_name":"disabled-unit","status":"active","revision":revision}),
+            )
+            .unwrap(),
+        ),
+        1,
+        "",
+        "",
+        None,
+    )
+    .await
+    .unwrap();
+    let recreated: String =
+        sqlx::query_scalar("SELECT status FROM source_key_routes WHERE key_id=$1 AND route_id=$2")
+            .bind(key)
+            .bind(route)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(recreated, "active");
+    sqlx::query("UPDATE source_routes SET status='disabled' WHERE route_id=$1")
+        .bind(route)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let disabled = svc
+        .manage(
+            &a,
+            "source-routes",
+            Some(route),
+            "GET",
+            None,
+            1,
+            "",
+            "",
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(disabled["items"][0]["status"], "disabled");
 }
