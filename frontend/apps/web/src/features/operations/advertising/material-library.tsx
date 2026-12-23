@@ -28,6 +28,6 @@ export function MaterialLibrary() {
       ]}/>
       <PaginationControls page={page} more={materials.data?.has_more} busy={materials.isFetching} subject="素材" change={value=>update({page:String(value)},false)}/>
     </Space>
-    <Drawer open={selected!==undefined} title={selected?'编辑素材':'新增素材'} destroyOnHidden closable={false} maskClosable={false} keyboard={false}>{selected!==undefined&&<MaterialEditor key={selected?.id??'new'} initial={selected} onClose={()=>setSelected(undefined)} onSaved={saved}/>}</Drawer>
+    <Drawer open={selected!==undefined} title={selected?'编辑素材':'新增素材'} size="default" styles={{wrapper:{width:'min(640px, 100vw)'},body:{padding:0,overflow:'hidden'}}} destroyOnHidden closable={false} maskClosable={false} keyboard={false}>{selected!==undefined&&<MaterialEditor key={selected?.id??'new'} initial={selected} onClose={()=>setSelected(undefined)} onSaved={saved}/>}</Drawer>
   </Card>
 }

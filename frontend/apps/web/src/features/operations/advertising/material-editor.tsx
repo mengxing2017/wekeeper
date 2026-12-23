@@ -1,5 +1,7 @@
 import {useState} from 'react'
-import {Alert,Button,Input,Popconfirm,Space,Typography} from 'antd'
+import {Alert,Button,Input,Popconfirm,Popover} from 'antd'
+import {InfoCircleOutlined} from '@ant-design/icons'
+import './placement-editor.css'
 import {scopedMaterials,type ScopedMaterial,type AdContent} from './api'
 import {useUnsavedChanges} from './location'
 
@@ -21,15 +23,16 @@ export function MaterialEditor({initial,onSaved,onClose}:{initial:ScopedMaterial
     setBusy(true);setError('')
     try{await scopedMaterials.archive(initial.id,{expected_revision:initial.revision});await onSaved()}catch(cause){setError((cause as Error).message)}finally{setBusy(false)}
   }
-  return <Space orientation="vertical" style={{width:'100%'}}>
-    {error&&<Alert type="error" title={error} description="内容已保留；记录冲突时请重新读取最新版本，勿覆盖他人修改。"/>}
-    <label htmlFor="ad-name">素材名称</label><Input id="ad-name" value={content.name} onChange={event=>setContent({...content,name:event.target.value})}/>
-    <label htmlFor="ad-body">广告正文</label><Input.TextArea id="ad-body" rows={5} count={{show:true,max:140,strategy:value=>Array.from(value).length}} value={content.body} onChange={event=>setContent({...content,body:event.target.value})}/>
-    <Typography.Text aria-live="polite">{Array.from(content.body).length} / 140 个 Unicode 标量</Typography.Text>
-    <label htmlFor="ad-link">HTTPS 链接（可选）</label><Input id="ad-link" value={content.link??''} onChange={event=>setContent({...content,link:event.target.value||null})}/>
-    <Typography.Title level={5}>广告片段预览</Typography.Title><Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{content.body||'请输入广告正文'}{content.link&&`\n${content.link}`}</Typography.Paragraph>
-    <Alert type="info" title="保存不会自动创建投放。修改用于后续尚未形成广告决定的消息，已冻结正文不变。"/>
-    <Space wrap><Button type="primary" loading={busy} onClick={()=>void save()}>{initial?'保存新版本':'保存素材'}</Button><Button disabled={busy} onClick={()=>{if(!dirty||window.confirm('放弃尚未保存的内容？'))onClose()}}>取消</Button>
-    {initial&&<Popconfirm title="归档素材？" description="不再用于后续新消息；关联配置和历史正文保留，不能通过重新启用投放恢复此素材。" onConfirm={()=>void archive()}><Button danger disabled={busy}>归档素材</Button></Popconfirm>}</Space>
-  </Space>
+  return <div className="placement-editor">
+    <div className="placement-editor-body">
+      {error&&<div className="placement-error"><Alert type="error" title={error} description={initial?'内容已保留；记录冲突时请重新读取最新版本，勿覆盖他人修改。':undefined}/></div>}
+      <section className="placement-section"><h3>素材内容 <Popover trigger="click" content="保存素材不会自动创建投放。修改用于后续尚未形成广告决定的消息，已冻结正文不变。"><Button type="text" size="small" aria-label="素材保存说明" icon={<InfoCircleOutlined/>}/></Popover></h3>
+        <div className="placement-field"><label htmlFor="ad-name">素材名称</label><Input id="ad-name" value={content.name} onChange={event=>setContent({...content,name:event.target.value})}/></div>
+        <div className="placement-field"><label htmlFor="ad-body">广告正文</label><Input.TextArea id="ad-body" rows={5} count={{show:true,max:140,strategy:value=>Array.from(value).length}} value={content.body} onChange={event=>setContent({...content,body:event.target.value})}/></div>
+        <div className="placement-field"><label htmlFor="ad-link">HTTPS 链接（可选）</label><Input id="ad-link" value={content.link??''} onChange={event=>setContent({...content,link:event.target.value||null})}/></div>
+      </section>
+      <section className="placement-section"><h3>广告片段预览</h3><div className="placement-preview"><p>{content.body||'请输入广告正文'}{content.link&&`\n${content.link}`}</p></div></section>
+    </div>
+    <div className="placement-footer">{initial&&<Popconfirm title="归档素材？" description="不再用于后续新消息；关联配置和历史正文保留，不能通过重新启用投放恢复此素材。" onConfirm={()=>void archive()}><Button danger disabled={busy} style={{marginRight:'auto'}}>归档素材</Button></Popconfirm>}<Button disabled={busy} onClick={()=>{if(!dirty||window.confirm('放弃尚未保存的内容？'))onClose()}}>取消</Button><Button type="primary" loading={busy} onClick={()=>void save()}>{initial?'保存新版本':'保存素材'}</Button></div>
+  </div>
 }
