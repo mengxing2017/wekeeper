@@ -29,6 +29,16 @@ fn registry_contract_has_no_task_or_account_commands() {
     ] {
         assert!(serde_json::from_value::<Command>(json!({"operation":operation})).is_err());
     }
+    for (attrs, enabled) in [
+        (
+            json!({"operation":"create_device","name":"手机","enabled":false}),
+            false,
+        ),
+        (json!({"operation":"create_device","name":"手机"}), true),
+    ] {
+        let command: Command = serde_json::from_value(attrs).unwrap();
+        assert_eq!(serde_json::to_value(command).unwrap()["enabled"], enabled);
+    }
     let value = json!({"operation":"enroll","code":"01234567","client_instance_id":"instance","protocol_version":10});
     let input: Command = serde_json::from_value(value.clone()).unwrap();
     assert_eq!(serde_json::to_value(input).unwrap(), value);
@@ -75,10 +85,24 @@ async fn pairing_rotation_revocation_and_idempotency_use_only_registry() {
             "create",
             Command::CreateDevice {
                 name: "手机".into(),
+                enabled: true,
             },
         )
         .await
         .unwrap();
+    let disabled = service
+        .execute(
+            Principal::Actor(actor),
+            scope(None),
+            "create-disabled",
+            Command::CreateDevice {
+                name: "停用手机".into(),
+                enabled: false,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(disabled["enabled"], false);
     let device = uid(&created);
     assert!(created["enabled"].as_bool().unwrap());
     assert_eq!(
@@ -89,7 +113,8 @@ async fn pairing_rotation_revocation_and_idempotency_use_only_registry() {
                 scope(None),
                 "create",
                 Command::CreateDevice {
-                    name: "手机".into()
+                    name: "手机".into(),
+                    enabled: true,
                 }
             )
             .await

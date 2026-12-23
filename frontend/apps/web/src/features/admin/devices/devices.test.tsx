@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ExecutionDevices } from './index'
 import { api } from './api'
@@ -49,11 +49,13 @@ it.each([undefined, {}])('registers a phone without Web Crypto (%s)', async (cry
   expect(screen.queryByRole('tab', {name: '业务使用开通'})).toBeNull()
   expect(screen.queryByRole('button', {name: /^开\s*通$/})).toBeNull()
   fireEvent.click(await screen.findByRole('button', { name: /登\s*记/ }))
-  fireEvent.change(await screen.findByRole('textbox', { name: '设备名称' }), { target: { value: '测试手机' } })
-  fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }))
-  await screen.findByText('已保存')
+  const dialog=await screen.findByRole('dialog', {name:'登记手机'})
+  fireEvent.change(within(dialog).getByRole('textbox', { name: '设备名称' }), { target: { value: '测试手机' } })
+  expect(within(dialog).getByRole('switch', {name:'启用状态'}).getAttribute('aria-checked')).toBe('true')
+  fireEvent.click(within(dialog).getByRole('button', { name: /登\s*记/ }))
+  await waitFor(()=>expect(api.createDevice).toHaveBeenCalledTimes(1))
   expect(api.createDevice).toHaveBeenCalledExactlyOnceWith(
-    { name: '测试手机' },
+    { name: '测试手机', enabled:true },
     expect.stringMatching(/^[A-Za-z0-9_-]{32}$/),
   )
 })
@@ -86,4 +88,16 @@ it('opens a device deep link outside the current list page and links its exact c
   const link = await screen.findByRole('link', { name: '查看候选绑定' })
   expect(link.getAttribute('href')).toBe('/admin?view=mobile-target-bindings&device_id=off-page-phone')
   expect(api.device).toHaveBeenCalledWith('off-page-phone')
+})
+
+it('registers a disabled phone from the modal', async () => {
+  vi.mocked(api.devices).mockResolvedValue({items:[]})
+  vi.mocked(api.createDevice).mockResolvedValue({id:'device',revision:1,name:'停用手机',enabled:false,credential_generation:0,client_instance_id:null,last_seen_at:null,created_at:'2026-10-30T00:00:00Z'})
+  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><ExecutionDevices /></QueryClientProvider>)
+  fireEvent.click(await screen.findByRole('button',{name:/登\s*记/}))
+  const dialog=await screen.findByRole('dialog',{name:'登记手机'})
+  fireEvent.change(within(dialog).getByRole('textbox',{name:'设备名称'}),{target:{value:'停用手机'}})
+  fireEvent.click(within(dialog).getByRole('switch',{name:'启用状态'}))
+  fireEvent.click(within(dialog).getByRole('button',{name:/登\s*记/}))
+  await waitFor(()=>expect(api.createDevice).toHaveBeenCalledWith({name:'停用手机',enabled:false},expect.any(String)))
 })

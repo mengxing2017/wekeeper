@@ -68,3 +68,10 @@ test('busy rejections and slot releases are independent of successful receipts',
   expect(frame.execution_rejection_acks?.[0].execution_id).toBe(pulse.execution_rejections?.[0].execution_id);
   expect(frame.execution_slot_release_acks?.[0].blocking_execution_id).toBe(pulse.execution_slot_releases?.[0].blocking_execution_id);
 });
+
+test('device registration sends the selected enabled state', async () => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response({data:{type:'execution-devices',id:'phone',attributes:{name:'手机',enabled:false}}}));
+  vi.stubGlobal('fetch',fetcher);
+  await deviceRegistryApi.createDevice({name:'手机',enabled:false},'register-once');
+  expect(JSON.parse(fetcher.mock.calls[0][1]?.body as string).data.attributes).toEqual({name:'手机',enabled:false});
+});
