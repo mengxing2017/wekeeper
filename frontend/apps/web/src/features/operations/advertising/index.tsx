@@ -1,13 +1,10 @@
 import {useQuery} from '@tanstack/react-query'
-import {Alert,Button,Space,Typography} from 'antd'
+import {Alert,Space,Typography} from 'antd'
 import {businessMessages} from '../source-access/api'
 export {MaterialLibrary} from './material-library'
 export {PlacementList} from './placement-list'
 export {MaterialDetail} from './material-detail'
 
-export function RouteAdvertising() {
-  return <Alert type="info" title="消息按所属业务单位自动匹配并轮询广告，无需单独配置路由广告池。" action={<Button href="/admin?view=ad-placements">前往广告投放配置</Button>}/>
-}
 export function AdCompositions({route,receipt}:{route:string;receipt:string}) {
   const query=useQuery({queryKey:['message-advertisement',route,receipt],queryFn:()=>businessMessages.list(route,receipt)})
   const message=query.data?.items[0]

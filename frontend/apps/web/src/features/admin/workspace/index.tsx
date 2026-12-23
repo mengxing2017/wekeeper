@@ -7,6 +7,7 @@ import {ReceivingConfigurations} from '../../operations/receiving-configurations
 import {MaterialLibrary,PlacementList,MaterialDetail} from '../../operations/advertising'
 import { KeywordRules } from '../../operations/source-access/keywords'
 import { AssignedRoutes } from '../../operations/source-access/assigned'
+import { RouteManagement } from '../../operations/source-access/route-management'
 import { SourceAccess } from '../../operations/source-access'
 import { OfficialSenders } from '../../operations/wecom-senders'
 import { MobileExecutionTasks } from '../../operations/mobile-execution/tasks'
@@ -118,7 +119,7 @@ function Admin({ user, logout }: { user: User; logout: () => Promise<void> }) {
       case 'ad-material-detail': return <MaterialDetail />
       case 'keyword-rules': return <KeywordRules />
       case 'source-automation-tasks': return <SourceAutomationTasks />
-      case 'source-routes': return <AssignedRoutes key={page.mode} receiptsOnly={page.mode === 'receipts'} />
+      case 'source-routes': return page.mode === 'receipts' ? <AssignedRoutes /> : <RouteManagement />
       case 'audit': return <AuditEvents />
       case 'receiving-configurations': return <ReceivingConfigurations key={page.channel} channel={page.channel} admin={user.platform_admin} platformAdmin={user.platform_admin}/>
       case 'mobile-manual-tasks': return <ManualTaskList />

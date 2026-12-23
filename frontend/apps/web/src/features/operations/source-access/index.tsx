@@ -6,23 +6,19 @@ import {useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import {Alert,Button,Card,Checkbox,Descriptions,Drawer,Form,Input,Popover,Select,Space,Table,Tag,Typography} from 'antd'
 import {InfoCircleOutlined} from '@ant-design/icons'
-import {sourceAccess,type SourceRow,type SourceInput,type Association} from './api'
-import {CallerRoutes} from './routes'
+import {sourceAccess,type SourceRow,type SourceInput} from './api'
 import {CallerSecret} from './secret'
 export function SourceAccess() {return <CallerCredentials/>}
 function CallerCredentials() {
  const kind='source-credentials' as const
- const [routeCaller,setRouteCaller]=useState<SourceRow|null>(null)
  const [page,setPage]=useState(1),[search,setSearch]=useState(''),[status,setStatus]=useState(''),[source,setSource]=useState(''),[expiry,setExpiry]=useState('')
- const [editing,setEditing]=useState<SourceRow|null>(),[error,setError]=useState(''),[busy,setBusy]=useState(false),[links,setLinks]=useState<Association[]>([])
+ const [editing,setEditing]=useState<SourceRow|null>(),[error,setError]=useState(''),[busy,setBusy]=useState(false)
  const [form]=Form.useForm<SourceInput & {long_term:boolean}>()
  const longTerm=Form.useWatch('long_term',form)
  const q=useQuery({queryKey:['source-admin',kind,page,search,status,source,expiry],queryFn:()=>sourceAccess.list(kind,page,search,status,source,expiry)})
  const open=async(row:SourceRow|null)=>{
- setError('');setLinks([]);form.resetFields();
- const routes:Association[]=[]
- if(row) {try {for(let p=1;;p++){const v=await sourceAccess.routes(row.id,p);routes.push(...v.items);if(!v.has_more)break}}catch(e){setError((e as Error).message);return}}
- setLinks(routes);setEditing(row);form.setFieldsValue({...row,status:row?.status??'active',valid_from:row?.valid_from??new Date().toISOString(),valid_until:row?.valid_until??null,long_term:row?.valid_until==null})
+ setError('');form.resetFields();
+ setEditing(row);form.setFieldsValue({...row,status:row?.status??'active',valid_from:row?.valid_from??new Date().toISOString(),valid_until:row?.valid_until??null,long_term:row?.valid_until==null})
  }
  const save=async()=>{setBusy(true);setError('');try {
  const {long_term,...v}=await form.validateFields()
@@ -38,7 +34,6 @@ function CallerCredentials() {
  {title:'状态',width:100,render:(_,r)=><Tag>{r.status}</Tag>},{title:'有效期至',width:180,render:(_,r)=>r.valid_until?formatDate(r.valid_until):'长期有效'},
  {title:'最近调用',width:180,dataIndex:'last_used_at',render:value=>formatDate(value)},
  {title:'操作',width:128,render:(_,r)=><TableRowActions rowLabel={r.unit_name??r.id} actions={[
-  {key:'routes',label:'路由',onClick:()=>setRouteCaller(r)},
   {key:'edit',label:'编辑',onClick:()=>open(r)},
   {key:'delete',label:'删除',danger:true,confirm:{title:'删除调用方凭据？',description:'将永久删除凭据及其消息分发路由，历史收件和任务保留。',okText:'确认删除'},onClick:()=>act(()=>sourceAccess.remove(r.id))},
  ]}/>}
@@ -55,12 +50,9 @@ function CallerCredentials() {
  <Form.Item name="unit_name" label="平台名称" rules={[{required:true}]}><Input/></Form.Item>
  <Form.Item name="remark" label="备注"><Input.TextArea aria-label="凭据备注"/></Form.Item>
  <Form.Item name="status" label="状态"><Select options={['active','disabled','revoked'].map(value=>({value,label:value}))}/></Form.Item>
- <><Form.Item name="valid_from" label="生效时间 UTC" rules={[{required:true}]}><Input/></Form.Item><Form.Item name="long_term" valuePropName="checked"><Checkbox>长期有效</Checkbox></Form.Item>{!longTerm&&<Form.Item name="valid_until" label="失效时间 UTC" rules={[{required:true,message:'请输入失效时间 UTC'}]}><Input/></Form.Item>}<Table rowKey="route_id" dataSource={links} pagination={{pageSize:10}} tableLayout="fixed" scroll={{x:500}} columns={[{title:'名称 / 路由',width:220,render:(_,r)=><div className="table-record"><TableText value={r.route_name}/><TableIdentifier value={r.route_id}/></div>},{title:'备注',dataIndex:'remark',render:value=><TableText value={value}/>},{title:'关联状态',width:100,dataIndex:'status'}]}/></>
+ <><Form.Item name="valid_from" label="生效时间 UTC" rules={[{required:true}]}><Input/></Form.Item><Form.Item name="long_term" valuePropName="checked"><Checkbox>长期有效</Checkbox></Form.Item>{!longTerm&&<Form.Item name="valid_until" label="失效时间 UTC" rules={[{required:true,message:'请输入失效时间 UTC'}]}><Input/></Form.Item>}</>
  <Button type="primary" loading={busy} onClick={save}>保存</Button>
  </Form>
- </Drawer>
- <Drawer open={routeCaller!==null} title={`消息分发路由 · ${routeCaller?.unit_name??''}`} onClose={()=>setRouteCaller(null)} size="large">
- {routeCaller&&<CallerRoutes key={routeCaller.id} caller={routeCaller} onChanged={async()=>{await q.refetch()}}/>}
  </Drawer>
  </Card>
 }

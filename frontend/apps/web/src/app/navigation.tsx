@@ -135,14 +135,14 @@ export const navigation: NavigationItem[] = [
 
 
   },
-  {key:'source-credentials', page: {kind: 'source-credentials'},label:'调用方凭据',description:'签发下游消息推送凭据，维护消息分发路由。',domain:'source',icon:<KeyOutlined/>},
+  {key:'source-credentials', page: {kind: 'source-credentials'},label:'调用方凭据',description:'签发和管理下游消息推送凭据。',domain:'source',icon:<KeyOutlined/>},
+  {key:'source-route-configurations', page: {kind: 'source-routes', mode: 'configuration'},label:'消息分发路由',description:'管理调用方路由及接入状态。',domain:'source',icon:<BranchesOutlined/>},
   {key:'ad-materials',page:{kind:'ad-materials'},label:'广告素材库',description:'维护广告正文、链接、版本与归档，不自动创建投放。',domain:'source',icon:<SnippetsOutlined/>},
   {key:'ad-placements',page:{kind:'ad-placements'},label:'广告投放配置',description:'维护素材适用范围、有效期与启停，不立即发送。',domain:'source',icon:<ControlOutlined/>},
   {key:'ad-material-detail',page:{kind:'ad-material-detail'},label:'素材详情',description:'查看广告正文与版本历史。',domain:'source',icon:<SnippetsOutlined/>,hidden:true,parentKey:'ad-materials'},
   {key:'keyword-rules', page: {kind: 'keyword-rules'},label:'敏感词拦截',description:'维护来源消息的敏感词拦截规则。',domain:'source',icon:<StopOutlined/>},
   {key:'source-automation-tasks', page: {kind: 'source-automation-tasks'},label:'即时消息与发送结果',description:'查看即时消息、通道委托及实际发送结果。',domain:'source',icon:<ThunderboltOutlined/>},
   {key:'source-receipts', page: {kind: 'source-routes', mode: 'receipts'},label:'收件与回执',description:'按路由查看消息收件与实际发送结果。',domain:'source',icon:<FileDoneOutlined/>},
-  {key:'source-route-configurations', page: {kind: 'source-routes', mode: 'configuration'},label:'路由执行配置',description:'按业务单位维护通道接收配置。',domain:'source',icon:<BranchesOutlined/>},
 ]
 
 export function canNavigate(_item: NavigationItem, platformAdmin: boolean): boolean { return platformAdmin }
