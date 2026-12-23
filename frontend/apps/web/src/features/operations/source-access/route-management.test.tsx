@@ -42,3 +42,10 @@ it.each([['active','disabled'],['disabled','active']])('confirms changing route 
  fireEvent.click(await screen.findByRole('button',{name:/^确\s*认$/}))
  await waitFor(()=>expect(api.save).toHaveBeenCalledWith('source-routes',{business_unit_name:'业务单位',remark:'原备注',status:next,revision:2},'route-1'))
 })
+it('shows retired routes in the status column without an editable switch',async()=>{
+ api.list.mockImplementation(async(kind:string)=>kind==='source-credentials'?{items:[{id:'key-1',unit_name:'调用方一',revision:7}],has_more:false}:{items:[{id:'route-1',key_id:'key-1',business_unit_name:'业务单位',status:'disabled',revision:2,retired_at:'2026-12-01T00:00:00Z'}],has_more:false})
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><RouteManagement/></QueryClientProvider>)
+ expect(await screen.findByText('已退役')).toBeTruthy()
+ expect(screen.queryByRole('switch',{name:'业务单位启用状态'})).toBeNull()
+ expect(screen.queryByRole('columnheader',{name:'自动运行'})).toBeNull()
+})
