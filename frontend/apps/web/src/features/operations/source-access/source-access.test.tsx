@@ -1,4 +1,4 @@
-import {render,screen,waitFor,fireEvent,cleanup,within} from '@testing-library/react'
+import {render,screen,waitFor,fireEvent,cleanup} from '@testing-library/react'
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {SourceAccess} from './index'
@@ -6,14 +6,12 @@ const api=vi.hoisted(()=>({list:vi.fn(),routes:vi.fn(),save:vi.fn(),remove:vi.fn
 vi.mock('./api',()=>({sourceAccess:api}))
 afterEach(()=>{cleanup();vi.resetAllMocks()})
 beforeEach(()=>{api.list.mockResolvedValue({items:[{id:'key-1',unit_name:'运营单位',remark:'凭据备注',status:'active',revision:1,valid_from:'2026-01-01T00:00:00Z',valid_until:'2027-01-01T00:00:00Z'}],has_more:false});api.routes.mockResolvedValue({items:[{route_id:'m1',route_name:'路由一',remark:'路由备注',status:'active',revision:1}],has_more:false})})
-it('separates credential and route remarks without a secret display',async()=>{
+it('edits credentials without a route management entry or secret display',async()=>{
  const cache=new QueryClient({defaultOptions:{queries:{retry:false}}});cache.setQueryData(['source-admin','source-credentials',1,'','','',''],await api.list())
  render(<QueryClientProvider client={cache}><SourceAccess/></QueryClientProvider>)
  fireEvent.click(screen.getByRole('button',{name:'调用方凭据说明'}))
  expect(await screen.findByText(/key_id 是唯一的调用方凭据 ID/)).toBeTruthy()
- fireEvent.click(await screen.findByRole('button',{name:/更多操作/}))
- fireEvent.click(await screen.findByRole('menuitem',{name:'编辑'}))
- expect(await screen.findByRole('cell',{name:'路由备注'}, {timeout:15000})).toBeTruthy()
+ fireEvent.click(await screen.findByRole('button',{name:'编辑'}))
  expect((screen.getByLabelText('凭据备注') as HTMLTextAreaElement).value).toBe('凭据备注')
  expect(screen.getByRole('columnheader',{name:'平台 / 凭据'})).toBeTruthy()
  expect(screen.queryByRole('columnheader',{name:'调用方 ID（source_id）'})).toBeNull()
@@ -22,7 +20,7 @@ it('separates credential and route remarks without a secret display',async()=>{
  expect(screen.queryByRole('textbox',{name:'签名密钥（secret）'})).toBeNull()
  expect(screen.getByRole('button',{name:'查看密钥'})).toBeTruthy()
  expect(api.revealSecret).not.toHaveBeenCalled()
- await waitFor(()=>expect(api.routes).toHaveBeenCalledWith('key-1',1))
+ expect(api.routes).not.toHaveBeenCalled()
 })
 it('creates caller credentials without a separate platform or downstream URL',async()=>{
  const cache=new QueryClient({defaultOptions:{queries:{retry:false}}})
@@ -30,6 +28,7 @@ it('creates caller credentials without a separate platform or downstream URL',as
  api.list.mockResolvedValue({items:[],has_more:false});api.save.mockResolvedValue({id:'key-new'})
  render(<QueryClientProvider client={cache}><SourceAccess/></QueryClientProvider>)
  expect(screen.getByText('调用方凭据')).toBeTruthy()
+ expect(screen.queryByRole('button',{name:/^路\s*由$/})).toBeNull()
  expect(screen.queryByRole('button',{name:'业务单位与分组'})).toBeNull()
  fireEvent.click(screen.getByRole('button',{name:/新\s*增/}))
  fireEvent.change(await screen.findByLabelText('平台名称'),{target:{value:'Linjian 调用方'}})
@@ -47,37 +46,13 @@ it('creates caller credentials without a separate platform or downstream URL',as
  expect(input).not.toHaveProperty('path_prefix')
 })
 
-it('manages routes inside one caller and authorizes new routes with its current credential',async()=>{
- const caller={id:'key-1',unit_name:'运营单位',status:'active',revision:7}
- api.list.mockImplementation(async(kind)=>({items:kind==='source-routes'?[{id:'route-1',business_unit_name:'当前调用方路由',status:'active',revision:1}]:[caller],has_more:false}))
- api.save.mockResolvedValue({id:'route-new'});api.associate.mockResolvedValue({})
- const cache=new QueryClient({defaultOptions:{queries:{retry:false}}})
- cache.setQueryData(['source-admin','source-credentials',1,'','','',''],{items:[caller],has_more:false})
- render(<QueryClientProvider client={cache}><SourceAccess/></QueryClientProvider>)
- fireEvent.click(screen.getByRole('button',{name: /^路\s*由$/}))
- expect(await screen.findByText('当前调用方路由',{}, {timeout:15000})).toBeTruthy()
- expect(api.list).toHaveBeenCalledWith('source-routes',1,'','','key-1')
- fireEvent.click(within(screen.getByRole('dialog')).getByRole('button',{name: /^新\s*增$/}))
- fireEvent.change(await screen.findByLabelText('单位名称'),{target:{value:'😀'.repeat(121)}})
- fireEvent.click(screen.getByRole('button',{name:/保\s*存/}))
- expect(await screen.findByText('请输入 1 至 120 个字符的单位名称')).toBeTruthy()
- expect(api.save).not.toHaveBeenCalled()
- fireEvent.change(await screen.findByLabelText('单位名称'),{target:{value:'新的业务路由'}})
- expect(screen.queryByLabelText('所属调用方')).toBeNull()
- fireEvent.click(screen.getByRole('button',{name:/保\s*存/}))
- await waitFor(()=>expect(api.save).toHaveBeenCalledWith('source-routes',expect.objectContaining({key_id:'key-1',business_unit_name:'新的业务路由'}),undefined),{timeout:15000})
- expect(api.associate).not.toHaveBeenCalled()
- expect(api.save).toHaveBeenCalledWith('source-routes',expect.objectContaining({key_id:'key-1',business_unit_name:'新的业务路由'}),undefined)
-})
-
 it('removes rotation and confirms permanent credential and child route deletion',async()=>{
  const cache=new QueryClient({defaultOptions:{queries:{retry:false}}})
  cache.setQueryData(['source-admin','source-credentials',1,'','','',''],await api.list())
  api.remove.mockResolvedValue({})
  render(<QueryClientProvider client={cache}><SourceAccess/></QueryClientProvider>)
  expect(screen.queryByRole('button',{name: /^轮\s*换$/})).toBeNull()
- fireEvent.click(screen.getByRole('button',{name:/更多操作/}))
- fireEvent.click(await screen.findByRole('menuitem',{name:'删除'}))
+ fireEvent.click(screen.getByRole('button',{name:'删除'}))
  expect(api.remove).not.toHaveBeenCalled()
  expect(await screen.findByText('将永久删除凭据及其消息分发路由，历史收件和任务保留。')).toBeTruthy()
  fireEvent.click(screen.getByRole('button',{name:'确认删除'}))
@@ -88,8 +63,7 @@ it('requires an expiry for bounded credentials and can change an existing creden
  cache.setQueryData(['source-admin','source-credentials',1,'','','',''],await api.list())
  api.save.mockResolvedValue({})
  render(<QueryClientProvider client={cache}><SourceAccess/></QueryClientProvider>)
- fireEvent.click(screen.getByRole('button',{name:/更多操作/}))
- fireEvent.click(await screen.findByRole('menuitem',{name:'编辑'}))
+ fireEvent.click(screen.getByRole('button',{name:'编辑'}))
  const expiry=await screen.findByLabelText('失效时间 UTC')
  fireEvent.change(expiry,{target:{value:''}})
  fireEvent.click(screen.getByRole('button',{name:/保\s*存/}))
@@ -99,25 +73,4 @@ it('requires an expiry for bounded credentials and can change an existing creden
  await waitFor(()=>expect(screen.queryByLabelText('失效时间 UTC')).toBeNull(),{timeout:15000})
  fireEvent.click(screen.getByRole('button',{name:/保\s*存/}))
  await waitFor(()=>expect(api.save).toHaveBeenCalledWith('source-credentials',expect.objectContaining({valid_until:null,revision:1}),'key-1'))
-})
-
-it('keeps retired route editing disabled and authorizes through the current credential revision from the menu',async()=>{
- const caller={id:'key-1',unit_name:'运营单位',status:'active',revision:9}
- api.list.mockImplementation(async(kind)=>({items:kind==='source-routes'?[{id:'route-1',business_unit_name:'退役路由',status:'active',revision:1,retired_at:'2026-11-01'}]:[caller],has_more:false}))
- api.routes.mockResolvedValue({items:[],has_more:false})
- api.associate.mockResolvedValue({})
- const cache=new QueryClient({defaultOptions:{queries:{retry:false}}})
- cache.setQueryData(['source-admin','source-credentials',1,'','','',''],{items:[caller],has_more:false})
- render(<QueryClientProvider client={cache}><SourceAccess/></QueryClientProvider>)
- fireEvent.click(screen.getByRole('button',{name:/^路\s*由$/}))
- await screen.findByText('退役路由')
- expect(screen.getByRole('columnheader',{name:'单位 / 路由'})).toBeTruthy()
- expect(screen.queryByRole('columnheader',{name:'消息路由 ID（route_id）'})).toBeNull()
- fireEvent.click(screen.getByRole('button',{name:'退役路由的更多操作'}))
- const edit=await screen.findByRole('menuitem',{name:'编辑'})
- expect(edit.getAttribute('aria-disabled')).toBe('true')
- fireEvent.click(edit)
- expect(screen.queryByRole('dialog',{name:'编辑路由'})).toBeNull()
- fireEvent.click(screen.getByRole('menuitem',{name:'授权'}))
- await waitFor(()=>expect(api.associate).toHaveBeenCalledWith('key-1','route-1',9,'active'))
 })

@@ -70,7 +70,7 @@ it('provides platform management and logout for an administrator', async () => {
   const callers = screen.getByRole('menuitem', { name: '调用方凭据' })
   expect(callers.closest('.ant-menu-submenu')?.textContent).toContain('消息接收管理')
   expect(callers.closest('.ant-menu-submenu')?.textContent).not.toContain('系统管理')
-  for (const [name, key] of [['路由执行配置', 'source-route-configurations'], ['广告素材库', 'ad-materials'], ['广告投放配置', 'ad-placements'], ['收件与回执', 'source-receipts'], ['敏感词拦截', 'keyword-rules']]) {
+  for (const [name, key] of [['消息分发路由', 'source-route-configurations'], ['广告素材库', 'ad-materials'], ['广告投放配置', 'ad-placements'], ['收件与回执', 'source-receipts'], ['敏感词拦截', 'keyword-rules']]) {
     const entry = screen.getByRole('menuitem', { name })
     expect(entry.closest('.ant-menu-submenu')?.textContent).toContain('消息接收管理')
     fireEvent.click(entry)
