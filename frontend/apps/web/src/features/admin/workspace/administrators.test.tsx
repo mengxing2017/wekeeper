@@ -40,24 +40,46 @@ it('creates an administrator with a unique account, name and initial password', 
   await waitFor(() => expect(identity.createAdministrator).toHaveBeenCalledWith({username:'new-admin',display_name:'新管理员',password:'new-password-123'}))
   expect(await screen.findByText('管理员已新增')).toBeTruthy()
 })
-it('edits the name and enabled state without modifying the account name', async () => {
+it('edits the name while preserving the current enabled state', async () => {
   show()
   const row = (await screen.findByText('其他管理员')).closest('tr')!
   fireEvent.click(within(row).getByRole('button',{name:/编\s*辑/}))
   expect((screen.getByLabelText('管理员账号') as HTMLInputElement).disabled).toBe(true)
   fireEvent.change(screen.getByLabelText('管理员姓名'), {target:{value:'新姓名'}})
-  fireEvent.click(screen.getByRole('switch',{name:'管理员启用状态'}))
+  expect(screen.queryByRole('switch',{name:'管理员启用状态'})).toBeNull()
   fireEvent.click(screen.getByRole('button',{name: /^保\s*存$/}))
-  await waitFor(() => expect(identity.updateAdministrator).toHaveBeenCalledWith('other',{display_name:'新姓名',active:false}))
+  await waitFor(() => expect(identity.updateAdministrator).toHaveBeenCalledWith('other',{display_name:'新姓名'}))
+})
+it('changes another administrator state in the list after confirmation', async () => {
+  show()
+  const row = (await screen.findByText('其他管理员')).closest('tr')!
+  fireEvent.click(within(row).getByRole('switch',{name:'operator启用状态'}))
+  expect(identity.updateAdministrator).not.toHaveBeenCalled()
+  fireEvent.click(await screen.findByRole('button',{name:/^确\s*认$/}))
+  await waitFor(() => expect(identity.updateAdministrator).toHaveBeenCalledWith('other',{active:false}))
+  expect(await screen.findByText('管理员已停用')).toBeTruthy()
+})
+it('can enable a disabled administrator and does not update on cancel', async () => {
+  vi.mocked(identity.administrators).mockResolvedValue([{...user,active:true},{...other,active:false}])
+  show()
+  const row = (await screen.findByText('其他管理员')).closest('tr')!
+  const toggle = within(row).getByRole('switch',{name:'operator启用状态'})
+  fireEvent.click(toggle)
+  fireEvent.click(await screen.findByRole('button',{name:/^取\s*消$/}))
+  expect(identity.updateAdministrator).not.toHaveBeenCalled()
+  fireEvent.click(toggle)
+  fireEvent.click(await screen.findByRole('button',{name:/^确\s*认$/}))
+  await waitFor(() => expect(identity.updateAdministrator).toHaveBeenCalledWith('other',{active:true}))
 })
 it('requires confirmation to delete and prevents deleting or disabling the current administrator', async () => {
   show()
   const self = (await screen.findByText('root')).closest('tr')!
+  expect((within(self).getByRole('switch',{name:'root启用状态'}) as HTMLButtonElement).disabled).toBe(true)
   fireEvent.click(within(self).getByRole('button',{name:/更多操作/}))
   expect((await screen.findByRole('menuitem',{name:'删除'})).getAttribute('aria-disabled')).toBe('true')
   fireEvent.keyDown(screen.getByRole('menu'),{key:'Escape',code:'Escape'})
   fireEvent.click(within(self).getByRole('button',{name:/编\s*辑/}))
-  expect((screen.getByRole('switch',{name:'管理员启用状态'}) as HTMLButtonElement).disabled).toBe(true)
+  expect(screen.queryByRole('switch',{name:'管理员启用状态'})).toBeNull()
   fireEvent.click(screen.getByRole('button',{name:/取\s*消/}))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   fireEvent.click(within(screen.getByText('其他管理员').closest('tr')!).getByRole('button',{name:/更多操作/}))

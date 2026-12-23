@@ -29,3 +29,11 @@ it('failed logout retains the token until session is rechecked',async()=>{
  await identity.session()
  expect(transport.mock.calls[2][0].headers['X-CSRF-Token']).toBe('original')
 })
+it('updates administrator name and status independently',async()=>{
+ const transport=vi.fn<Transport>().mockResolvedValue({status:200,headers,body:{data:{type:'administrators',id:'other',attributes:{username:'other',display_name:'姓名',active:true,platform_admin:true}}}})
+ const identity=createIdentityClient(createClient(transport))
+ await identity.updateAdministrator('other',{active:false})
+ await identity.updateAdministrator('other',{display_name:'新姓名'})
+ expect(JSON.parse(transport.mock.calls[0][0].body as string).data.attributes).toEqual({active:false})
+ expect(JSON.parse(transport.mock.calls[1][0].body as string).data.attributes).toEqual({display_name:'新姓名'})
+})
