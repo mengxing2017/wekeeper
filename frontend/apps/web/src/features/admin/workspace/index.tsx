@@ -138,7 +138,6 @@ function Admin({ user, logout }: { user: User; logout: () => Promise<void> }) {
         pageNumber={Math.max(1, Number(params.get('page')) || 1)}
         onPageChange={page => updateDeviceLocation('page', String(page))}
         onSelectDevice={id => updateDeviceLocation('device_id', id)}
-        onViewBindings={id => setParams(new URLSearchParams({ view: 'mobile-target-bindings', device_id: id }), { state: { mobileResourceReturn: location.pathname + location.search } })}
       />
       case 'mobile-business-schemes': return <SharedMobileResources />
       case 'wecom-assets': return <Assets />
