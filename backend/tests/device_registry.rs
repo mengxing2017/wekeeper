@@ -39,6 +39,9 @@ fn registry_contract_has_no_task_or_account_commands() {
         let command: Command = serde_json::from_value(attrs).unwrap();
         assert_eq!(serde_json::to_value(command).unwrap()["enabled"], enabled);
     }
+    let update = json!({"operation":"update_device","expected_revision":1,"enabled":false});
+    let command: Command = serde_json::from_value(update.clone()).unwrap();
+    assert_eq!(serde_json::to_value(command).unwrap(), update);
     let value = json!({"operation":"enroll","code":"01234567","client_instance_id":"instance","protocol_version":10});
     let input: Command = serde_json::from_value(value.clone()).unwrap();
     assert_eq!(serde_json::to_value(input).unwrap(), value);
@@ -103,6 +106,34 @@ async fn pairing_rotation_revocation_and_idempotency_use_only_registry() {
         .await
         .unwrap();
     assert_eq!(disabled["enabled"], false);
+    let disabled_id = uid(&disabled);
+    let updated = service
+        .execute(
+            Principal::Actor(actor),
+            scope(Some(disabled_id)),
+            "enable",
+            Command::UpdateDevice {
+                expected_revision: disabled["revision"].as_i64().unwrap(),
+                enabled: true,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated["enabled"], true);
+    assert!(
+        service
+            .execute(
+                Principal::Actor(actor),
+                scope(Some(disabled_id)),
+                "stale-disable",
+                Command::UpdateDevice {
+                    expected_revision: disabled["revision"].as_i64().unwrap(),
+                    enabled: false
+                }
+            )
+            .await
+            .is_err()
+    );
     let device = uid(&created);
     assert!(created["enabled"].as_bool().unwrap());
     assert_eq!(

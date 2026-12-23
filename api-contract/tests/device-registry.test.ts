@@ -75,3 +75,10 @@ test('device registration sends the selected enabled state', async () => {
   await deviceRegistryApi.createDevice({name:'手机',enabled:false},'register-once');
   expect(JSON.parse(fetcher.mock.calls[0][1]?.body as string).data.attributes).toEqual({name:'手机',enabled:false});
 });
+
+test('device state changes do not require a reason', async () => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response({data:{type:'execution-devices',id:'phone',attributes:{enabled:false}}}));
+  vi.stubGlobal('fetch',fetcher);
+  await deviceRegistryApi.updateDevice('phone',{expected_revision:2,enabled:false},'update-once');
+  expect(JSON.parse(fetcher.mock.calls[0][1]?.body as string).data.attributes).toEqual({expected_revision:2,enabled:false});
+});

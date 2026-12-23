@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { DeviceStateEditor } from './device-state'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { DeviceStateControl } from './device-state'
 import { api, type Device } from './api'
-import { selectOption } from '../../../test/select-option'
 
 vi.mock('./api', () => ({ api: { device: vi.fn(), updateDevice: vi.fn() } }))
 const device: Device = {
@@ -19,65 +18,47 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-async function requestDisable() {
-  await selectOption(screen.getByLabelText('设备状态'), '停用')
-  fireEvent.change(screen.getByRole('textbox', { name: '变更原因' }), { target: { value: '管理员暂停本机执行' } })
-  fireEvent.click(screen.getByRole('button', { name: /^保\s*存$/ }))
+async function confirmChange() {
+  fireEvent.click(screen.getByRole('switch', { name: '测试手机启用状态' }))
+  const dialog = await screen.findByRole('tooltip')
+  fireEvent.click(within(dialog).getByRole('button', { name: /^确\s*认$/ }))
 }
 
-it('reads the current device and saves an explicit state change with the matching revision', async () => {
+it('changes the device state from the list without a reason', async () => {
   const refresh = vi.fn().mockResolvedValue(undefined)
-  render(<DeviceStateEditor device={device} refresh={refresh} />)
-  await requestDisable()
-  expect(await screen.findByText('设备状态已保存')).toBeTruthy()
-  expect(api.updateDevice).toHaveBeenCalledExactlyOnceWith('phone', {
-    expected_revision: 1, enabled: false, reason: '管理员暂停本机执行',
-  }, expect.any(String))
-  expect(api.device).toHaveBeenCalledTimes(1)
+  render(<DeviceStateControl device={device} refresh={refresh} />)
+  await confirmChange()
+  await waitFor(() => expect(api.updateDevice).toHaveBeenCalledExactlyOnceWith('phone', {
+    expected_revision: 1, enabled: false,
+  }, expect.any(String)))
+  expect(refresh).toHaveBeenCalledTimes(1)
+  expect(screen.queryByLabelText('变更原因')).toBeNull()
+})
+
+it('refreshes without changing state when the device revision has advanced', async () => {
+  vi.mocked(api.device).mockResolvedValue({ ...device, revision: 2 })
+  const refresh = vi.fn().mockResolvedValue(undefined)
+  render(<DeviceStateControl device={device} refresh={refresh} />)
+  await confirmChange()
+  expect(await screen.findByText(/设备信息已更新/)).toBeTruthy()
+  expect(api.updateDevice).not.toHaveBeenCalled()
   expect(refresh).toHaveBeenCalledTimes(1)
 })
 
-it('keeps the draft when pairing advances the revision and requires confirmation before any PATCH', async () => {
-  const latest = { ...device, revision: 2, credential_generation: 2 }
-  vi.mocked(api.device).mockResolvedValue(latest)
-  vi.mocked(api.updateDevice).mockResolvedValue({ ...latest, enabled: false, revision: 3 })
+it('does not replay a conflicting update and refreshes the state', async () => {
+  vi.mocked(api.updateDevice).mockRejectedValue(Object.assign(new Error('冲突'), { code: 'revision_conflict' }))
   const refresh = vi.fn().mockResolvedValue(undefined)
-  const view = render(<DeviceStateEditor device={device} refresh={refresh} />)
-  await requestDisable()
-  expect(await screen.findByText(/设备信息已更新，已读取最新状态/)).toBeTruthy()
-  expect(api.updateDevice).not.toHaveBeenCalled()
-  view.rerender(<DeviceStateEditor device={latest} refresh={refresh} />)
-  expect((screen.getByRole('textbox', { name: '变更原因' }) as HTMLInputElement).value).toBe('管理员暂停本机执行')
-  fireEvent.click(screen.getByRole('button', { name: '确认保存' }))
-  expect(await screen.findByText('设备状态已保存')).toBeTruthy()
-  expect(api.updateDevice).toHaveBeenCalledExactlyOnceWith('phone', {
-    expected_revision: 2, enabled: false, reason: '管理员暂停本机执行',
-  }, expect.any(String))
-})
-
-it('handles a concurrent PATCH conflict without replaying or losing the entered reason', async () => {
-  vi.mocked(api.device).mockResolvedValueOnce(device).mockResolvedValue({ ...device, revision: 2 })
-  vi.mocked(api.updateDevice).mockRejectedValueOnce(Object.assign(new Error('手机执行约束未满足'), { code: 'revision_conflict' }))
-  render(<DeviceStateEditor device={device} refresh={vi.fn().mockResolvedValue(undefined)} />)
-  await requestDisable()
-  expect(await screen.findByText(/设备信息已更新，已读取最新状态/)).toBeTruthy()
+  render(<DeviceStateControl device={device} refresh={refresh} />)
+  await confirmChange()
+  expect(await screen.findByText(/设备信息已更新/)).toBeTruthy()
   expect(api.updateDevice).toHaveBeenCalledTimes(1)
-  expect(screen.queryByText('手机执行约束未满足')).toBeNull()
-  expect((screen.getByRole('textbox', { name: '变更原因' }) as HTMLInputElement).value).toBe('管理员暂停本机执行')
-  fireEvent.click(screen.getByRole('button', { name: '确认保存' }))
-  await screen.findByText('设备状态已保存')
-  expect(api.updateDevice).toHaveBeenCalledTimes(2)
-  expect(vi.mocked(api.updateDevice).mock.calls[1][1].expected_revision).toBe(2)
+  expect(refresh).toHaveBeenCalledTimes(1)
 })
 
-it('blocks writes while current state cannot be read and preserves input for an explicit refresh', async () => {
-  vi.mocked(api.device).mockRejectedValueOnce(new Error('网络中断')).mockResolvedValue({ ...device, revision: 3 })
-  render(<DeviceStateEditor device={device} refresh={vi.fn().mockResolvedValue(undefined)} />)
-  await requestDisable()
+it('does not update when the current device cannot be read', async () => {
+  vi.mocked(api.device).mockRejectedValue(new Error('网络中断'))
+  render(<DeviceStateControl device={device} refresh={vi.fn()} />)
+  await confirmChange()
   expect(await screen.findByText('网络中断')).toBeTruthy()
-  expect(api.updateDevice).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('button', { name: /^刷\s*新$/ }))
-  await waitFor(() => expect(screen.getByRole('button', { name: '确认保存' })).toBeTruthy())
-  expect((screen.getByRole('textbox', { name: '变更原因' }) as HTMLInputElement).value).toBe('管理员暂停本机执行')
   expect(api.updateDevice).not.toHaveBeenCalled()
 })

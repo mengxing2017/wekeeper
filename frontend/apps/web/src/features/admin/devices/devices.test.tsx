@@ -68,7 +68,9 @@ it('shows a grouped short code and explains that device ID entry is unnecessary'
   vi.mocked(api.enrollment).mockResolvedValue({ id: 'pairing', device_id: 'device', code: '00123456', expires_at: '2026-10-30T00:10:00Z' })
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ExecutionDevices /></QueryClientProvider>)
   const deviceRow = (await screen.findByText('测试手机')).closest('tr')!
+  expect(within(deviceRow).getByRole('switch', { name: '测试手机启用状态' }).getAttribute('aria-checked')).toBe('false')
   fireEvent.click(within(deviceRow).getByRole('button', { name: /^管\s*理$/ }))
+  expect(screen.queryByLabelText('变更原因')).toBeNull()
   fireEvent.click(await screen.findByRole('button', { name: '生成配对码' }))
   await screen.findByText('0012 3456')
   expect(screen.getByText(/无需输入设备 ID/)).toBeTruthy()
