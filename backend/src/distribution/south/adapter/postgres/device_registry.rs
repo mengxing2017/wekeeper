@@ -95,10 +95,11 @@ impl Repository {
             Command::Enrollment { expected_revision } => {
                 platform(tx, p).await?;
                 let d = id(s)?;
-                revision(
-                    &object(tx, "execution_devices", d).await?,
-                    expected_revision,
-                )?;
+                let device = object(tx, "execution_devices", d).await?;
+                revision(&device, expected_revision)?;
+                if device["enabled"] != true {
+                    return Err(Error::Policy("device_revoked"));
+                }
                 sqlx::query("UPDATE device_enrollments SET consumed_at=clock_timestamp() WHERE device_id=$1 AND consumed_at IS NULL").bind(d).execute(&mut **tx).await?;
                 pairing::issue(tx, d).await
             }
@@ -119,6 +120,10 @@ impl Repository {
                 .bind(d)
                 .execute(&mut **tx)
                 .await?;
+                sqlx::query("UPDATE device_enrollments SET consumed_at=clock_timestamp() WHERE device_id=$1 AND consumed_at IS NULL")
+                    .bind(d)
+                    .execute(&mut **tx)
+                    .await?;
                 sqlx::query("UPDATE execution_devices SET enabled=false,credential_generation=credential_generation+1,revision=revision+1 WHERE id=$1").bind(d).execute(&mut **tx).await?;
                 object(tx, "execution_devices", d).await
             }
@@ -200,6 +205,10 @@ impl Store for Repository {
             }
             return Ok(response);
         }
+        let revoke_reason = match &c {
+            Command::Revoke { reason, .. } => Some(reason.trim().to_owned()),
+            _ => None,
+        };
         let response = Self::apply(&mut tx, &p, &s, c).await?;
         let mut stored = response.clone();
         if let Some(obj) = stored.as_object_mut() {
@@ -209,7 +218,11 @@ impl Store for Repository {
             }
         }
         sqlx::query("INSERT INTO device_registry_operations(principal,operation,idempotency_key,request_hash,response) VALUES($1,$2,$3,$4,$5)").bind(&principal).bind(&operation).bind(key).bind(digest).bind(&stored).execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO device_registry_events(id,principal,operation,device_id,detail) VALUES($1,$2,$3,$4,$5)").bind(Uuid::now_v7()).bind(principal).bind(operation).bind(s.id.or_else(||response["device_id"].as_str().or(response["id"].as_str()).and_then(|v|v.parse::<Uuid>().ok()))).bind(stored).execute(&mut *tx).await?;
+        let mut event_detail = stored;
+        if let (Some(reason), Some(detail)) = (revoke_reason, event_detail.as_object_mut()) {
+            detail.insert("reason".into(), json!(reason));
+        }
+        sqlx::query("INSERT INTO device_registry_events(id,principal,operation,device_id,detail) VALUES($1,$2,$3,$4,$5)").bind(Uuid::now_v7()).bind(principal).bind(operation).bind(s.id.or_else(||response["device_id"].as_str().or(response["id"].as_str()).and_then(|v|v.parse::<Uuid>().ok()))).bind(event_detail).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(response)
     }
