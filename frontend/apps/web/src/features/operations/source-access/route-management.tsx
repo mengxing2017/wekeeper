@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react'
 import {useInfiniteQuery,useQuery} from '@tanstack/react-query'
 import {InfoCircleOutlined} from '@ant-design/icons'
-import {Alert,Button,Card,Drawer,Form,Input,Popover,Popconfirm,Select,Space,Switch,Table} from 'antd'
+import {Alert,Button,Card,Drawer,Form,Input,Popover,Popconfirm,Select,Space,Switch,Table,Tag} from 'antd'
 import {PaginationControls} from '../../../shared/pagination-controls'
 import {TableIdentifier,TableText} from '../../../shared/table-text'
 import {TableRowActions} from '../../../shared/table-row-actions'
@@ -55,8 +55,7 @@ export function RouteManagement(){
    {title:'单位 / 路由',render:(_,row)=><div className="table-record"><TableText value={row.business_unit_name??row.route_name} label="单位名称"/><TableIdentifier value={row.id}/></div>},
    {title:'调用方',width:190,render:(_,row)=>{const credential=credentials.data?.pages.flatMap(item=>item.items).find(item=>item.id===row.key_id);return <div className="table-record">{credential?.unit_name&&<TableText value={credential.unit_name} label="调用方"/>}<TableIdentifier value={row.key_id}/></div>}},
    {title:'备注',dataIndex:'remark',render:(value:unknown)=><TableText value={value} label="备注"/>},
-   {title:<Space size={4}>状态<Popover trigger="click" content="停用后不再接收新消息；已接收消息的重试和回执查询不受影响。凭据状态与后续发送授权仍独立校验。"><Button type="text" aria-label="路由状态说明" icon={<InfoCircleOutlined/>}/></Popover></Space>,width:130,render:(_,row)=><Popconfirm title={row.status==='active'?'确认停用此路由？':'确认启用此路由？'} description={row.status==='active'?'停用后不再接收新消息，已接收消息仍按原流程处理。':'启用后可接收新消息，凭据有效性仍需独立校验。'} okText="确认" cancelText="取消" onConfirm={()=>void changeStatus(row)}><Switch aria-label={`${row.business_unit_name??row.id}启用状态`} checked={row.status==='active'} checkedChildren="启用" unCheckedChildren="停用" disabled={!!row.retired_at||!!statusBusy} loading={statusBusy===row.id}/></Popconfirm>},
-   {title:'自动运行',width:100,render:(_,row)=>row.retired_at?'已退役':({draft:'配置草稿',running:'运行中',paused:'已暂停'}[row.execution_state??'draft'])},
+   {title:<Space size={4}>状态<Popover trigger="click" content="停用后不再接收新消息；已接收消息的重试和回执查询不受影响。凭据状态与后续发送授权仍独立校验。"><Button type="text" aria-label="路由状态说明" icon={<InfoCircleOutlined/>}/></Popover></Space>,width:130,render:(_,row)=>row.retired_at?<Tag>已退役</Tag>:<Popconfirm title={row.status==='active'?'确认停用此路由？':'确认启用此路由？'} description={row.status==='active'?'停用后不再接收新消息，已接收消息仍按原流程处理。':'启用后可接收新消息，凭据有效性仍需独立校验。'} okText="确认" cancelText="取消" onConfirm={()=>void changeStatus(row)}><Switch aria-label={`${row.business_unit_name??row.id}启用状态`} checked={row.status==='active'} checkedChildren="启用" unCheckedChildren="停用" disabled={!!row.retired_at||!!statusBusy} loading={statusBusy===row.id}/></Popconfirm>},
    {title:'操作',width:180,render:(_,row)=><TableRowActions rowLabel={row.business_unit_name??row.id} actions={[
     {key:'edit',label:'编辑',disabled:!!row.retired_at,onClick:()=>open(row)},
     {key:'receipts',label:'收件与回执',onClick:()=>setReceipts(row.id)},
