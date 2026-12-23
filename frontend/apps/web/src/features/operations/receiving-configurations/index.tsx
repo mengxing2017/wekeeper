@@ -3,7 +3,7 @@ import {BusinessSchemePage} from '../../admin/mobile-resources/business-scheme'
 import { TableText } from '../../../shared/table-text'
 import {useEffect,useRef,useState} from 'react'
 import {useMutation,useQueries,useQuery,useQueryClient} from '@tanstack/react-query'
-import {Alert,Button,Card,Drawer,Form,Input,Modal,Pagination,Popover,Select,Space,Switch,Table,Tag} from 'antd'
+import {Alert,Button,Card,Drawer,Form,Input,Modal,Popover,Select,Space,Switch,Table,Tag} from 'antd'
 import {InfoCircleOutlined} from '@ant-design/icons'
 import {PaginationControls} from '../../../shared/pagination-controls'
 import {receivingConfigurations,receivingUnits,type ReceivingChannel,type ReceivingConfiguration,type ReceivingConfigurationInput,type ReceivingTargetInput} from './api'
@@ -53,7 +53,7 @@ function MobileUnitDirectory({ units, loading, admin, open, picker = false }: {
      ? <Button type="link" onClick={() => void result.refetch()}>重试</Button>
      : <Button type="link" disabled={!result.isSuccess} onClick={() => open(unit, configuration)}>{configuration ? (picker ? '编辑现有配置' : '编辑配置') : (picker ? '为此单位新增' : '新增')}</Button> }] : []),
    ]}/>
-  <Pagination current={activePage} total={filtered.length} pageSize={unitPageSize} onChange={setPage} showSizeChanger={false} hideOnSinglePage />
+  {filtered.length > unitPageSize && <PaginationControls subject="业务单位" page={activePage} more={activePage * unitPageSize < filtered.length} change={setPage} />}
  </div>
 }
 

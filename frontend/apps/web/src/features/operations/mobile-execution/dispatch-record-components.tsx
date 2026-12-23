@@ -1,3 +1,4 @@
+import { PaginationActions } from '../../../shared/pagination-controls'
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Input, Space, Switch, Table } from 'antd'
@@ -161,6 +162,8 @@ export function RecordPager({
   first,
   count,
   page,
+  busy = false,
+  subject = '记录',
 }: {
   more: boolean
   next: () => void
@@ -168,20 +171,14 @@ export function RecordPager({
   first?: () => void
   count?: number
   page?: number
+  busy?: boolean
+  subject?: string
 }) {
   return (
-    <Space wrap className="dispatch-pager">
-      <span>
-        {page ? `第 ${page} 页（游标） · ` : ''}本页 {count ?? 0} 条，不代表全量记录数
-      </span>
-      <Button disabled={!previous} onClick={previous}>
-        上一页
-      </Button>
-      <Button disabled={!more} onClick={next}>
-        下一页
-      </Button>
-      {first && <Button onClick={first}>回到首页</Button>}
-    </Space>
+    <>
+      {first && <div className="pagination-recovery">分页历史不可用，<Button type="link" onClick={first}>重新查询</Button></div>}
+      <PaginationActions subject={subject} busy={busy} description={<>{page ? `第 ${page} 页（游标） · ` : ''}本页 {count ?? 0} 条，不代表全量记录数</>} canPrevious={!!previous} canNext={more} onPrevious={() => previous?.()} onNext={next} />
+    </>
   )
 }
 
@@ -266,8 +263,10 @@ export function RecordPage<T extends { id: string | number }>({
         />
       )}
       <RecordPager
+        subject={resource.startsWith('checks-') ? '候选检查' : resource.startsWith('operations-') ? '处理操作' : resource.startsWith('events-') ? '事件' : '执行包'}
         count={query.data?.items.length}
-        more={!!query.data?.has_more}
+        busy={query.isFetching}
+        more={!!query.data?.has_more && !!query.data?.next_cursor && !query.error}
         next={() => {
           if (query.data?.next_cursor) setCursors((old) => [...old, query.data!.next_cursor!])
         }}

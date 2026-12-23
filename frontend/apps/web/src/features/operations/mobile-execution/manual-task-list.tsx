@@ -1,3 +1,4 @@
+import { PaginationActions } from '../../../shared/pagination-controls'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Card, Input, Popover, Select, Space, Table, Tabs, Tag } from 'antd'
 import { InfoCircleOutlined } from '@ant-design/icons'
@@ -87,7 +88,8 @@ export function ManualTaskList() {
         {title:'创建时间',width:180,dataIndex:'created_at',render:value=>formatDate(value)},
         {title:'操作',width:90,render:(_,task)=><Button href={`/admin?view=mobile-task-detail&task=${encodeURIComponent(task.id)}${returnTo}`}>查看</Button>},
       ]}/>}
-      <Space><Button disabled={!history.length||active.isFetching} onClick={()=>paginate(false)}>上一页</Button><Button disabled={!active.data?.has_more||active.isFetching} onClick={()=>paginate(true)}>下一页</Button></Space>
+      {query.cursor && !history.length && <div>分页历史不可用，<Button type="link" onClick={()=>paginate(false)}>重新查询</Button></div>}
+      <PaginationActions subject={drafts?'草稿':'手动任务'} busy={active.isFetching} canPrevious={!!history.length} canNext={!active.error && !!active.data?.has_more && !!active.data?.next_cursor} onPrevious={()=>paginate(false)} onNext={()=>paginate(true)}/>
     </Space>
   </Card>
 }

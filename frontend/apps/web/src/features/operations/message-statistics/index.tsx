@@ -1,3 +1,5 @@
+import { PaginationControls } from '../../../shared/pagination-controls'
+import { ClientPaginatedTable } from '../../../shared/client-paginated-table'
 import { DrawerFooter } from '../../../shared/drawer-footer'
 import { useMemo, useState, type ReactNode } from 'react'
 import { queryOptions, useQueries, useQuery, useMutation } from '@tanstack/react-query'
@@ -194,18 +196,8 @@ function Details({
           },
         ]}
       />
-      <Space>
-        <Button disabled={page <= 1 || q.isFetching} onClick={() => setPage(page - 1)}>
-          上一页
-        </Button>
-        <span>第 {page} 页</span>
-        <Button
-          disabled={!q.data?.has_more || q.isFetching || !!q.error}
-          onClick={() => setPage(page + 1)}
-        >
-          下一页
-        </Button>
-      </Space>
+      <PaginationControls subject="统计明细" page={page} more={!q.error && !!q.data?.has_more} busy={q.isFetching} change={setPage}/>
+
     </Drawer>
   )
 }
@@ -480,7 +472,7 @@ export default function StatisticsOverview() {
             </Row>)}
             {section('failure-reasons', ({ failures }) => <>
             <FailureCharts failures={failures} onSelect={filter => open('failure-reasons', filter)} />
-            <Table
+            <ClientPaginatedTable subject="统计结果"
               rowKey={(r) => `${r.object}:${r.reason_code}`}
               dataSource={failures}
               pagination={{ pageSize: 20 }}

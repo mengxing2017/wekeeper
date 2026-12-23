@@ -1,5 +1,6 @@
+import { ClientPaginatedTable } from '../../../shared/client-paginated-table'
 import { useState, type ReactNode } from 'react'
-import { Button, Empty, Popover, Select, Space, Table } from 'antd'
+import { Button, Empty, Popover, Select, Space } from 'antd'
 import { InfoCircleOutlined } from '@ant-design/icons'
 import type { Counts, Breakdown, DetailFilter, StatisticsOverview, ReceivingBucket, TargetBucket } from './api'
 import { receiptReasonLabels } from './api'
@@ -66,7 +67,7 @@ export function Trend({
         onSelect={(id) => onSelect(id)}
       />
       <DataTable>
-        <Table<ReceivingBucket>
+        <ClientPaginatedTable<ReceivingBucket> subject="接收趋势"
           rowKey="start"
           size="small"
           dataSource={buckets}
@@ -114,7 +115,7 @@ export function OutcomeTrend({
         }}
       />
       <DataTable>
-        <Table<TargetBucket>
+        <ClientPaginatedTable<TargetBucket> subject="发送趋势"
           rowKey="start"
           size="small"
           dataSource={buckets}
@@ -322,7 +323,7 @@ export function GroupCharts({
         }}
       />
       <DataTable>
-        <Table<Breakdown>
+        <ClientPaginatedTable<Breakdown> subject="统计明细"
           rowKey="id"
           dataSource={data}
           pagination={{ pageSize: 20 }}

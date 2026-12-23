@@ -1,8 +1,9 @@
+import { ClientPaginatedTable } from '../../../shared/client-paginated-table'
 import { TableText } from '../../../shared/table-text'
 import { TableRowActions } from '../../../shared/table-row-actions'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Card, Input, Modal, Popover, Space, Switch, Table, Tag } from 'antd'
+import { Alert, Button, Card, Input, Modal, Popover, Space, Switch, Tag } from 'antd'
 import { InfoCircleOutlined } from '@ant-design/icons'
 import { identity, type Administrator, type User } from './api'
 
@@ -60,7 +61,7 @@ export function Administrators({ user }: { user: User }) {
       </Space>
       {notice && <Alert type="success" title={notice} closable onClose={() => setNotice('')} />}
       {query.error && <Alert type="error" title={query.error.message} />}
-      <Table<Administrator> rowKey="id" dataSource={query.data ?? []} loading={query.isFetching} tableLayout="fixed" scroll={{x:520}} locale={{ emptyText: '暂无匹配的管理员' }} columns={[
+      <ClientPaginatedTable<Administrator> subject="管理员" rowKey="id" dataSource={query.data ?? []} loading={query.isFetching} tableLayout="fixed" scroll={{x:520}} locale={{ emptyText: '暂无匹配的管理员' }} columns={[
         { title: '账号', dataIndex: 'username', render:value=><TableText value={value} limit={24}/> }, { title: '姓名', dataIndex: 'display_name', render:value=><TableText value={value} limit={24}/> },
         { title: '状态', width:80, render: (_, row) => <Tag>{row.active ? '启用' : '停用'}</Tag> },
         { title: '操作', width:144, render: (_, row) => <TableRowActions rowLabel={row.username} actions={[

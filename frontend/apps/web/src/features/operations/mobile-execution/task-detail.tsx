@@ -1,6 +1,7 @@
+import { ClientPaginatedTable } from '../../../shared/client-paginated-table'
 import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Card, Descriptions, Input, Modal, Select, Table, Tag } from 'antd'
+import { Alert, Button, Card, Descriptions, Input, Modal, Select, Tag } from 'antd'
 import { sharedSend, executionEvidenceLabels, mobileClientLabels, type SharedTask, type SharedAttempt } from './api'
 import { createIdempotencyKey } from '../../../shared/idempotency-key'
 import { taskError, attemptFailureReason, candidateGroupName } from './task-model'
@@ -77,7 +78,7 @@ export function MobileTaskDetail({admin,taskId,backHref}: {admin:boolean;taskId:
         </div>
         {!automatic&&params.get('diagnostic')==='open'&&<TaskDispatchDiagnostics key={detail.id} taskId={detail.id}/>}
         {automatic&&<p>此处展示当前任务的责任与尝试，不代表来源消息所有群均已完成。全部手机模式下各指定手机独立负责，请在来源消息中核对逐手机结果。配置变更只影响后续新消息。</p>}
-        <Card title="目标进度"><Table rowKey="id" tableLayout="fixed" scroll={{x:800}} dataSource={detail.items??[]} pagination={{pageSize:20,hideOnSinglePage:true}} columns={[
+        <Card title="目标进度"><ClientPaginatedTable key={detail.id} subject="目标进度" rowKey="id" tableLayout="fixed" scroll={{x:800}} dataSource={detail.items??[]} pagination={{pageSize:20,hideOnSinglePage:true}} columns={[
           {title:'目标群',width:180,render:(_,item)=>item.attempts.find(attempt=>attempt.current)?.plan.target_name || (item.attempts.length?candidateGroupName(item.attempts[0].plan):'目标群已移除')},
           {title:'目标调度',width:170,render:(_,item)=>dispatchLabel(item.dispatch.state,item.dispatch.reason)},
           {title:'轮次',width:120,render:(_,item)=>item.dispatch.max_rounds?(['completed','stopped','confirmation_expired','dispatch_failed'].includes(item.dispatch.state)||item.dispatch.completed_rounds===item.dispatch.max_rounds?`已完成 ${item.dispatch.completed_rounds}/${item.dispatch.max_rounds} 轮`:`第 ${item.dispatch.completed_rounds+1}/${item.dispatch.max_rounds} 轮`):'—'},
@@ -86,7 +87,7 @@ export function MobileTaskDetail({admin,taskId,backHref}: {admin:boolean;taskId:
           {title:'设备队列',render:(_,item)=>item.dispatch.state==='waiting_resources'&&<Button href={`/admin?view=mobile-device-queue&item_id=${encodeURIComponent(item.id)}`}>查看等待</Button>},
         ]} expandable={{expandedRowRender:item=><div className="page-stack">
           <details className="evidence-disclosure"><summary>授权候选与换机记录</summary><p>授权候选：{item.dispatch.candidates.map(candidate=>`${candidate.device_name}（${candidateGroupName(candidate)}）`).join('、')}</p>{item.dispatch.assignments.map(assignment=><p key={assignment.id}>{assignment.source==='automatic'?'自动换机':'人工改派'}：{assignment.from_device_name??'原手机'} → {assignment.to_device_name??'候选手机'}（{formatDate(assignment.created_at)}）</p>)}</details>
-          <Table rowKey="id" dataSource={item.attempts} pagination={{pageSize:10,hideOnSinglePage:true}} columns={[
+          <ClientPaginatedTable key={item.id} subject="执行尝试" rowKey="id" dataSource={item.attempts} pagination={{pageSize:10,hideOnSinglePage:true}} columns={[
             {title:'手机 / 目标群',render:(_,attempt)=><>{attempt.plan.device_name||attempt.plan.device_id}<div>{candidateGroupName(attempt.plan)}</div></>},
             {title:'本次尝试',render:(_,attempt)=><>{attemptDispatchLabel(attempt,item.dispatch.state,detail.stopped)??stateLabels[attempt.state]}{attempt.invalidation_reason&&<div>{attemptFailureReason(attempt.invalidation_reason)}</div>}{['failed_before_call','unknown'].includes(attempt.state)&&<div>{attemptFailureReason(attempt.result_reason)}</div>}</>},
             {title:'证据与操作',render:(_,attempt)=><div className="page-stack"><details className="evidence-disclosure"><summary>尝试证据与时序</summary>

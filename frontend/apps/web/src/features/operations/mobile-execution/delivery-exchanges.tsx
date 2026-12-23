@@ -142,9 +142,11 @@ function DeliveryExchanges() {
             />
           ))}
         <RecordPager
+          subject="执行包记录"
           count={query.data?.items.length}
           page={location.page}
-          more={!error && !!query.data?.has_more}
+          busy={query.isFetching}
+          more={!error && !!query.data?.has_more && !!query.data?.next_cursor}
           next={() => location.next(query.data?.next_cursor ?? null)}
           previous={location.hasPrevious ? location.previous : undefined}
           first={location.query.cursor && !location.hasPrevious ? location.previous : undefined}

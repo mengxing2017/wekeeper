@@ -1,6 +1,7 @@
+import { PaginationActions } from '../../../shared/pagination-controls'
 import {useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
-import {InfoCircleOutlined,LeftOutlined,RightOutlined} from '@ant-design/icons'
+import {InfoCircleOutlined} from '@ant-design/icons'
 import {Alert,Button,Card,Input,Popover,Select,Space,Table,Typography} from 'antd'
 import {formatDate} from '../../../shared/format-date'
 import {TableIdentifier,TableText} from '../../../shared/table-text'
@@ -33,6 +34,7 @@ export function SourceReceipts({route,backHref='/admin?view=source-receipts'}:{r
    {title:'接收时间',width:180,dataIndex:'received_at',render:value=>formatDate(value)},
    {title:'操作',width:160,render:(_,row)=><Button type="link" href={`/admin?view=source-automation-tasks&route=${encodeURIComponent(route)}&receipt=${encodeURIComponent(row.id)}`}>查看消息与发送结果</Button>},
   ]}/>
-  <div className="pagination-controls"><Typography.Text type="secondary">按接收时间倒序</Typography.Text><Space><Button icon={<LeftOutlined/>} aria-label="上一页收件" disabled={index===0||query.isFetching} onClick={()=>setIndex(index-1)}/><Button icon={<RightOutlined/>} aria-label="下一页收件" disabled={!query.data?.has_more||!query.data.next_cursor||query.isFetching||query.isError} onClick={next}/></Space></div>
+  <PaginationActions subject="收件" description="按接收时间倒序" busy={query.isFetching} canPrevious={index>0} canNext={!query.isError && !!query.data?.has_more && !!query.data.next_cursor} onPrevious={()=>setIndex(index-1)} onNext={next}/>
+
  </Card>
 }

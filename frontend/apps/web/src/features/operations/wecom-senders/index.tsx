@@ -33,8 +33,8 @@ export function OfficialSenders() {
       { title: '说明', dataIndex:'reason', render:value=><TableText value={value}/> },
       ...([{ title: '操作', width:128, render: (_: unknown, row: OfficialSender) => <Button type="link" disabled={busy} onClick={() => void qualify(row)}>{row.enabled ? '停用资格' : '启用资格'}</Button> }]),
     ]} />
+    <PaginationControls page={page} more={query.data?.page?.has_more} busy={query.isFetching} change={setPage} subject="官方发送账号" />
     <OfficialChannelControl/>
     <OfficialUsageManager/><BusinessRequests global/><DistributionPolicyPanel />
-    <PaginationControls page={page} more={query.data?.page?.has_more} change={setPage} subject="官方发送账号" />
   </Card>
 }

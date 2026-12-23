@@ -1,7 +1,7 @@
 import { DrawerFooter } from '../../../shared/drawer-footer'
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Checkbox, Drawer, Input, Pagination, Select, Space, Switch, Tag } from 'antd'
+import { Alert, Button, Checkbox, Drawer, Input, Select, Space, Switch, Tag } from 'antd'
 import { PaginationControls } from '../../../shared/pagination-controls'
 import { candidateMaintenanceHref } from '../../../shared/maintenance-return'
 import { shortResourceId } from '../../../shared/short-resource-id'
@@ -118,7 +118,7 @@ export function MobileReceivingDrawer({ draft, change, configuration, selected, 
             <Button size="small" disabled={index === draft.target_ids.length - 1} onClick={() => move(index, index + 1)}>下移</Button>
           </Space>
         })}
-        <Pagination current={activePage} pageSize={pageSize} total={draft.target_ids.length} onChange={setOrderPage} showSizeChanger={false} hideOnSinglePage />
+        {draft.target_ids.length > pageSize && <PaginationControls subject="接收群排序" page={activePage} more={activePage * pageSize < draft.target_ids.length} change={setOrderPage} />}
         <small>输入位次后按回车可跨页调整。</small>
         </div>
       </details>}
@@ -178,7 +178,7 @@ function CatalogPicker({ kind, resource, ids, selected, change, preserve, limitR
         </div>
       })}</div>}
       {rows.length === 0 && (onlySelected || !catalog.error) && <span>{!onlySelected && catalog.isPending ? '正在读取目录…' : '没有匹配的资源'}</span>}
-      {onlySelected ? <Pagination current={activePage} pageSize={pageSize} total={chosen.length} onChange={setPage} hideOnSinglePage showSizeChanger={false} /> : <PaginationControls page={page} more={catalog.data?.page?.has_more} busy={catalog.isFetching} change={setPage} subject={title} />}
+      {onlySelected ? chosen.length > pageSize ? <PaginationControls subject={title} page={activePage} more={activePage * pageSize < chosen.length} change={setPage} /> : null : <PaginationControls page={page} more={catalog.data?.page?.has_more} busy={catalog.isFetching} change={setPage} subject={title} />}
     </div>
   </section>
 }

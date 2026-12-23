@@ -370,6 +370,7 @@ export function Assets() {
         }
       />
       <Pager
+        subject="企业微信资源"
         page={filter.page ?? 1}
         more={list.data?.page?.has_more}
         busy={list.isFetching}
@@ -498,6 +499,7 @@ function AssetDetail({
             ]}
           />
           <Pager
+            subject="群成员"
             page={page}
             more={relations.data?.page?.has_more}
             busy={relations.isFetching}
@@ -593,7 +595,7 @@ export function GroupPicker({ onSaved, footerTarget, onActivity }: { onSaved: ()
           },
         ]}
       />
-      <Pager page={page} more={q.data?.page?.has_more} busy={q.isFetching} change={setPage} />
+      <Pager subject="候选群" page={page} more={q.data?.page?.has_more} busy={q.isFetching} change={setPage} />
       {selected && (
         <Space orientation="vertical">
           <p>

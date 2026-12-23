@@ -25,7 +25,7 @@ export function AuditEvents() {
         { title: '时间', width:180, dataIndex: 'created_at', render: value => formatDate(value) },
         { title: '详情', width:88, render: (_, record) => <Button type="link" onClick={() => setSelected(record)}>详情</Button> },
       ]} />
-      <PaginationControls page={page} more={records.data?.page?.has_more} busy={records.isFetching} change={setPage} />
+      <PaginationControls subject="操作审计" page={page} more={records.data?.page?.has_more} busy={records.isFetching} change={setPage} />
       </Space>
     </Card>
     <Drawer className="efficient-page" title="审计详情" open={!!selected} onClose={() => setSelected(undefined)} size="large" footer={<DrawerFooter><Button onClick={() => setSelected(undefined)}>关闭</Button></DrawerFooter>}>
