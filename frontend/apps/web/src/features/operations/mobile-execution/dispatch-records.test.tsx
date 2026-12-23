@@ -240,9 +240,9 @@ it('passes reasons to the server, follows cursors and resets the cursor on a dat
     ),
   )
   await waitFor(() =>
-    expect(screen.getByRole('button', { name: '下一页' })).toHaveProperty('disabled', false),
+    expect(screen.getByRole('button', { name: '下一页自动任务下发记录' })).toHaveProperty('disabled', false),
   )
-  fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+  fireEvent.click(screen.getByRole('button', { name: '下一页自动任务下发记录' }))
   await waitFor(() =>
     expect(dispatchRecords.list).toHaveBeenCalledWith(
       expect.objectContaining({ cursor: cursorId }),
@@ -267,7 +267,7 @@ it('restores cursor and drawer selection through browser history and returns foc
   })
   const { router } = show()
   await screen.findByText('冻结授权候选为空')
-  fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+  fireEvent.click(screen.getByRole('button', { name: '下一页自动任务下发记录' }))
   await waitFor(() => expect(router.state.location.search).toContain('cursor='))
   const trigger = await screen.findByRole('button', { name: '查看详情' })
   fireEvent.click(trigger)
@@ -433,6 +433,6 @@ it('reads every manual responsibility in task scope, not the automatic source li
 
 it('offers a home action for an isolated cursor URL rather than inventing random page numbers', async () => {
   const { router } = show(`/admin?view=mobile-dispatch-records&cursor=${cursorId}`)
-  fireEvent.click(await screen.findByRole('button', { name: '回到首页' }))
+  fireEvent.click(await screen.findByRole('button', { name: '重新查询' }))
   await waitFor(() => expect(router.state.location.search).not.toContain('cursor='))
 })
