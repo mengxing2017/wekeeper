@@ -1,3 +1,4 @@
+import { DrawerFooter } from '../../../shared/drawer-footer'
 import {MobileDispatchRecords} from '../../operations/mobile-execution/dispatch-records'
 import {MobileDeliveryExchanges} from '../../operations/mobile-execution/delivery-exchanges'
 import {MobileDeviceQueue} from '../../operations/mobile-execution/device-queue'
@@ -169,6 +170,10 @@ function Panel({
   const [editing, setEditing] = useState<Row>()
   const [selectedId, setSelectedId] = useState<string>()
   const [creating, setCreating] = useState(false)
+  const [groupFooter,setGroupFooter] = useState<HTMLDivElement|null>(null)
+  const [pickerActivity,setPickerActivity] = useState({dirty:false,busy:false})
+  const [editorActivity,setEditorActivity] = useState({dirty:false,busy:false})
+  const closeGroup = () => { if(pickerActivity.busy||editorActivity.busy)return; if((pickerActivity.dirty||editorActivity.dirty)&&!window.confirm('放弃未保存的客户群修改？'))return; setCreating(false);setEditing(undefined);setPickerActivity({dirty:false,busy:false});setEditorActivity({dirty:false,busy:false}) }
   const query = `?${new URLSearchParams({ 'page[number]': String(page), 'page[size]': '30', ...(search ? { search } : {}) })}`
   const q = useQuery({
     queryKey: ['business', resource, query],
@@ -188,12 +193,13 @@ function Panel({
               open
               size="large"
               title={editing ? '编辑客户群' : '关联客户群'}
-              onClose={() => {
-                setCreating(false)
-                setEditing(undefined)
-              }}
+              onClose={closeGroup}
+              closable={!pickerActivity.busy && !editorActivity.busy}
+              keyboard={!pickerActivity.busy && !editorActivity.busy}
+              mask={{closable:!pickerActivity.busy && !editorActivity.busy}}
+              footer={<DrawerFooter><Button disabled={pickerActivity.busy || editorActivity.busy} onClick={closeGroup}>取消</Button><div ref={setGroupFooter} style={{display:'contents'}} /></DrawerFooter>}
             >
-              {!editing && <GroupPicker onSaved={refresh} />}
+              {!editing && <GroupPicker onSaved={refresh} footerTarget={groupFooter} onActivity={setPickerActivity} />}
               {(editing || platformAdmin) && (
                 <Disclosure
                   title={<>{editing ? '编辑客户群' : '平台例外：手填已知群标识'}</>}
@@ -201,6 +207,8 @@ function Panel({
                 >
                   <Editor
                     key={editing?.id ?? 'new'}
+                    footerTarget={groupFooter}
+                    onActivity={setEditorActivity}
                     fields={[
                       { name: 'name', title: '群名称', value: label(editing?.name) },
                       {
@@ -337,6 +345,7 @@ function Panel({
             size="large"
             title={label(r.title ?? r.name ?? r.action) || '记录详情'}
             onClose={() => setSelectedId(undefined)}
+            footer={<DrawerFooter><Button onClick={() => setSelectedId(undefined)}>关闭</Button></DrawerFooter>}
           >
             <Descriptions
               title="基本信息"

@@ -1,3 +1,4 @@
+import { DrawerFooter } from './drawer-footer'
 import { useState } from 'react'
 import { Button, Drawer } from 'antd'
 
@@ -21,7 +22,7 @@ export function MessageContent({
           <Button onClick={() => setOpen(true)}>查看完整正文</Button>
         </div>
       )}
-      <Drawer title={`完整${label}`} open={open} onClose={() => setOpen(false)} size="large">
+      <Drawer title={`完整${label}`} open={open} onClose={() => setOpen(false)} size="large" footer={<DrawerFooter><Button onClick={() => setOpen(false)}>关闭</Button></DrawerFooter>}>
         <pre className="text-content">{text}</pre>
       </Drawer>
     </div>

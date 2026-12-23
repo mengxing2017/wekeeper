@@ -1,3 +1,4 @@
+import { DrawerFooter } from '../../../shared/drawer-footer'
 import {useEffect,useRef,useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import {InfoCircleOutlined} from '@ant-design/icons'
@@ -83,7 +84,7 @@ function CallerCredentials() {
  ]}/>}
  ]}/>
  <PaginationControls page={page} more={q.data?.has_more} busy={q.isFetching} change={setPage} subject="调用方凭据"/>
- <Drawer open={editing!==undefined} title={<Space size={4}>{editing?'详情 / 编辑':'新增'}<Popover trigger="click" content={<div style={{maxWidth:320}}>{description}</div>}><Button type="text" aria-label="凭据使用说明" icon={<InfoCircleOutlined/>}/></Popover></Space>} onClose={close} size="large" destroyOnHidden closable={!busy} keyboard={!busy} mask={{closable:!busy}} footer={<Space style={{display:'flex',justifyContent:'flex-end'}}><Button disabled={busy} onClick={close}>取消</Button><Button type="primary" loading={busy} onClick={()=>void save()}>保存</Button></Space>}>
+ <Drawer open={editing!==undefined} title={<Space size={4}>{editing?'详情 / 编辑':'新增'}<Popover trigger="click" content={<div style={{maxWidth:320}}>{description}</div>}><Button type="text" aria-label="凭据使用说明" icon={<InfoCircleOutlined/>}/></Popover></Space>} onClose={close} size="large" destroyOnHidden closable={!busy} keyboard={!busy} mask={{closable:!busy}} footer={<DrawerFooter><Button disabled={busy} onClick={close}>取消</Button><Button type="primary" loading={busy} onClick={()=>void save()}>保存</Button></DrawerFooter>}>
  {error&&<Alert type="error" title={error}/>}
  {editing&&<Descriptions title="下游连接配置" column={1} items={[
  {key:'id',label:'凭据 ID（key_id）',children:<Typography.Text copyable>{editing.id}</Typography.Text>},

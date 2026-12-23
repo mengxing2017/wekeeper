@@ -1,3 +1,4 @@
+import { DrawerFooter } from '../../../shared/drawer-footer'
 import {useState} from 'react'
 import {Alert,Button,Input,Popconfirm,Popover} from 'antd'
 import {InfoCircleOutlined} from '@ant-design/icons'
@@ -33,6 +34,6 @@ export function MaterialEditor({initial,onSaved,onClose}:{initial:ScopedMaterial
       </section>
       <section className="placement-section"><h3>广告片段预览</h3><div className="placement-preview"><p>{content.body||'请输入广告正文'}{content.link&&`\n${content.link}`}</p></div></section>
     </div>
-    <div className="placement-footer">{initial&&<Popconfirm title="归档素材？" description="不再用于后续新消息；关联配置和历史正文保留，不能通过重新启用投放恢复此素材。" onConfirm={()=>void archive()}><Button danger disabled={busy} style={{marginRight:'auto'}}>归档素材</Button></Popconfirm>}<Button disabled={busy} onClick={()=>{if(!dirty||window.confirm('放弃尚未保存的内容？'))onClose()}}>取消</Button><Button type="primary" loading={busy} onClick={()=>void save()}>{initial?'保存新版本':'保存素材'}</Button></div>
+    <div className="placement-footer"><DrawerFooter>{initial&&<Popconfirm title="归档素材？" description="不再用于后续新消息；关联配置和历史正文保留，不能通过重新启用投放恢复此素材。" onConfirm={()=>void archive()}><Button danger disabled={busy} >归档素材</Button></Popconfirm>}<Button disabled={busy} onClick={()=>{if(!dirty||window.confirm('放弃尚未保存的内容？'))onClose()}}>取消</Button><Button type="primary" loading={busy} onClick={()=>void save()}>{initial?'保存新版本':'保存素材'}</Button></DrawerFooter></div>
   </div>
 }

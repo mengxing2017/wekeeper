@@ -1,3 +1,4 @@
+import { DrawerFooter } from '../../../shared/drawer-footer'
 import {useEffect,useState} from 'react'
 import {useInfiniteQuery,useQuery} from '@tanstack/react-query'
 import {InfoCircleOutlined} from '@ant-design/icons'
@@ -70,7 +71,7 @@ export function RouteManagement(){
    ]}/>},
   ]}/>
   <PaginationControls page={page} more={routes.data?.has_more} busy={routes.isFetching} change={setPage} subject="消息分发路由"/>
-  <Drawer open={editor!==undefined} title={editor?'编辑路由':'新增路由'} onClose={close} size="large" destroyOnHidden footer={<Space style={{display:'flex',justifyContent:'flex-end'}}><Button disabled={busy} onClick={close}>取消</Button><Button type="primary" loading={busy} onClick={()=>void save()}>保存</Button></Space>}>
+  <Drawer open={editor!==undefined} title={editor?'编辑路由':'新增路由'} onClose={close} size="large" destroyOnHidden closable={!busy} keyboard={!busy} mask={{closable:!busy}} footer={<DrawerFooter><Button disabled={busy} onClick={close}>取消</Button><Button type="primary" loading={busy} onClick={()=>void save()}>保存</Button></DrawerFooter>}>
    {error&&<Alert type="error" title={error}/>}<Form form={form} layout="vertical" onValuesChange={()=>setDirty(true)}>
     {!editor&&<Form.Item name="key_id" label="调用方凭据" rules={[{required:true,message:'请选择调用方凭据'}]}><CredentialPicker/></Form.Item>}
     <Form.Item name="business_unit_name" label="单位名称" rules={[{validator:(_,value:string|undefined)=>{const name=value?.trim()??'';return name&&Array.from(name).length<=120?Promise.resolve():Promise.reject(new Error('请输入 1 至 120 个字符的单位名称'))}}]}><Input/></Form.Item>

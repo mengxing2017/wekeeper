@@ -1,3 +1,5 @@
+import { createPortal } from 'react-dom'
+import { DrawerFooter } from '../../../shared/drawer-footer'
 import { TableText, TableIdentifier } from '../../../shared/table-text'
 import { formatDate, formatUnixSeconds } from '../../../shared/format-date'
 import { PaginationControls as Pager } from '../../../shared/pagination-controls'
@@ -411,6 +413,7 @@ function AssetDetail({
       open
       onClose={close}
       title={kind === 'sync-runs' ? '同步任务详情' : '资产关系'}
+      footer={<DrawerFooter><Button onClick={close}>关闭</Button></DrawerFooter>}
       size="large"
     >
       {(detail.error || relations.error) && (
@@ -505,13 +508,14 @@ function AssetDetail({
     </Drawer>
   )
 }
-export function GroupPicker({  onSaved }: { onSaved: () => Promise<void> }) {
+export function GroupPicker({ onSaved, footerTarget, onActivity }: { onSaved: () => Promise<void>; footerTarget?: HTMLElement | null; onActivity?: (state: {dirty:boolean;busy:boolean}) => void }) {
   const [page, setPage] = useState(1),
     [search, setSearch] = useState(''),
     [selected, setSelected] = useState<GroupCandidate>(),
     [name, setName] = useState(''),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false)
+  useEffect(()=>{onActivity?.({dirty:!!selected,busy})},[selected,busy,onActivity])
   const q = useQuery({
     queryKey: ['wecom-group-candidates', page, search],
     queryFn: () => assets.candidates({ page, search }),
@@ -601,9 +605,7 @@ export function GroupPicker({  onSaved }: { onSaved: () => Promise<void> }) {
             onChange={(e) => setName(e.target.value)}
             maxLength={200}
           />
-          <Button type="primary" loading={busy} onClick={() => void save()}>
-            关联目标
-          </Button>
+          {footerTarget ? createPortal(<Button type="primary" loading={busy} onClick={() => void save()}>关联目标</Button>, footerTarget) : <Button type="primary" loading={busy} onClick={() => void save()}>关联目标</Button>}
         </Space>
       )}
     </Card>

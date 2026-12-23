@@ -1,3 +1,4 @@
+import { DrawerFooter } from '../../../shared/drawer-footer'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Drawer, Form, Input, Modal, Space, Tabs, Tag, Typography } from 'antd'
@@ -86,7 +87,7 @@ export function DeviceDrawer({ device, close, refresh }: { device: Device; close
     catch (e) { if (alive.current) setError((e as Error).message) }
     finally { if (alive.current) setBusy(false) }
   }
-  return <Drawer open size="large" title="设备管理" onClose={close} footer={<Button onClick={close}>关闭</Button>}>
+  return <Drawer open size="large" title="设备管理" onClose={close} footer={<DrawerFooter><Button onClick={close}>关闭</Button></DrawerFooter>}>
     <Typography.Title level={5}>{latest.name}</Typography.Title><div>设备 ID：<TableIdentifier value={latest.id}/></div>
     {notice && <Alert type="success" title={notice} action={notice.includes('刷新失败') ? <Button onClick={() => void refreshAfter('状态已刷新')}>重试刷新</Button> : undefined}/>}
     {!revokeOpen && error && <Alert type="error" title={error}/>}

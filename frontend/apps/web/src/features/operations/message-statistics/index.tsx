@@ -1,3 +1,4 @@
+import { DrawerFooter } from '../../../shared/drawer-footer'
 import { useMemo, useState, type ReactNode } from 'react'
 import { queryOptions, useQueries, useQuery, useMutation } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
@@ -135,7 +136,7 @@ function Details({
     retry: false,
   })
   return (
-    <Drawer title="统计明细" open size="large" onClose={onClose}>
+    <Drawer title="统计明细" open size="large" onClose={onClose} footer={<DrawerFooter><Button onClick={onClose}>关闭</Button></DrawerFooter>}>
       <Typography.Paragraph>
         与图表使用同一查询版本。原记录展示最新业务状态，可能较统计时间更新。
       </Typography.Paragraph>

@@ -1,3 +1,4 @@
+import { DrawerFooter } from '../../../shared/drawer-footer'
 import {useState} from 'react'
 import {useInfiniteQuery,useQuery} from '@tanstack/react-query'
 import {Alert,Button,Input,Popover,Select} from 'antd'
@@ -39,6 +40,6 @@ export function PlacementEditor({initialMaterial,onSaved,onClose}:{initialMateri
       <section className="placement-section"><h3>投放范围 <Popover trigger="click" content="优先匹配单位，其次平台，最后全局；全局用于后备匹配。"><Button type="text" size="small" aria-label="范围说明" icon={<InfoCircleOutlined/>}/></Popover></h3><PlacementScopeFields value={scope} onChange={value=>{setScope(value);change()}}/></section>
       <section className="placement-section"><h3>有效期 <Popover trigger="click" content={`时间按 ${Intl.DateTimeFormat().resolvedOptions().timeZone} 本地时区输入；不填到期时间表示长期有效，到期时间必须晚于生效时间。`}><Button type="text" size="small" aria-label="有效期说明" icon={<InfoCircleOutlined/>}/></Popover></h3><div className="placement-dates"><div className="placement-field"><label htmlFor="ad-from">生效时间 <span aria-hidden="true">*</span></label><Input id="ad-from" aria-label="生效时间" type="datetime-local" value={from} onChange={event=>{setFrom(event.target.value);change()}}/></div><div className="placement-field"><label htmlFor="ad-until">到期时间（可选）</label><Input id="ad-until" type="datetime-local" value={until} onChange={event=>{setUntil(event.target.value);change()}}/></div></div></section>
       <div className="placement-summary"><strong>创建后启用</strong> · 仅参与后续新消息的广告选择，不会立即发送或修改已冻结正文。</div>
-    </div><div className="placement-footer"><Button disabled={busy} onClick={()=>{if(!dirty||window.confirm('放弃尚未创建的投放配置？'))onClose()}}>取消</Button><Button type="primary" aria-label="创建" loading={busy} disabled={!selected.data||selected.data.archived} onClick={()=>void save()}>创建</Button></div>
+    </div><div className="placement-footer"><DrawerFooter><Button disabled={busy} onClick={()=>{if(!dirty||window.confirm('放弃尚未创建的投放配置？'))onClose()}}>取消</Button><Button type="primary" aria-label="创建" loading={busy} disabled={!selected.data||selected.data.archived} onClick={()=>void save()}>创建</Button></DrawerFooter></div>
   </div>
 }

@@ -1,3 +1,4 @@
+import { DrawerFooter } from '../../../shared/drawer-footer'
 import { useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -76,7 +77,7 @@ export function MobileTargets({ admin }: { admin: boolean }) {
       ]} /> }] : []),
     ]} />}
     <PaginationControls page={page} more={targets.data?.page?.has_more} busy={targets.isFetching} change={value => change({ page: String(value) })} subject="手机目标群" />
-    <Drawer title={<span id="mobile-target-detail-title">手机目标群详情</span>} aria-labelledby="mobile-target-detail-title" open={Boolean(detailId)} onClose={() => change({ target_id: undefined })} loading={detail.isPending}>
+    <Drawer title={<span id="mobile-target-detail-title">手机目标群详情</span>} aria-labelledby="mobile-target-detail-title" open={Boolean(detailId)} onClose={() => change({ target_id: undefined })} footer={<DrawerFooter><Button onClick={() => change({ target_id: undefined })}>关闭</Button></DrawerFooter>} loading={detail.isPending}>
       {detail.error && <Alert type="error" title={detail.error.message} action={<Button onClick={() => void detail.refetch()}>重试</Button>} />}
       {detail.data && <Space orientation="vertical" style={{ width: '100%' }}>
         <Descriptions column={1} items={[

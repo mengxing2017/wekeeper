@@ -1,3 +1,4 @@
+import { DrawerFooter } from '../../../shared/drawer-footer'
 import {BusinessRequests} from '../wecom-senders/business-requests'
 import { createIdempotencyKey } from '../../../shared/idempotency-key'
 import { useRef, useState } from 'react'
@@ -101,12 +102,6 @@ export default function BroadcastTasks({
       {capability.data?.execution&&<Alert type="info" title="官方客户群通道：成员在企业微信客户端确认属于外部流程；来源自动任务无需平台逐条确认。创建任务不等于逐群发送成功。"/>}
       {capability.error && <Alert type="error" title={capability.error.message} />}
           {editing && (
-            <Drawer
-              open
-              size="large"
-              title={editing.id ? '编辑群发草稿' : '新建群发任务'}
-              onClose={() => setEditing(null)}
-            >
               <DraftEditor
                 admin={admin}
                 initial={editing.input}
@@ -118,10 +113,9 @@ export default function BroadcastTasks({
                 }}
                 cancel={() => setEditing(null)}
               />
-            </Drawer>
           )}
           {selected && (
-            <Drawer open size="large" title="群发任务详情" onClose={() => setSelected('')}>
+            <Drawer open size="large" title="群发任务详情" onClose={() => setSelected('')} footer={<DrawerFooter><Button onClick={() => setSelected('')}>关闭</Button></DrawerFooter>}>
               <Detail
                 key={selected}
                 id={selected}
@@ -304,7 +298,18 @@ function DraftEditor({
       setBusy(false)
     }
   }
+  const dirty = text !== (initial?.content_source === 'text' ? initial.text_content : '') || reason !== (initial?.reason ?? '') || JSON.stringify(groups) !== JSON.stringify(initial?.group_ids ?? [])
+  const close = () => { if (busy || lock.current) return; if (!result && dirty && !window.confirm('放弃未保存的群发草稿修改？')) return; cancel() }
+  const confirm = () => { if (!result?.preview || lock.current) return; lock.current=true;setBusy(true);setError('');void broadcast.action(result.task_id,'confirm',confirmKey.current,{revision:result.preview.revision,preview_digest:result.preview.digest}).then(saved).catch(e=>setError(e instanceof Error?e.message:'确认失败')).finally(()=>{lock.current=false;setBusy(false)}) }
   return (
+    <Drawer open size="large" title={id ? '编辑群发草稿' : '新建群发任务'} onClose={close} closable={!busy} keyboard={!busy} mask={{closable:!busy}} footer={<DrawerFooter>
+      <Button disabled={busy} onClick={close}>取消</Button>
+      {!result ? <Button type="primary" loading={busy} disabled={!textValid} onClick={() => void save()}>预览</Button> : <>
+        {result.preview && <Button disabled={busy} onClick={()=>{setResult(undefined);saveIntent.current=null}}>返回修改</Button>}
+        <Button disabled={busy} onClick={()=>void broadcast.task(result.task_id).then(saved)}>查看草稿</Button>
+        {result.preview && <Button type="primary" loading={busy} disabled={!admin||previewTargets.length!==result.preview.target_count} onClick={confirm}>确认创建</Button>}
+      </>}
+    </DrawerFooter>}>
     <Card title={id ? '修改任务草稿' : '创建任务草稿'}>
       {dialogs.contextHolder}
       <p>预览会自动保留草稿，不创建企业微信任务。正文上限 4000 UTF-8 字节。</p>
@@ -358,28 +363,13 @@ function DraftEditor({
         </Field>
       )}
 
-      <Space>
-        <Button
-          type="primary"
-          loading={busy}
-          disabled={!textValid}
-          onClick={() => void save()}
-        >
-          预览
-        </Button>
-        <Button disabled={busy} onClick={cancel}>
-          关闭
-        </Button>
-      </Space>
       </>}
       {result&&<>
        {result.preview?<><h3>完整发送预览</h3><pre>{result.preview.content}</pre><p>全部 {result.preview.target_count} 个群；确认仅创建官方任务，执行成员仍需在企业微信确认。</p><ul>{previewTargets.map(v=><li key={v.id}>{v.group_name} · 执行成员：{v.sender}</li>)}</ul>
-       <Button disabled={busy} onClick={()=>{setResult(undefined);saveIntent.current=null}}>返回修改</Button>
-       <Button type="primary" disabled={busy||!admin||previewTargets.length!==result.preview.target_count} onClick={()=>{if(lock.current)return;lock.current=true;setBusy(true);setError('');void broadcast.action(result.task_id,'confirm',confirmKey.current,{revision:result.preview!.revision,preview_digest:result.preview!.digest}).then(saved).catch(e=>setError(e instanceof Error?e.message:'确认失败')).finally(()=>{lock.current=false;setBusy(false)})}}>确认创建</Button>
        {!admin&&<p>请管理员从同一草稿核对确认；当前已保存正文。</p>}</>:<Alert type="info" title={result.reason??'草稿已保存'}/>}
-       <Button disabled={busy} onClick={()=>void broadcast.task(result.task_id).then(saved)}>查看草稿</Button>
       </>}
     </Card>
+    </Drawer>
   )
 }
 function taskContent(t: BroadcastTask) {

@@ -1,3 +1,4 @@
+import { DrawerFooter } from '../../../shared/drawer-footer'
 import {BusinessSchemePage} from '../../admin/mobile-resources/business-scheme'
 import { TableText } from '../../../shared/table-text'
 import {useEffect,useRef,useState} from 'react'
@@ -137,13 +138,13 @@ export function ReceivingConfigurations({channel,scope,admin,platformAdmin}:{cha
  ]}/>}
  {channel==='wecom'&&<PaginationControls page={page} more={query.data?.page?.has_more} busy={query.isFetching} change={setPage} subject="接收配置"/>}
  </Space>
- {mobile&&pickingUnit&&<Drawer title="新增手机接收配置" size="large" open onClose={()=>setPickingUnit(false)}>
+ {mobile&&pickingUnit&&<Drawer title="新增手机接收配置" size="large" open onClose={()=>setPickingUnit(false)} footer={<DrawerFooter><Button onClick={()=>setPickingUnit(false)}>取消</Button></DrawerFooter>}>
   <div className="page-stack"><strong>1. 选择单位</strong>
    {units.error&&<Alert type="error" title="业务单位读取失败" action={<Button onClick={()=>void units.refetch()}>重试</Button>}/>}
    <MobileUnitDirectory units={directoryUnits} loading={!scope&&units.isFetching} admin open={openForUnit} picker />
   </div>
  </Drawer>}
- {mobile&&editor&&!pickingUnit&&<MobileReceivingDrawer key={editor} unitName={unitName} draft={draft} change={setDraft} configuration={configuration??query.data?.items.find(row=>row.id===editor)} selected={resources.isSuccess&&!resources.isError?resources.data:undefined} quickCreate={addGroup} preserve={()=>preserve({unit,editor,input:draft,targetName,directory,operation:targetOperation.current})} close={()=>{if(!save.isPending&&!target.isPending&&!pendingDuplicate)setEditor(undefined)}} backToUnits={()=>setPickingUnit(true)} save={()=>save.mutate(draft)} error={save.error?.message} busy={save.isPending} lockClient={target.isPending||!!pendingDuplicate}/>}
+ {mobile&&editor&&!pickingUnit&&<MobileReceivingDrawer key={editor} unitName={unitName} hasPendingInput={!!targetName.trim() || !!directory} draft={draft} change={setDraft} configuration={configuration??query.data?.items.find(row=>row.id===editor)} selected={resources.isSuccess&&!resources.isError?resources.data:undefined} quickCreate={addGroup} preserve={()=>preserve({unit,editor,input:draft,targetName,directory,operation:targetOperation.current})} close={()=>{if(!save.isPending&&!target.isPending&&!pendingDuplicate)setEditor(undefined)}} backToUnits={()=>setPickingUnit(true)} save={()=>save.mutate(draft)} error={save.error?.message} busy={save.isPending} lockClient={target.isPending||!!pendingDuplicate}/>}
  {channel==='wecom'&&<Modal className="efficient-page" width={840} title="接收配置" open={!!editor} onCancel={()=>setEditor(undefined)} onOk={()=>void form.validateFields().then(v=>save.mutate(v)).catch(()=>undefined)} okText="保存" cancelText="取消" confirmLoading={save.isPending}>
  {save.error&&<Alert type="error" title={save.error.message}/>}<Form form={form} layout="vertical" className="form-grid">
  <Form.Item name="name" label="名称" rules={[{required:true,whitespace:true,max:120}]}><Input/></Form.Item>

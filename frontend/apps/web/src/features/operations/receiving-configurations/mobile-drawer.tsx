@@ -1,4 +1,5 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { DrawerFooter } from '../../../shared/drawer-footer'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Checkbox, Drawer, Input, Pagination, Select, Space, Switch, Tag } from 'antd'
 import { PaginationControls } from '../../../shared/pagination-controls'
@@ -21,11 +22,13 @@ export function mobileDraft(row?: ReceivingConfiguration): ReceivingConfiguratio
     target_ids: row?.target_ids ?? [], target_selection_mode: row?.target_selection_mode ?? 'all', device_ids: [], device_dispatch_mode: null, sender_ids: [] }
 }
 
-export function MobileReceivingDrawer({ draft, change, configuration, selected, quickCreate, preserve, close, backToUnits, save, error, busy, unitName, lockClient }: {
+export function MobileReceivingDrawer({ draft, change, configuration, selected, quickCreate, preserve, close, backToUnits, save, error, busy, unitName, lockClient, hasPendingInput }: {
   draft: ReceivingConfigurationInput; change: (draft: ReceivingConfigurationInput) => void; configuration?: ReceivingConfiguration;
   selected?: ReceivingResources; quickCreate: (kind: Kind) => ReactNode; preserve: () => void; close: () => void;
-  backToUnits: () => void; save: () => void; error?: string; busy: boolean; unitName: string; lockClient: boolean;
+  backToUnits: () => void; save: () => void; error?: string; busy: boolean; unitName: string; lockClient: boolean; hasPendingInput?: boolean;
 }) {
+  const initialDraft = useRef(JSON.stringify(draft))
+  const safeClose = () => { if (busy || lockClient) return; if ((hasPendingInput || JSON.stringify(draft) !== initialDraft.current) && !window.confirm('放弃未保存的接收配置？')) return; close() }
   const rules = draft.client_rules ?? []
   const [orderPage, setOrderPage] = useState(1)
   const [openedKind, setOpenedKind] = useState<Kind>()
@@ -50,12 +53,13 @@ export function MobileReceivingDrawer({ draft, change, configuration, selected, 
   }
   const valid = draft.name.trim().length > 0 && rules.length > 0 && (!draft.enabled || rules.every(rule => rule.target_ids.length && rule.device_ids.length))
   const activePage = Math.min(orderPage, Math.max(1, Math.ceil(draft.target_ids.length / pageSize)))
-  return <Drawer className="efficient-page mobile-receiving-drawer" title={<>{draft.expected_revision ? '编辑手机接收配置' : '新增手机接收配置'}<div className="mobile-receiving-caption">{unitName}</div></>} size="min(736px, 100vw)" open onClose={close} closable={!busy && !lockClient} mask={{ closable: false }}
-    footer={<div className="mobile-receiving-footer"><small>{rules.length} 个客户端 · {draft.target_ids.length} 个接收群</small><Space>
+  return <Drawer className="efficient-page mobile-receiving-drawer" title={<>{draft.expected_revision ? '编辑手机接收配置' : '新增手机接收配置'}<div className="mobile-receiving-caption">{unitName}</div></>} size="min(736px, 100vw)" open onClose={safeClose} closable={!busy && !lockClient} mask={{ closable: false }}
+    footer={<div className="mobile-receiving-footer"><small>{rules.length} 个客户端 · {draft.target_ids.length} 个接收群</small><DrawerFooter>
+      <Button disabled={busy || lockClient} onClick={safeClose}>取消</Button>
       <Button disabled={busy || lockClient} onClick={review ? () => setReview(false) : backToUnits}>上一步</Button>
       {review ? <Button type="primary" loading={busy} disabled={!valid || lockClient} onClick={save}>保存</Button>
         : <Button type="primary" disabled={lockClient} onClick={() => setReview(true)}>下一步</Button>}
-    </Space></div>}>
+    </DrawerFooter></div>}>
     <div className="page-stack">
       <Space wrap aria-label="配置步骤"><Tag>1. 选择单位</Tag><Tag color={!review ? 'blue' : 'default'}>2. 设置分发范围</Tag><Tag color={review ? 'blue' : 'default'}>3. 核对并保存</Tag></Space>
       {error && <Alert type="error" title={error} />}

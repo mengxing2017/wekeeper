@@ -1,3 +1,4 @@
+import { DrawerFooter } from '../../../shared/drawer-footer'
 import { TableIdentifier, TableText } from '../../../shared/table-text'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -27,7 +28,7 @@ export function AuditEvents() {
       <PaginationControls page={page} more={records.data?.page?.has_more} busy={records.isFetching} change={setPage} />
       </Space>
     </Card>
-    <Drawer className="efficient-page" title="审计详情" open={!!selected} onClose={() => setSelected(undefined)} size="large">
+    <Drawer className="efficient-page" title="审计详情" open={!!selected} onClose={() => setSelected(undefined)} size="large" footer={<DrawerFooter><Button onClick={() => setSelected(undefined)}>关闭</Button></DrawerFooter>}>
       {selected && <div className="page-stack"><Descriptions column={1} size="small" items={[
         {key:'action',label:'操作',children:selected.action},{key:'actor',label:'执行账号标识',children:selected.actor_id?<TableIdentifier value={selected.actor_id}/>:'系统'},
         {key:'object',label:'对象',children:<TableIdentifier value={selected.object_id}/>},{key:'request',label:'请求标识',children:<TableIdentifier value={selected.request_id}/>},{key:'time',label:'时间',children:formatDate(selected.created_at)},

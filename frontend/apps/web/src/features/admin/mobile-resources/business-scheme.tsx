@@ -1,3 +1,4 @@
+import { DrawerFooter } from '../../../shared/drawer-footer'
 import {useRef,useState} from 'react'
 import {useMutation,useQuery,useQueryClient} from '@tanstack/react-query'
 import {Alert,Button,Card,Checkbox,Descriptions,Drawer,Input,InputNumber,Select,Space,Switch,Table,Tag} from 'antd'
@@ -10,12 +11,14 @@ const defaultWindows=[{weekdays:[1,2,3,4,5,6,7],start_minute:0,end_minute:1440}]
 export function BusinessSchemeEditor({scheme,unit}:{scheme?:BusinessScheme|null;unit?:string}){
  const cache=useQueryClient();const keys=useRef(new Map<string,string>())
  const [open,setOpen]=useState(false)
+ const initialForm=useRef('')
  const [form,writeForm]=useState<BusinessSchemeInput>({expected_revision:0,enabled:true,confirmed:false,timezone:'Asia/Shanghai',allowed_windows:structuredClone(defaultWindows),limits:defaults,reason:''})
  function setForm(value:BusinessSchemeInput){writeForm({...value,confirmed:false})}
  const save=useMutation({mutationFn:()=>{const body=JSON.stringify(form);let key=keys.current.get(body);if(!key){key=createIdempotencyKey();keys.current.set(body,key)}return sharedSend.saveBusinessScheme(form,key,unit)},onSuccess:()=>{setOpen(false);void cache.invalidateQueries({queryKey:['mobile-execution']})}})
- function begin(){setForm({expected_revision:scheme?.scope_revision??0,enabled:scheme?scheme.mode==='enabled':true,confirmed:false,timezone:scheme?.timezone??'Asia/Shanghai',allowed_windows:structuredClone(scheme?.allowed_windows??defaultWindows),limits:structuredClone(scheme?.limits??defaults),reason:''});save.reset();setOpen(true)}
+ function begin(){const initial:BusinessSchemeInput={expected_revision:scheme?.scope_revision??0,enabled:scheme?scheme.mode==='enabled':true,confirmed:false,timezone:scheme?.timezone??'Asia/Shanghai',allowed_windows:structuredClone(scheme?.allowed_windows??defaultWindows),limits:structuredClone(scheme?.limits??defaults),reason:''};setForm(initial);initialForm.current=JSON.stringify({...initial,confirmed:false});save.reset();setOpen(true)}
+ function close(){if(save.isPending)return;if(JSON.stringify(form)!==initialForm.current&&!window.confirm('放弃未保存的业务方案？'))return;setOpen(false)}
  const invalid=form.allowed_windows.length===0||form.allowed_windows.some(w=>!w.weekdays.length||w.start_minute===w.end_minute)
- return <><Button onClick={begin}>配置业务方案</Button><Drawer className="efficient-page" title={unit?"单位手机群消息业务方案":"默认手机群消息业务方案"} open={open} size="min(920px, 100vw)" onClose={()=>setOpen(false)} footer={<Button type="primary" loading={save.isPending} disabled={!form.confirmed||!form.reason.trim()||invalid} onClick={()=>save.mutate()}>确认保存</Button>}>
+ return <><Button onClick={begin}>配置业务方案</Button><Drawer className="efficient-page" title={unit?"单位手机群消息业务方案":"默认手机群消息业务方案"} open={open} size="min(920px, 100vw)" onClose={close} closable={!save.isPending} keyboard={!save.isPending} mask={{closable:!save.isPending}} footer={<DrawerFooter><Button disabled={save.isPending} onClick={close}>取消</Button><Button type="primary" loading={save.isPending} disabled={!form.confirmed||!form.reason.trim()||invalid} onClick={()=>save.mutate()}>确认保存</Button></DrawerFooter>}>
  <Space orientation="vertical" style={{width:'100%'}}>
  <Alert type="info" title="变更影响" description="单位专属方案完整覆盖默认设置；默认方案分别作用于各继承单位。关闭后任务仍可确认排队，停止后续签发。变更不会重置已用额度，已交付的执行包保留原约束。"/>
  <label>允许实际执行 <Switch aria-label="允许实际执行" checked={form.enabled} onChange={enabled=>setForm({...form,enabled})}/></label>

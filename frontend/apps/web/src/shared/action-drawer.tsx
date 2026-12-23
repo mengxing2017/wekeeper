@@ -1,3 +1,4 @@
+import { DrawerFooter } from './drawer-footer'
 import { useState, type ReactNode } from 'react'
 import { Button, Drawer } from 'antd'
 import { PlusOutlined } from '@ant-design/icons'
@@ -25,7 +26,7 @@ export function ActionDrawer({
         {buttonLabel}
       </Button>
       {open && (
-        <Drawer open size="large" title={title} onClose={() => setOpen(false)}>
+        <Drawer open size="large" title={title} onClose={() => setOpen(false)} footer={<DrawerFooter><Button onClick={() => setOpen(false)}>关闭</Button></DrawerFooter>}>
           {children}
         </Drawer>
       )}

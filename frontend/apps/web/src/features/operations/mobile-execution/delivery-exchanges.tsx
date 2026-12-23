@@ -1,3 +1,4 @@
+import { DrawerFooter } from '../../../shared/drawer-footer'
 import { useRef } from 'react'
 import { Alert, Button, Card, Drawer, Grid, Popover, Space, Table } from 'antd'
 import { InfoCircleOutlined } from '@ant-design/icons'
@@ -157,6 +158,7 @@ function DeliveryExchanges() {
         open={!!location.selected}
         onClose={() => location.select()}
         destroyOnHidden
+        footer={<DrawerFooter><Button onClick={() => location.select()}>关闭</Button></DrawerFooter>}
         afterOpenChange={(visible) => {
           if (!visible) trigger.current?.focus()
         }}

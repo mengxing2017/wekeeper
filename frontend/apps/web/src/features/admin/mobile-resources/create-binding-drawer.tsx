@@ -1,3 +1,4 @@
+import { DrawerFooter } from '../../../shared/drawer-footer'
 import { useEffect, useRef, useState, type UIEvent } from 'react'
 import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
 import { Alert, Button, Checkbox, Drawer, Input, Modal, Select, Space, Typography, theme, type RefSelectProps } from 'antd'
@@ -119,10 +120,10 @@ export function CreateBindingDrawer({ open, initialTargetId, onClose, onClosed, 
       focusable={{ focusTriggerAfterClose: false }}
       onClose={close}
       afterOpenChange={visible => { if (visible) targetInput.current?.focus(); else onClosed() }}
-      footer={<Space style={{ display: 'flex', justifyContent: 'flex-end' }}>
+      footer={<DrawerFooter>
         <Button disabled={create.isPending} onClick={close}>取消</Button>
         <Button type="primary" loading={create.isPending} disabled={!target || !devices.length || devices.length > MAX_DEVICES} onClick={submit}>建立绑定</Button>
-      </Space>}
+      </DrawerFooter>}
     >
       <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
         <Typography.Text type="secondary">为一个目标群选择一台或多台候选手机。</Typography.Text>

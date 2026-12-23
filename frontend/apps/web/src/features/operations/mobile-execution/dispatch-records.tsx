@@ -1,3 +1,4 @@
+import { DrawerFooter } from '../../../shared/drawer-footer'
 import { useRef } from 'react'
 import {
   Alert,
@@ -372,6 +373,7 @@ function AutomaticRecords() {
         size={screens.md === false ? '100%' : 880}
         styles={{ wrapper: { maxWidth: '100vw' } }}
         destroyOnHidden
+        footer={<DrawerFooter><Button onClick={() => location.select()}>关闭</Button></DrawerFooter>}
         afterOpenChange={(open) => {
           if (!open) trigger.current?.focus()
         }}

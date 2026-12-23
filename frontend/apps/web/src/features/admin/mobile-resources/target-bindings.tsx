@@ -1,3 +1,4 @@
+import { DrawerFooter } from '../../../shared/drawer-footer'
 import { useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -141,12 +142,12 @@ export function TargetBindings() {
       onClosed={() => { setCreateSession(undefined); createTrigger.current?.focus() }}
       onCreated={bindings => { setDisabledBindings(bindings.filter(row => !row.enabled)); closeCreate(); void invalidate() }}
     />}
-    <Drawer title={<span id="mobile-binding-edit-title">编辑候选绑定</span>} aria-labelledby="mobile-binding-edit-title" open={Boolean(editing)} onClose={closeEditor} extra={<Button type="primary" loading={save.isPending} onClick={() => {
+    <Drawer title={<span id="mobile-binding-edit-title">编辑候选绑定</span>} aria-labelledby="mobile-binding-edit-title" open={Boolean(editing)} onClose={closeEditor} closable={!save.isPending} keyboard={!save.isPending} mask={{closable:!save.isPending}} footer={<DrawerFooter><Button disabled={save.isPending} onClick={closeEditor}>取消</Button><Button type="primary" loading={save.isPending} onClick={() => {
       void form.validateFields().then(values => {
         if (values.max_calls != null && editing?.used_calls != null && values.max_calls < editing.used_calls) Modal.confirm({ title: '上限低于累计调用，后续签发可能受限，仍要保存？', onOk: () => save.mutateAsync() })
         else save.mutate()
       }).catch(() => undefined)
-    }}>保存约束</Button>}>
+    }}>保存约束</Button></DrawerFooter>}>
       <p>{editing?.device_name ?? editing?.device_id} / {editing?.search_text ?? editing?.target_id}</p>
       <TableIdentifier value={editing?.device_id} /><TableIdentifier value={editing?.target_id} />
       <p>已累计调用：{editing?.used_calls ?? '未提供'}（只读）。修改或重新启用不重置累计调用。</p>

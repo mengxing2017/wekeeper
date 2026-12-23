@@ -1,3 +1,4 @@
+import { DrawerFooter } from '../../../shared/drawer-footer'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Card, Descriptions, Drawer, Empty, Input, Select, Space, Tag } from 'antd'
@@ -150,7 +151,7 @@ export function MobileDeviceQueue() {
         </Card>
       </div>
     </section>}
-    <Drawer title="投递详情" open={!!detail} onClose={() => setSelected(undefined)}>
+    <Drawer title="投递详情" open={!!detail} onClose={() => setSelected(undefined)} footer={<DrawerFooter><Button onClick={() => setSelected(undefined)}>关闭</Button></DrawerFooter>}>
       {detail && <DeliveryDetail entry={detail} deviceName={selected?.deviceName} occupancy={selectedDevice?.occupancy} historical={!latestEntry} />}
     </Drawer>
   </section>

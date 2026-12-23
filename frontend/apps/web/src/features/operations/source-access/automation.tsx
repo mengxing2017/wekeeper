@@ -1,3 +1,4 @@
+import { DrawerFooter } from '../../../shared/drawer-footer'
 import {PhoneDeliveries} from './phone-deliveries'
 import { PaginationControls } from '../../../shared/pagination-controls'
 import { formatDate } from '../../../shared/format-date'
@@ -73,5 +74,5 @@ export function SourceAutomationTasks(){
   {title:'操作',width:90,render:(_,row)=><Button type="link" onClick={()=>setSelected(row)}>查看消息</Button>},
  ]}/>
  <PaginationControls page={page} more={q.data?.has_more} busy={q.isFetching} change={setPage} subject="即时消息与发送结果"/>
- </Space><Drawer className="efficient-page" title="来源消息与目标进度" size="large" open={!!selected} onClose={()=>setSelected(undefined)}>{q.error&&<Alert type="warning" title="消息列表刷新失败，以下为上次获取的快照" description={q.error.message}/>} {selected&&<MessageDetail key={selected.id} row={q.data?.items.find(row=>row.id===selected.id)??selected} refresh={refresh}/>}</Drawer></Card>
+ </Space><Drawer className="efficient-page" title="来源消息与目标进度" size="large" open={!!selected} onClose={()=>setSelected(undefined)} footer={<DrawerFooter><Button onClick={()=>setSelected(undefined)}>关闭</Button></DrawerFooter>}>{q.error&&<Alert type="warning" title="消息列表刷新失败，以下为上次获取的快照" description={q.error.message}/>} {selected&&<MessageDetail key={selected.id} row={q.data?.items.find(row=>row.id===selected.id)??selected} refresh={refresh}/>}</Drawer></Card>
 }
