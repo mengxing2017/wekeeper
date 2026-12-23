@@ -4,7 +4,6 @@ import { ControlStatus, useControlFreshness } from './control-status'
 import { DeviceControlPanel } from './device-control'
 import { createIdempotencyKey as key } from '../../../shared/idempotency-key'
 import { DeviceStateEditor } from './device-state'
-import { ActionDrawer } from '../../../shared/action-drawer'
 import { useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -12,6 +11,10 @@ import {
   Button,
   Card,
   Drawer,
+  Form,
+  Input,
+  Modal,
+  Switch,
   Table,
   Space,
   Tag,
@@ -58,7 +61,13 @@ export function ExecutionDevices({ selectedDeviceId, onSelectDevice, onViewBindi
     [pairing, setPairing] = useState<{ code: string; expiresAt: string; name: string } | null>(
       null,
     ),
-    [localDeviceId, setLocalDeviceId] = useState('')
+    [localDeviceId, setLocalDeviceId] = useState(''),
+    [registerOpen, setRegisterOpen] = useState(false),
+    [registerBusy, setRegisterBusy] = useState(false),
+    [registerError, setRegisterError] = useState('')
+  const [registerForm] = Form.useForm<{name:string;enabled:boolean}>()
+  const registrationKey = useRef<string | null>(null)
+  const registrationLock = useRef(false)
   const page = pageNumber ?? localPage
   const setPage = onPageChange ?? setLocalPage
   const deviceId = selectedDeviceId ?? localDeviceId
@@ -113,15 +122,7 @@ export function ExecutionDevices({ selectedDeviceId, onSelectDevice, onViewBindi
           <Space wrap>
             <Button href="/admin?view=mobile-business-schemes">前往默认手机群消息业务方案</Button>
             <Button onClick={() => void refresh()}>刷新</Button>
-            <ActionDrawer title="登记手机" buttonLabel="登记" primary>
-              <Editor
-                fields={[{ name: 'name', title: '名称', ariaLabel: '设备名称' }]}
-                onSave={async (v) => {
-                  await api.createDevice({ name: v.name }, key())
-                  await refresh()
-                }}
-              />
-            </ActionDrawer>
+            <Button type="primary" onClick={() => {registerForm.resetFields();registrationKey.current=null;setRegisterError('');setRegisterOpen(true)}}>登记</Button>
           </Space>
         }
       >
@@ -161,6 +162,21 @@ export function ExecutionDevices({ selectedDeviceId, onSelectDevice, onViewBindi
           subject="设备"
         />
       </Card>
+      <Modal title="登记手机" open={registerOpen} onCancel={() => setRegisterOpen(false)} onOk={() => registerForm.submit()} okText="登记" cancelText="取消" confirmLoading={registerBusy} closable={!registerBusy} mask={{closable:!registerBusy}} keyboard={!registerBusy} cancelButtonProps={{disabled:registerBusy}} destroyOnHidden>
+        <Form form={registerForm} layout="vertical" initialValues={{name:'',enabled:true}} disabled={registerBusy} onValuesChange={() => {registrationKey.current=null;setRegisterError('')}} onFinish={async values => {
+          if(registrationLock.current)return
+          registrationLock.current=true
+          setRegisterBusy(true);setRegisterError('')
+          const requestKey=registrationKey.current??key();registrationKey.current=requestKey
+          try {await api.createDevice({name:values.name.trim(),enabled:values.enabled},requestKey);setRegisterOpen(false);await refresh()}
+          catch(error){setRegisterError((error as Error).message)}
+          finally{registrationLock.current=false;setRegisterBusy(false)}
+        }}>
+          {registerError&&<Alert type="error" title={registerError} showIcon/>}
+          <Form.Item name="name" label="名称" rules={[{required:true,whitespace:true,message:'请填写设备名称'}]}><Input aria-label="设备名称" /></Form.Item>
+          <Form.Item name="enabled" label="启用状态" valuePropName="checked"><Switch aria-label="启用状态" checkedChildren="启用" unCheckedChildren="停用" /></Form.Item>
+        </Form>
+      </Modal>
       {[selectedDevice]
         .filter((device) => device !== undefined)
         .map((d) => (
