@@ -87,6 +87,9 @@ function Admin({ user, logout }: { user: User; logout: () => Promise<void> }) {
       if ([view, previous.get('view')].some(value => ['mobile-targets', 'mobile-target-bindings', 'execution-devices', 'mobile-device-queue'].includes(value ?? ''))) {
         for (const key of ['target_id', 'item_id', 'device_id', 'client_kind', 'search', 'page']) next.delete(key)
       }
+      if ([view, previous.get('view')].some(value => value === 'source-receipts' || value === 'source-route-configurations')) {
+        for (const key of ['route','return_to','route_list_page','rm_page','rm_search','rm_status','rm_caller']) next.delete(key)
+      }
     }
     next.set('view', view)
     next.delete('subview')

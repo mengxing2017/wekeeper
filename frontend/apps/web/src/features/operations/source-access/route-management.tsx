@@ -6,7 +6,7 @@ import {PaginationControls} from '../../../shared/pagination-controls'
 import {TableIdentifier,TableText} from '../../../shared/table-text'
 import {TableRowActions} from '../../../shared/table-row-actions'
 import {sourceAccess,type SourceInput,type SourceRow} from './api'
-import {SourceReceipts} from './receipts'
+import {receiptsHref} from './receipts-location'
 
 function useCredentials(search:string) {
  return useInfiniteQuery({queryKey:['route-credential-picker',search],initialPageParam:1,queryFn:({pageParam})=>sourceAccess.list('source-credentials',pageParam,search),getNextPageParam:(last,pages)=>last.has_more?pages.length+1:undefined})
@@ -26,8 +26,10 @@ function CredentialPicker({value,onChange,allowClear=false}:{value?:string;onCha
 }
 
 export function RouteManagement(){
- const [page,setPage]=useState(1),[search,setSearch]=useState(''),[searchInput,setSearchInput]=useState(''),[status,setStatus]=useState(''),[caller,setCaller]=useState<string>()
- const [editor,setEditor]=useState<SourceRow|null>(),[receipts,setReceipts]=useState<string>()
+ const params=new URLSearchParams(window.location.search)
+ const pageValue=Number(params.get('rm_page'))
+ const [page,setPage]=useState(Number.isInteger(pageValue)&&pageValue>0&&pageValue<=100000?pageValue:1),[search,setSearch]=useState(params.get('rm_search')??''),[searchInput,setSearchInput]=useState(params.get('rm_search')??''),[status,setStatus]=useState(params.get('rm_status')??''),[caller,setCaller]=useState<string|undefined>(params.get('rm_caller')??undefined)
+ const [editor,setEditor]=useState<SourceRow|null>()
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[dirty,setDirty]=useState(false),[statusBusy,setStatusBusy]=useState<string>()
  const [form]=Form.useForm<SourceInput>()
  useEffect(()=>{
@@ -37,6 +39,11 @@ export function RouteManagement(){
   window.addEventListener('beforeunload',unload);document.addEventListener('click',navigate,true)
   return ()=>{window.removeEventListener('beforeunload',unload);document.removeEventListener('click',navigate,true)}
  },[dirty])
+ const backParams=new URLSearchParams({view:'source-route-configurations',rm_page:String(page)})
+ if(search)backParams.set('rm_search',search)
+ if(status)backParams.set('rm_status',status)
+ if(caller)backParams.set('rm_caller',caller)
+ const backHref=`/admin?${backParams}`
  const credentials=useCredentials('')
  const routes=useQuery({queryKey:['source-route-management',page,search,status,caller],queryFn:()=>sourceAccess.list('source-routes',page,search,status,caller??'')})
  const open=(row:SourceRow|null)=>{setError('');setDirty(false);form.resetFields();form.setFieldsValue({key_id:row?undefined:caller,business_unit_name:row?.business_unit_name,remark:row?.remark,status:row?.status??'active'});setEditor(row)}
@@ -58,7 +65,7 @@ export function RouteManagement(){
    {title:<Space size={4}>状态<Popover trigger="click" content="停用后不再接收新消息；已接收消息的重试和回执查询不受影响。凭据状态与后续发送授权仍独立校验。"><Button type="text" aria-label="路由状态说明" icon={<InfoCircleOutlined/>}/></Popover></Space>,width:130,render:(_,row)=>row.retired_at?<Tag>已退役</Tag>:<Popconfirm title={row.status==='active'?'确认停用此路由？':'确认启用此路由？'} description={row.status==='active'?'停用后不再接收新消息，已接收消息仍按原流程处理。':'启用后可接收新消息，凭据有效性仍需独立校验。'} okText="确认" cancelText="取消" onConfirm={()=>void changeStatus(row)}><Switch aria-label={`${row.business_unit_name??row.id}启用状态`} checked={row.status==='active'} checkedChildren="启用" unCheckedChildren="停用" disabled={!!row.retired_at||!!statusBusy} loading={statusBusy===row.id}/></Popconfirm>},
    {title:'操作',width:180,render:(_,row)=><TableRowActions rowLabel={row.business_unit_name??row.id} actions={[
     {key:'edit',label:'编辑',disabled:!!row.retired_at,onClick:()=>open(row)},
-    {key:'receipts',label:'收件与回执',onClick:()=>setReceipts(row.id)},
+    {key:'receipts',label:'收件与回执',href:receiptsHref(row.id,backHref)},
     {key:'automation',label:'查看消息与发送结果',href:`/admin?view=source-automation-tasks&route=${encodeURIComponent(row.id)}`},
    ]}/>},
   ]}/>
@@ -71,6 +78,6 @@ export function RouteManagement(){
     <Form.Item name="status" label="状态"><Select aria-label="路由状态" options={[{value:'active',label:'启用'},{value:'disabled',label:'停用'}]}/></Form.Item>
    </Form>
   </Drawer>
-  <Drawer open={!!receipts} title="收件与回执" onClose={()=>setReceipts(undefined)} size="large">{receipts&&<SourceReceipts key={receipts} route={receipts}/>}</Drawer>
+
  </Card>
 }
