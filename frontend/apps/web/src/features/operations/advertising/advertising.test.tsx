@@ -48,6 +48,9 @@ it('loads only the material list and preserves server filters and pagination',as
 })
 it('validates Unicode body and HTTPS without creating a placement',async()=>{
   show(<MaterialLibrary/>);await screen.findByText('广告甲');fireEvent.click(screen.getByRole('button',{name:'新增素材'}))
+  expect(screen.queryByText(/保存素材不会自动创建投放。修改用于/)).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'素材保存说明'}))
+  expect(await screen.findByText(/保存素材不会自动创建投放。修改用于/)).toBeTruthy()
   fireEvent.change(await screen.findByLabelText('素材名称'),{target:{value:'新广告'}})
   fireEvent.change(screen.getByLabelText('广告正文'),{target:{value:'😀'.repeat(141)}});fireEvent.click(screen.getByRole('button',{name:'保存素材'}))
   await screen.findByText('单个广告正文不能为空且最多 140 个 Unicode 标量');expect(api.create).not.toHaveBeenCalled()
