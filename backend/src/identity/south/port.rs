@@ -39,8 +39,8 @@ pub trait Store: Clone + Send + Sync + 'static {
         &self,
         actor: &Actor,
         id: Uuid,
-        name: &str,
-        active: bool,
+        name: Option<&str>,
+        active: Option<bool>,
     ) -> impl std::future::Future<Output = Result<Value>> + Send;
     fn remove_administrator(
         &self,

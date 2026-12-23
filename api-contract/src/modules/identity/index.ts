@@ -10,7 +10,7 @@ export function createIdentityClient(client:Pick<Client,'requestResource'|'setCs
     profile: (display_name: string) => client.requestResource('/api/v1/profile', 'PUT', { display_name }),
     administrators: (search = '') => client.requestResource<Administrator[]>(`/api/v1/platform/administrators${search ? `?search=${encodeURIComponent(search)}` : ''}`),
     createAdministrator: (input: {username: string; display_name: string; password: string}) => client.requestResource<Administrator>('/api/v1/platform/administrators', 'POST', input),
-    updateAdministrator: (id: string, input: {display_name: string; active: boolean}) => client.requestResource<Administrator>(`/api/v1/platform/administrators/${part(id)}`, 'PUT', input),
+    updateAdministrator: (id: string, input: {display_name: string; active?: boolean} | {display_name?: string; active: boolean}) => client.requestResource<Administrator>(`/api/v1/platform/administrators/${part(id)}`, 'PUT', input),
     deleteAdministrator: (id: string) => client.requestResource<null>(`/api/v1/platform/administrators/${part(id)}`, 'DELETE'),
     resetAdministrator: (id: string, password: string) => client.requestResource(`/api/v1/platform/administrators/${part(id)}/password`, 'POST', { password }),
 };

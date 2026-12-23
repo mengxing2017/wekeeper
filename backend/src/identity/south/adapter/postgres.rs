@@ -150,14 +150,14 @@ impl Repository {
         &self,
         actor: &Actor,
         id: Uuid,
-        name: &str,
-        active: bool,
+        name: Option<&str>,
+        active: Option<bool>,
     ) -> Result<Value> {
         let mut tx = self.0.begin().await?;
         Self::lock_administrators(&mut tx, actor).await?;
-        let value = sqlx::query_scalar("UPDATE accounts SET display_name=$2,active=$3 WHERE id=$1 AND platform_admin RETURNING jsonb_build_object('id',id,'username',username,'display_name',display_name,'active',active,'platform_admin',platform_admin)")
+        let value: Value = sqlx::query_scalar("UPDATE accounts SET display_name=COALESCE($2,display_name),active=COALESCE($3,active) WHERE id=$1 AND platform_admin RETURNING jsonb_build_object('id',id,'username',username,'display_name',display_name,'active',active,'platform_admin',platform_admin)")
             .bind(id).bind(name).bind(active).fetch_optional(&mut *tx).await?.ok_or(Error::NotFound)?;
-        if !active {
+        if active == Some(false) {
             sqlx::query("DELETE FROM sessions WHERE account_id=$1")
                 .bind(id)
                 .execute(&mut *tx)
@@ -168,7 +168,7 @@ impl Repository {
             actor,
             "identity.administrator.update",
             id,
-            json!({"display_name":name,"active":active}),
+            json!({"display_name":value["display_name"],"active":value["active"]}),
         )
         .await?;
         tx.commit().await?;
@@ -265,8 +265,8 @@ impl crate::identity::south::port::Store for Repository {
         &self,
         actor: &Actor,
         id: Uuid,
-        name: &str,
-        active: bool,
+        name: Option<&str>,
+        active: Option<bool>,
     ) -> Result<Value> {
         Repository::edit_administrator(self, actor, id, name, active).await
     }

@@ -21,8 +21,8 @@ pub struct AdministratorCreate {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AdministratorEdit {
-    pub display_name: String,
-    pub active: bool,
+    pub display_name: Option<String>,
+    pub active: Option<bool>,
 }
 impl<R: Store> Service<R> {
     pub async fn login(&self, input: Login) -> Result<(String, Actor)> {
@@ -83,9 +83,21 @@ impl<R: Store> Service<R> {
         input: AdministratorEdit,
     ) -> Result<Value> {
         a.platform()?;
-        require(id != a.id || input.active, "不能停用当前登录管理员")?;
+        require(
+            input.display_name.is_some() || input.active.is_some(),
+            "没有需要更新的字段",
+        )?;
+        require(
+            id != a.id || input.active != Some(false),
+            "不能停用当前登录管理员",
+        )?;
+        let name = input
+            .display_name
+            .as_deref()
+            .map(|name| text(name, 1, 100))
+            .transpose()?;
         self.0
-            .edit_administrator(a, id, &text(&input.display_name, 1, 100)?, input.active)
+            .edit_administrator(a, id, name.as_deref(), input.active)
             .await
     }
     pub async fn remove_administrator(&self, a: &Actor, id: Uuid) -> Result<()> {
