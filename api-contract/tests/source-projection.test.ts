@@ -20,3 +20,13 @@ it('locks semantic payload bytes independently of signed request bytes',()=>{
 it('uses receipt queries without content control commands',async()=>{
  const requestResource=vi.fn().mockResolvedValue({items:[],has_more:false});const client=createSourceReceiptsClient({requestResource});await client.list('route',2);expect(requestResource).toHaveBeenCalledWith('/api/v2/admin/source-routes/route/receipts?page%5Bnumber%5D=2&page%5Bsize%5D=30');expect('recheck' in client).toBe(false)
 })
+it('sends receipt search content in a typed request body, not the URL',async()=>{
+ const {client}=await import('./transport')
+ const mock=vi.fn().mockResolvedValue(Response.json({data:{type:'source-receipt-lists',id:'result',attributes:{items:[],has_more:false,next_cursor:null,route_name:'单位',caller_name:'调用方'}}},{headers:{'content-type':'application/vnd.api+json'}}))
+ vi.stubGlobal('fetch',mock)
+ await createSourceReceiptsClient(client).search('route-1',{search_kind:'content',search:'例会',page_size:30})
+ const [url,options]=mock.mock.calls[0]
+ expect(url).toBe('/api/v2/admin/source-routes/route-1/receipt-queries')
+ expect(options.method).toBe('POST')
+ expect(JSON.parse(options.body)).toEqual({data:{type:'source-receipt-queries',attributes:{search_kind:'content',search:'例会',page_size:30}}})
+})

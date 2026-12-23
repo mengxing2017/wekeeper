@@ -5,7 +5,6 @@ import {RouteManagement} from './route-management'
 
 const api=vi.hoisted(()=>({list:vi.fn(),routes:vi.fn(),save:vi.fn(),associate:vi.fn()}))
 vi.mock('./api',()=>({sourceAccess:api}))
-vi.mock('./receipts',()=>({SourceReceipts:({route}:{route:string})=><div>收件记录 {route}</div>}))
 afterEach(()=>{cleanup();vi.resetAllMocks()})
 function setup(initial="active"){
  api.list.mockImplementation(async(kind:string)=>kind==='source-credentials'?{items:[{id:'key-1',unit_name:'调用方一',revision:7}],has_more:false}:{items:[{id:'route-1',key_id:'key-1',business_unit_name:'业务单位',remark:'原备注',status:initial,revision:2,execution_state:'running'}],has_more:false})
@@ -31,8 +30,10 @@ it('opens receipts directly and does not embed other configuration domains',asyn
  setup();await screen.findByText('业务单位')
  expect(screen.queryByText('手机分发')).toBeNull();expect(screen.queryByText('企业微信')).toBeNull()
  fireEvent.click(screen.getByRole('button',{name:'业务单位的更多操作'}))
- fireEvent.click(await screen.findByRole('menuitem',{name:'收件与回执'}))
- expect(await screen.findByText('收件记录 route-1')).toBeTruthy()
+ const link=await screen.findByRole('link',{name:'收件与回执'})
+ expect(link.getAttribute('href')).toContain('view=source-receipts')
+ expect(link.getAttribute('href')).toContain('route=route-1')
+ expect(screen.queryByRole('dialog')).toBeNull()
 })
 it.each([['active','disabled'],['disabled','active']])('confirms changing route status from %s',async(initial,next)=>{
  setup(initial)

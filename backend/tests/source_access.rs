@@ -333,6 +333,9 @@ async fn two_instances_replay_scope_lifetime_and_deletion() {
     } else {
         v2["data"]["id"].clone()
     };
+    let indexed: (bool, String, bool) = sqlx::query_as("SELECT r.source_content_indexed,i.source_content,i.source_content_grams @> $2::text[] FROM source_receipts r JOIN source_inbox i USING(receipt_id) WHERE r.event_id=$1")
+        .bind(event).bind(wekeeper_api::source_access::domain::projection::scoped_content_grams(route, "汉汉")).fetch_one(&pool).await.unwrap();
+    assert_eq!(indexed, (true, "汉".repeat(200), true));
     let pending: i64 = sqlx::query_scalar("SELECT count(*) FROM source_message_handoffs h JOIN source_receipts r USING(receipt_id) WHERE r.event_id=$1 AND h.state='pending'").bind(event).fetch_one(&pool).await.unwrap();
     assert_eq!(pending, 1, "acceptance finishes before the worker runs");
     sqlx::query("UPDATE source_routes SET status='active' WHERE route_id=$1")
@@ -1012,6 +1015,40 @@ async fn two_instances_replay_scope_lifetime_and_deletion() {
             "{projected}"
         );
     }
+    // PostgreSQL text cannot contain NUL: intake still preserves the raw event
+    // and marks its route's text search incomplete instead of rejecting it.
+    let nul_event = Uuid::new_v4();
+    let mut nul_payload: Value = serde_json::from_slice(&body).unwrap();
+    nul_payload["data"]["id"] = json!(nul_event);
+    nul_payload["data"]["attributes"]["event_id"] = json!(nul_event);
+    nul_payload["data"]["attributes"]["content"] = json!("原文\0内容");
+    let nul_body = serde_json::to_vec(&nul_payload).unwrap();
+    assert_eq!(
+        read(
+            one.clone()
+                .oneshot(signed(
+                    key,
+                    &material,
+                    path,
+                    "POST",
+                    nul_event,
+                    Uuid::new_v4(),
+                    &nul_body
+                ))
+                .await
+                .unwrap()
+        )
+        .await
+        .0,
+        202
+    );
+    let indexed: bool =
+        sqlx::query_scalar("SELECT source_content_indexed FROM source_receipts WHERE event_id=$1")
+            .bind(nul_event)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(!indexed);
     // SQL failure between receipt and inbox insertion must roll back the complete acceptance.
     sqlx::query("CREATE FUNCTION source_test_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'isolated failure'; END $$").execute(&pool).await.unwrap();
     sqlx::query("CREATE TRIGGER source_test_fail BEFORE INSERT ON source_inbox FOR EACH ROW EXECUTE FUNCTION source_test_fail()").execute(&pool).await.unwrap();
