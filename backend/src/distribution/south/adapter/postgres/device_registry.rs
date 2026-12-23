@@ -72,22 +72,24 @@ impl Repository {
             Command::UpdateDevice {
                 expected_revision,
                 enabled,
-                reason,
             } => {
                 platform(tx, p).await?;
-                text(&reason, 1, 1000)?;
                 let d = id(s)?;
                 revision(
                     &object(tx, "execution_devices", d).await?,
                     expected_revision,
                 )?;
-                sqlx::query(
-                    "UPDATE execution_devices SET enabled=$2,revision=revision+1 WHERE id=$1",
+                let updated = sqlx::query(
+                    "UPDATE execution_devices SET enabled=$2,revision=revision+1 WHERE id=$1 AND revision=$3",
                 )
                 .bind(d)
                 .bind(enabled)
+                .bind(expected_revision)
                 .execute(&mut **tx)
                 .await?;
+                if updated.rows_affected() == 0 {
+                    return Err(Error::Policy("revision_conflict"));
+                }
                 object(tx, "execution_devices", d).await
             }
             Command::Enrollment { expected_revision } => {

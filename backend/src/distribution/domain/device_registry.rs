@@ -47,7 +47,6 @@ pub enum Command {
     UpdateDevice {
         expected_revision: i64,
         enabled: bool,
-        reason: String,
     },
     Enrollment {
         expected_revision: i64,

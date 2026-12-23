@@ -106,7 +106,7 @@ export function createDeviceRegistryClient({requestResource, requestCollection}:
       write<Device>(devices, "POST", input, key),
     updateDevice: (
       id: UUID,
-      input: RevisionReason & { enabled: boolean },
+      input: { expected_revision: number; enabled: boolean },
       key: string,
     ) => write<Device>(`${devices}/${segment(id)}`, "PATCH", input, key),
     enrollment: (id: UUID, input: { expected_revision: number }, key: string) =>
