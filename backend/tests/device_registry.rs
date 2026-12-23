@@ -232,7 +232,18 @@ async fn pairing_rotation_revocation_and_idempotency_use_only_registry() {
         )
         .await
         .unwrap();
-    service
+    let outstanding = service
+        .execute(
+            Principal::Actor(actor),
+            scope(Some(device)),
+            "outstanding-code",
+            Command::Enrollment {
+                expected_revision: current["revision"].as_i64().unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+    let revoked = service
         .execute(
             Principal::Actor(actor),
             scope(Some(device)),
@@ -244,6 +255,79 @@ async fn pairing_rotation_revocation_and_idempotency_use_only_registry() {
         )
         .await
         .unwrap();
+    assert_eq!(revoked["enabled"], false);
+    let reason: String = sqlx::query_scalar("SELECT detail->>'reason' FROM device_registry_events WHERE device_id=$1 AND operation LIKE 'revoke:%'").bind(device).fetch_one(&pool).await.unwrap();
+    assert_eq!(reason, "测试撤销");
+    let secret_events: i64 = sqlx::query_scalar("SELECT count(*) FROM device_registry_events WHERE detail ? 'code' OR detail ? 'device_token'").fetch_one(&pool).await.unwrap();
+    assert_eq!(secret_events, 0);
+    assert!(
+        service
+            .execute(
+                Principal::Actor(actor),
+                scope(Some(device)),
+                "disabled-code",
+                Command::Enrollment {
+                    expected_revision: revoked["revision"].as_i64().unwrap()
+                }
+            )
+            .await
+            .is_err()
+    );
+    let enabled = service
+        .execute(
+            Principal::Actor(actor),
+            scope(Some(device)),
+            "reenable",
+            Command::UpdateDevice {
+                expected_revision: revoked["revision"].as_i64().unwrap(),
+                enabled: true,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        service
+            .execute(
+                Principal::Enrollment,
+                scope(None),
+                "old-pair",
+                Command::Enroll {
+                    device_id: None,
+                    code: outstanding["code"].as_str().unwrap().into(),
+                    client_instance_id: "instance".into(),
+                    protocol_version: 10
+                }
+            )
+            .await
+            .is_err()
+    );
+    let new_code = service
+        .execute(
+            Principal::Actor(actor),
+            scope(Some(device)),
+            "new-code",
+            Command::Enrollment {
+                expected_revision: enabled["revision"].as_i64().unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        service
+            .execute(
+                Principal::Enrollment,
+                scope(None),
+                "new-pair",
+                Command::Enroll {
+                    device_id: None,
+                    code: new_code["code"].as_str().unwrap().into(),
+                    client_instance_id: "instance".into(),
+                    protocol_version: 10
+                }
+            )
+            .await
+            .is_ok()
+    );
     assert!(
         service
             .execute(
@@ -265,7 +349,7 @@ async fn pairing_rotation_revocation_and_idempotency_use_only_registry() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(live, 0);
+    assert_eq!(live, 1);
     let old:bool=sqlx::query_scalar("SELECT to_regclass('mobile_delivery_items') IS NULL AND to_regclass('sending_accounts') IS NULL").fetch_one(&pool).await.unwrap();
     assert!(old);
     pool.close().await;

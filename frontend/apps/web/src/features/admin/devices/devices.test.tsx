@@ -9,6 +9,9 @@ vi.mock('./api', () => ({
     device: vi.fn(),
     createDevice: vi.fn(),
     enrollment: vi.fn(),
+    controlPresence: vi.fn(),
+    controlCommand: vi.fn(),
+    revoke: vi.fn(),
   },
 }))
 class Resize {
@@ -45,7 +48,7 @@ it.each([undefined, {}])('registers a phone without Web Crypto (%s)', async (cry
       <ExecutionDevices />
     </QueryClientProvider>,
   )
-  expect(screen.getByRole('link', {name: '前往默认手机群消息业务方案'}).getAttribute('href')).toBe('/admin?view=mobile-business-schemes')
+  expect(screen.queryByRole('link', {name: '前往默认手机群消息业务方案'})).toBeNull()
   expect(screen.queryByRole('tab', {name: '业务使用开通'})).toBeNull()
   expect(screen.queryByRole('button', {name: /^开\s*通$/})).toBeNull()
   fireEvent.click(await screen.findByRole('button', { name: /登\s*记/ }))
@@ -61,16 +64,19 @@ it.each([undefined, {}])('registers a phone without Web Crypto (%s)', async (cry
 })
 it('shows a grouped short code and explains that device ID entry is unnecessary', async () => {
   vi.mocked(api.devices).mockResolvedValue({ items: [{
-    id: 'device', revision: 1, name: '测试手机', enabled: false,
+    id: 'device', revision: 1, name: '测试手机', enabled: true,
     credential_generation: 0, client_instance_id: null, last_seen_at: null,
     created_at: '2026-10-30T00:00:00Z',
   }] })
-  vi.mocked(api.enrollment).mockResolvedValue({ id: 'pairing', device_id: 'device', code: '00123456', expires_at: '2026-10-30T00:10:00Z' })
+  vi.mocked(api.device).mockResolvedValue({id:'device', revision:1, name:'测试手机', enabled:true, credential_generation:0, client_instance_id:null, last_seen_at:null, created_at:'2026-10-30T00:00:00Z'})
+  vi.mocked(api.enrollment).mockResolvedValue({ id:'pairing', device_id:'device', code:'00123456', expires_at:new Date(Date.now()+600000).toISOString() })
+  vi.mocked(api.controlPresence).mockResolvedValue({id:'device',state:'online',transport:'wss',last_control_heartbeat_at:null,credential_expires_at:null,commands:[]})
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ExecutionDevices /></QueryClientProvider>)
   const deviceRow = (await screen.findByText('测试手机')).closest('tr')!
-  expect(within(deviceRow).getByRole('switch', { name: '测试手机启用状态' }).getAttribute('aria-checked')).toBe('false')
+  expect(within(deviceRow).getByRole('switch', { name: '测试手机启用状态' }).getAttribute('aria-checked')).toBe('true')
   fireEvent.click(within(deviceRow).getByRole('button', { name: /^管\s*理$/ }))
   expect(screen.queryByLabelText('变更原因')).toBeNull()
+  fireEvent.click(await screen.findByRole('tab', { name: '配对' }))
   fireEvent.click(await screen.findByRole('button', { name: '生成配对码' }))
   await screen.findByText('0012 3456')
   expect(screen.getByText(/无需输入设备 ID/)).toBeTruthy()
@@ -79,16 +85,17 @@ it('shows a grouped short code and explains that device ID entry is unnecessary'
   expect(screen.queryByText('0012 3456')).toBeNull()
 })
 
-it('opens a device deep link outside the current list page and links its exact candidate relations', async () => {
+it('opens a device deep link without cross-domain links', async () => {
   vi.mocked(api.devices).mockResolvedValue({ items: [] })
+  vi.mocked(api.controlPresence).mockResolvedValue({id:'off-page-phone',state:'disabled',transport:'wss',last_control_heartbeat_at:null,credential_expires_at:null,commands:[]})
   vi.mocked(api.device).mockResolvedValue({
     id: 'off-page-phone', revision: 1, name: '深链手机', enabled: false,
     credential_generation: 0, client_instance_id: null, last_seen_at: null,
     created_at: '2026-10-30T00:00:00Z',
   })
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ExecutionDevices selectedDeviceId="off-page-phone" /></QueryClientProvider>)
-  const link = await screen.findByRole('link', { name: '查看候选绑定' })
-  expect(link.getAttribute('href')).toBe('/admin?view=mobile-target-bindings&device_id=off-page-phone')
+  expect(await screen.findByText('深链手机')).toBeTruthy()
+  expect(screen.queryByRole('link', { name: '查看候选绑定' })).toBeNull()
   expect(api.device).toHaveBeenCalledWith('off-page-phone')
 })
 
