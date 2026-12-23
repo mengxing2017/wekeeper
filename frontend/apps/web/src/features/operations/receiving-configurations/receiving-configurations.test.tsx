@@ -13,6 +13,18 @@ afterEach(()=>{cleanup();sessionStorage.clear();window.history.replaceState(null
 function show(admin=true){return render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}})}><ReceivingConfigurations channel="mobile" scope="unit" admin={admin} platformAdmin={admin}/></QueryClientProvider>)}
 function review(){fireEvent.click(screen.getByRole('button',{name:'下一步'}))}
 function save(){review();fireEvent.click(screen.getByRole('button',{name:/保\s*存/}))}
+it('keeps edited input when cancelling the drawer is declined',async()=>{
+ const confirm=vi.spyOn(window,'confirm').mockReturnValue(false)
+ show();fireEvent.click(await screen.findByRole('button',{name:/编\s*辑/}))
+ fireEvent.change(screen.getByLabelText('名称'),{target:{value:'保留名称'}})
+ const dialog=screen.getByRole('dialog')
+ const cancel=within(dialog).getByRole('button',{name:/^取\s*消$/})
+ expect(cancel.closest('.ant-drawer-footer')).toBeTruthy()
+ fireEvent.click(cancel)
+ expect(confirm).toHaveBeenCalled()
+ expect(screen.getByLabelText('名称')).toHaveProperty('value','保留名称')
+ confirm.mockRestore()
+})
 it('saves unit resources without workspace, version or exclusive ownership controls',async()=>{
  show();fireEvent.click(screen.getByRole('button',{name:'手机接收配置说明'}));expect(await screen.findByText(/一个业务单位对应一条配置/)).toBeTruthy();expect(screen.getByText(/启用即授权系统自动处理/)).toBeTruthy();fireEvent.click(await screen.findByRole('button',{name:/编\s*辑/}));fireEvent.change(screen.getByLabelText('名称'),{target:{value:'新名称'}});save()
  await waitFor(()=>expect(mocks.save).toHaveBeenCalledWith('unit','configuration',{expected_revision:1,name:'新名称',enabled:true,target_selection_mode:'all',device_dispatch_mode:null,target_ids:['target'],device_ids:[],sender_ids:[],client_rules:[{client_kind:'wecom',target_ids:['target'],device_ids:['phone'],device_dispatch_mode:'round_robin'}]}));

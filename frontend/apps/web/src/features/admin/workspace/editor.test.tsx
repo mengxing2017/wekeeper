@@ -6,6 +6,17 @@ import { selectOption } from '../../../test/select-option'
 
 afterEach(cleanup)
 
+it('submits the editor from a button placed in the drawer footer', async () => {
+  const footer = document.createElement('div')
+  document.body.appendChild(footer)
+  const save = vi.fn().mockResolvedValue(undefined)
+  const view = render(<Editor fields={[{ name: 'name', title: '群名称', value: '测试群' }]} onSave={save} footerTarget={footer} />)
+  fireEvent.click(screen.getByRole('button', {name:/^保\s*存$/}))
+  await waitFor(() => expect(save).toHaveBeenCalledWith({name:'测试群'}))
+  view.unmount()
+  footer.remove()
+})
+
 it('validates required selections before saving and preserves the string payload', async () => {
   const save = vi.fn().mockResolvedValue(undefined)
   render(<Editor fields={[

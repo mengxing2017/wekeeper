@@ -63,6 +63,9 @@ it('preserves revision, null constraints and cumulative consumption during edits
   mount()
   fireEvent.click(await screen.findByRole('button', { name: '编辑约束' }))
   const drawer = await screen.findByRole('dialog', { name: '编辑候选绑定' })
+  const footer = within(drawer).getByRole('button', {name:'保存约束'}).closest('.ant-drawer-footer')!
+  expect(footer).toBeTruthy()
+  expect(within(footer as HTMLElement).getByRole('button', {name:/^取\s*消$/})).toBeTruthy()
   fireEvent.change(within(drawer).getByLabelText('绑定累计调用上限'), { target: { value: '' } })
   fireEvent.click(within(drawer).getByRole('button', { name: '保存约束' }))
   await waitFor(() => expect(api.updateBinding).toHaveBeenCalledWith('binding-a', { expected_revision: 7, enabled: true, max_calls: null, valid_until: null }, expect.any(String)))

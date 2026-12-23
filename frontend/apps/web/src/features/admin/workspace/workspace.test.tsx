@@ -35,8 +35,10 @@ it('keeps an existing group identity read-only while saving its revocation', asy
   expect((screen.getByLabelText('企业 ID（与应用配置一致）') as HTMLInputElement).readOnly).toBe(true)
   expect((screen.getByLabelText('客户群 ID（保存后不可更换）') as HTMLInputElement).readOnly).toBe(true)
   await selectOption(screen.getByLabelText('启用状态'), '撤销')
-  const groupEditor = screen.getByLabelText('启用状态').closest('form')!
-  fireEvent.click(within(groupEditor).getByRole('button',{name:/^保\s*存$/}))
+  const groupEditor = screen.getByRole('dialog', {name:'编辑客户群'})
+  const save = within(groupEditor).getByRole('button',{name:/^保\s*存$/})
+  expect(save.closest('.ant-drawer-footer')).toBeTruthy()
+  fireEvent.click(save)
   await waitFor(()=>expect(workspace.mutate).toHaveBeenCalledWith('groups',expect.objectContaining({id:'g',corp_id:'corp',chat_id:'chat',active:false,revision:1}),'POST'))
 })
 
