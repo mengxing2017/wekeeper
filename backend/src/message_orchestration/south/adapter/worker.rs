@@ -109,7 +109,7 @@ impl Repository {
         .fetch_optional(&mut *tx)
         .await?;
         if existing.as_ref().is_some_and(|d| d["state"] == "pending") {
-            let execution_enabled: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM business_units u JOIN source_routes r ON r.business_unit_id=u.id WHERE u.id=$1 AND u.active AND r.status='active' AND r.retired_at IS NULL)")
+            let execution_enabled: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM business_units u JOIN source_routes r ON r.business_unit_id=u.id WHERE u.id=$1 AND u.active AND r.retired_at IS NULL)")
                 .bind(row.get::<Uuid, _>("unit_id")).fetch_one(&mut *tx).await?;
             // Evaluate current global keyword restrictions once. Configuration changes
             // never reinterpret an already frozen message or a delivered attempt.

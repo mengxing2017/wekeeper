@@ -258,7 +258,6 @@ pub struct AdminInput {
     pub business_unit_name: Option<String>,
     pub valid_from: Option<chrono::DateTime<chrono::Utc>>,
     pub valid_until: Option<chrono::DateTime<chrono::Utc>>,
-    pub route_ids: Option<Vec<String>>,
 }
 
 #[derive(Serialize)]
@@ -284,6 +283,9 @@ mod unit_management_contract_tests {
                 "key_id": "fixture-key", "route_name": "legacy"
             }))
             .is_err()
+        );
+        assert!(
+            serde_json::from_value::<AdminInput>(serde_json::json!({"route_ids": []})).is_err()
         );
         let result = UnitRouteResult {
             id: "fixture-route".into(),
@@ -491,12 +493,6 @@ impl ManagementFilter {
             ..Default::default()
         }
     }
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AssociationInput {
-    pub revision: i64,
-    pub status: String,
 }
 
 pub mod routing;

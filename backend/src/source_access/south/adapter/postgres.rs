@@ -149,7 +149,7 @@ impl Repository {
                 ensure(value.starts_with(&prefix), "cursor_stale")?;
                 after = value[prefix.len()..].into();
             }
-            let rows=sqlx::query("SELECT r.route_id,r.route_name,r.retired_at FROM source_key_routes k JOIN source_routes r USING(route_id,source_id) WHERE k.key_id=$1 AND k.source_id=$2 AND k.status='active' AND r.route_id>$3 AND ($4::text IS NULL OR r.route_id=$4) ORDER BY r.route_id LIMIT $5").bind(&s.key_id).bind(source).bind(after).bind(&check.route_id).bind((limit+1) as i64).fetch_all(&mut *tx).await?;
+            let rows=sqlx::query("SELECT r.route_id,r.route_name,r.retired_at,(r.status='active' AND k.status='active') AS enabled FROM source_key_routes k JOIN source_routes r USING(route_id,source_id) WHERE k.key_id=$1 AND k.source_id=$2 AND r.route_id>$3 AND ($4::text IS NULL OR r.route_id=$4) ORDER BY r.route_id LIMIT $5").bind(&s.key_id).bind(source).bind(after).bind(&check.route_id).bind((limit+1) as i64).fetch_all(&mut *tx).await?;
             let next = if rows.len() > limit {
                 Some(encode(
                     format!(
@@ -167,9 +167,9 @@ impl Repository {
                 .take(limit)
                 .map(|r| crate::source_access::domain::routing::RouteCapability {
                     route_id: r.get("route_id"),
-                    available: r
-                        .get::<Option<chrono::DateTime<chrono::Utc>>, _>("retired_at")
-                        .is_none(),
+                    available: r.get::<bool, _>("enabled")
+                        && r.get::<Option<chrono::DateTime<chrono::Utc>>, _>("retired_at")
+                            .is_none(),
                     display_name: Some(r.get("route_name")),
                 })
                 .collect();
@@ -288,7 +288,20 @@ impl Repository {
         route: &str,
         submit: bool,
     ) -> Result<()> {
-        let allowed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM source_key_routes k JOIN source_routes r USING(route_id,source_id) WHERE k.key_id=$1 AND k.route_id=$2 AND k.source_id=$3 AND k.status='active' AND (NOT $4 OR r.retired_at IS NULL))").bind(key).bind(route).bind(source).bind(submit).fetch_one(&mut **tx).await?;
+        let allowed: bool = if submit {
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM source_key_routes k JOIN source_routes r USING(route_id,source_id) WHERE k.key_id=$1 AND k.route_id=$2 AND k.source_id=$3 AND k.status='active' AND r.status='active' AND r.retired_at IS NULL)")
+                .bind(key).bind(route).bind(source).fetch_one(&mut **tx).await?
+        } else {
+            // Existing receipts remain accessible to the authenticated owning caller,
+            // even if the route's current association was revoked or is missing.
+            sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM source_routes WHERE route_id=$1 AND source_id=$2)",
+            )
+            .bind(route)
+            .bind(source)
+            .fetch_one(&mut **tx)
+            .await?
+        };
         ensure(allowed, "route_unavailable")
     }
     async fn receipt(
@@ -338,13 +351,20 @@ impl Repository {
             } else {
                 "(SELECT c.key_id FROM source_credentials c WHERE c.source_id=t.source_id ORDER BY c.key_id LIMIT 1)"
             };
-            let unit_projection = if kind == "source-routes" {
-                "jsonb_build_object('business_unit_name',(SELECT u.name FROM business_units u WHERE u.id=t.business_unit_id))"
+            let effective_status = if kind == "source-routes" {
+                "CASE WHEN t.status='active' AND t.retired_at IS NULL AND EXISTS(SELECT 1 FROM source_key_routes k JOIN source_credentials c ON c.key_id=k.key_id AND c.source_id=k.source_id WHERE k.route_id=t.route_id AND k.source_id=t.source_id AND k.status='active') THEN 'active' ELSE 'disabled' END"
             } else {
-                "'{}'::jsonb"
+                "t.status"
+            };
+            let unit_projection = if kind == "source-routes" {
+                format!(
+                    "jsonb_build_object('business_unit_name',(SELECT u.name FROM business_units u WHERE u.id=t.business_unit_id),'status',{effective_status})"
+                )
+            } else {
+                "'{}'::jsonb".to_owned()
             };
             let query = format!(
-                "SELECT to_jsonb(t) - 'encrypted_secret' - 'delivery_pending' - 'source_id' || jsonb_build_object('id',t.{pk},'key_id',{owner_key}) || {unit_projection} FROM {table} t JOIN source_callers p USING(source_id) WHERE ($1::text IS NULL OR {pk}::text=$1) AND ($2='' OR to_jsonb(t)->>'name' ILIKE $2 OR to_jsonb(t)->>'unit_name' ILIKE $2 OR to_jsonb(t)->>'route_name' ILIKE $2 OR {pk}::text ILIKE $2) AND ($3='' OR t.status=$3) AND ($4::uuid IS NULL OR source_id=$4) AND ($6::timestamptz IS NULL OR (to_jsonb(t)->>'valid_from')::timestamptz<=$6) AND ($7::timestamptz IS NULL OR (to_jsonb(t)->>'valid_until')::timestamptz<=$7) ORDER BY t.{pk} LIMIT $8 OFFSET $5"
+                "SELECT to_jsonb(t) - 'encrypted_secret' - 'delivery_pending' - 'source_id' || jsonb_build_object('id',t.{pk},'key_id',{owner_key}) || {unit_projection} FROM {table} t JOIN source_callers p USING(source_id) WHERE ($1::text IS NULL OR {pk}::text=$1) AND ($2='' OR to_jsonb(t)->>'name' ILIKE $2 OR to_jsonb(t)->>'unit_name' ILIKE $2 OR to_jsonb(t)->>'route_name' ILIKE $2 OR {pk}::text ILIKE $2) AND ($3='' OR ({effective_status})=$3) AND ($4::uuid IS NULL OR source_id=$4) AND ($6::timestamptz IS NULL OR (to_jsonb(t)->>'valid_from')::timestamptz<=$6) AND ($7::timestamptz IS NULL OR (to_jsonb(t)->>'valid_until')::timestamptz<=$7) ORDER BY t.{pk} LIMIT $8 OFFSET $5"
             );
             let pattern = if search.is_empty() {
                 String::new()
@@ -525,15 +545,35 @@ impl Repository {
                     .bind(business_unit).bind(source).bind(name).bind(a.id).execute(&mut *tx).await?;
                 sqlx::query("INSERT INTO source_routes(route_id,source_id,business_unit_id,route_name,remark,status) VALUES($1,$2,$3,$4,$5,$6)")
                     .bind(&object).bind(source).bind(business_unit).bind(name).bind(v.remark.unwrap_or_default()).bind(status).execute(&mut *tx).await?;
-                sqlx::query("INSERT INTO source_key_routes(key_id,route_id,source_id,status) VALUES($1,$2,$3,'active')")
-                    .bind(key).bind(&object).bind(source).execute(&mut *tx).await?;
+                sqlx::query("INSERT INTO source_key_routes(key_id,route_id,source_id,status) VALUES($1,$2,$3,$4)")
+                    .bind(key).bind(&object).bind(source).bind(if status == "active" { "active" } else { "revoked" }).execute(&mut *tx).await?;
                 let credential_revision: i64 = sqlx::query_scalar("UPDATE source_credentials SET revision=revision+1,updated_at=now() WHERE key_id=$1 AND source_id=$2 RETURNING revision")
                     .bind(key).bind(source).fetch_one(&mut *tx).await?;
                 audit(&mut tx, source, Some(key), Some(a.id), "source.association.update", &a.request_id,
-                    json!({"route_id":object,"status":"active","credential_revision":credential_revision})).await?;
+                    json!({"route_id":object,"status":if status == "active" { "active" } else { "revoked" },"credential_revision":credential_revision})).await?;
             } else {
                 sqlx::query("UPDATE source_routes SET route_name=$2,remark=$3,status=$4,revision=revision+1,updated_at=now() WHERE route_id=$1")
                     .bind(&object).bind(name).bind(v.remark.unwrap_or_default()).bind(status).execute(&mut *tx).await?;
+                let key: String = sqlx::query_scalar(
+                    "SELECT key_id FROM source_credentials WHERE source_id=$1 FOR UPDATE",
+                )
+                .bind(source)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or(Fault("not_found"))?;
+                let association_status = if status == "active" {
+                    "active"
+                } else {
+                    "revoked"
+                };
+                let changed: Option<i64> = sqlx::query_scalar("INSERT INTO source_key_routes(key_id,route_id,source_id,status) VALUES($1,$2,$3,$4) ON CONFLICT(key_id,route_id) DO UPDATE SET status=EXCLUDED.status,revision=source_key_routes.revision+1,updated_at=now() WHERE source_key_routes.status IS DISTINCT FROM EXCLUDED.status RETURNING revision")
+                    .bind(&key).bind(&object).bind(source).bind(association_status).fetch_optional(&mut *tx).await?;
+                if changed.is_some() {
+                    let credential_revision: i64 = sqlx::query_scalar("UPDATE source_credentials SET revision=revision+1,updated_at=now() WHERE key_id=$1 RETURNING revision")
+                        .bind(&key).fetch_one(&mut *tx).await?;
+                    audit(&mut tx, source, Some(&key), Some(a.id), "source.association.update", &a.request_id,
+                        json!({"route_id":object,"status":association_status,"credential_revision":credential_revision})).await?;
+                }
                 sqlx::query("UPDATE business_units SET name=$2,revision=revision+1,updated_by=$3,updated_at=now() WHERE id=(SELECT business_unit_id FROM source_routes WHERE route_id=$1) AND name IS DISTINCT FROM $2")
                     .bind(&object).bind(name).bind(a.id).execute(&mut *tx).await?;
             }
@@ -558,17 +598,6 @@ impl Repository {
                 sqlx::query("INSERT INTO source_credentials(key_id,source_id,unit_name,remark,encrypted_secret,encryption_version,status,valid_from,valid_until,created_by) VALUES($1,$2,$3,$4,$5,'v1',$6,$7,$8,$9)").bind(&object).bind(source).bind(unit).bind(v.remark.unwrap_or_default()).bind(cipher).bind(status).bind(start).bind(end).bind(a.id).execute(&mut *tx).await?;
             } else {
                 sqlx::query("UPDATE source_credentials SET unit_name=$2,remark=$3,status=$4,valid_from=$5,valid_until=$6,revision=revision+1,updated_at=now() WHERE key_id=$1").bind(&object).bind(unit).bind(v.remark.unwrap_or_default()).bind(status).bind(start).bind(end).execute(&mut *tx).await?;
-            }
-            if let Some(routes) = v.route_ids {
-                ensure(routes.len() <= 1000, "invalid_request")?;
-                for route in &routes {
-                    let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM source_routes WHERE route_id=$1 AND source_id=$2)").bind(route).bind(source).fetch_one(&mut *tx).await?;
-                    ensure(valid, "route_unavailable")?;
-                }
-                sqlx::query("UPDATE source_key_routes SET status='revoked',revision=revision+1,updated_at=now() WHERE key_id=$1").bind(&object).execute(&mut *tx).await?;
-                for route in routes {
-                    sqlx::query("INSERT INTO source_key_routes(key_id,route_id,source_id,status) VALUES($1,$2,$3,'active') ON CONFLICT(key_id,route_id) DO UPDATE SET status='active',revision=source_key_routes.revision+1,updated_at=now()").bind(&object).bind(route).bind(source).execute(&mut *tx).await?;
-                }
             }
         }
         sqlx::query(
@@ -752,73 +781,6 @@ impl crate::source_access::south::port::MachineStore for Repository {
     }
     async fn accept(&self, signed: Signed, body: Vec<u8>) -> Result<(bool, Value)> {
         self.machine(signed, body).await
-    }
-}
-impl Repository {
-    pub async fn set_association(
-        &self,
-        a: &crate::business::Actor,
-        key: &str,
-        route: &str,
-        status: &str,
-        revision: i64,
-    ) -> Result<Value> {
-        ensure(a.platform_admin, "forbidden")?;
-        ensure(matches!(status, "active" | "revoked"), "invalid_request")?;
-        let mut tx = self.0.begin().await?;
-        let source: Uuid =
-            sqlx::query_scalar("SELECT source_id FROM source_credentials WHERE key_id=$1")
-                .bind(key)
-                .fetch_optional(&mut *tx)
-                .await?
-                .ok_or(Fault("not_found"))?;
-        sqlx::query("SELECT source_id FROM source_callers WHERE source_id=$1 FOR UPDATE")
-            .bind(source)
-            .fetch_one(&mut *tx)
-            .await?;
-        let credential = sqlx::query(
-            "SELECT status,revision FROM source_credentials WHERE key_id=$1 FOR UPDATE",
-        )
-        .bind(key)
-        .fetch_one(&mut *tx)
-        .await?;
-        ensure(
-            credential.get::<i64, _>("revision") == revision,
-            "revision_conflict",
-        )?;
-        let same: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM source_routes WHERE route_id=$1 AND source_id=$2)",
-        )
-        .bind(route)
-        .bind(source)
-        .fetch_one(&mut *tx)
-        .await?;
-        ensure(same, "route_unavailable")?;
-        sqlx::query("INSERT INTO source_key_routes(key_id,route_id,source_id,status) VALUES($1,$2,$3,$4) ON CONFLICT(key_id,route_id) DO UPDATE SET status=$4,revision=source_key_routes.revision+1,updated_at=now()").bind(key).bind(route).bind(source).bind(status).execute(&mut *tx).await?;
-        sqlx::query(
-            "UPDATE source_credentials SET revision=revision+1,updated_at=now() WHERE key_id=$1",
-        )
-        .bind(key)
-        .execute(&mut *tx)
-        .await?;
-        sqlx::query(
-            "UPDATE source_callers SET revision=revision+1,updated_at=now() WHERE source_id=$1",
-        )
-        .bind(source)
-        .execute(&mut *tx)
-        .await?;
-        audit(
-            &mut tx,
-            source,
-            Some(key),
-            Some(a.id),
-            "source.association.update",
-            &a.request_id,
-            json!({"route_id":route,"status":status,"credential_revision":revision+1}),
-        )
-        .await?;
-        tx.commit().await?;
-        Ok(json!({"id":route,"key_id":key,"status":status,"credential_revision":revision+1}))
     }
 }
 

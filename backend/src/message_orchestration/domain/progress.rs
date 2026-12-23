@@ -152,7 +152,7 @@ impl Observation {
         let reason = self.reason.as_deref().unwrap_or(&self.stage);
         let explanation = match reason {
             "keyword_blocked" => "正文命中敏感词，内部分发已结束",
-            "route_execution_disabled" => "路由内部执行已停用，本条消息未下发",
+            "route_execution_disabled" => "业务单位不可用或路由已退役，本条消息未下发",
             "route_no_targets" => "没有目标群，本条消息未下发",
             "channel_resources_missing" => "缺少合法发送资源，受影响目标未下发",
             "channel_content_invalid" => "正文不满足通道发送限制",

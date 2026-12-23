@@ -7,4 +7,4 @@ export function createSourceReceiptsClient({requestResource}:Pick<Client,'reques
 }}
 export const receiptStatusLabels:Record<string,string>={received:'处理中',applied:'已处理',rejected:'已拒绝'}
 export const receiptStageLabels:Record<string,string>={received:'已收件',delegation_pending:'处理中',task_created:'通道已受理',not_dispatched:'未下发成功'}
-export const receiptReasonLabels:Record<string,string>={route_execution_disabled:'内部分发已停用，消息已接收但未下发',route_no_targets:'该消息没有目标群，未下发成功',channel_resources_missing:'没有可用发送资源，未下发成功',keyword_blocked:'消息包含敏感词，未下发成功',channel_content_invalid:'所选通道无法接受该正文',temporarily_unavailable:'处理暂时不可用，系统将自动重试'}
+export const receiptReasonLabels:Record<string,string>={route_execution_disabled:'业务单位不可用或路由已退役，消息已接收但未下发',route_no_targets:'该消息没有目标群，未下发成功',channel_resources_missing:'没有可用发送资源，未下发成功',keyword_blocked:'消息包含敏感词，未下发成功',channel_content_invalid:'所选通道无法接受该正文',temporarily_unavailable:'处理暂时不可用，系统将自动重试'}

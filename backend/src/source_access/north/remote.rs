@@ -318,21 +318,6 @@ async fn reveal_secret(
         .map_err(|e| e.response(&actor.request_id))?;
     Ok(secret_response(value))
 }
-async fn association(
-    State(a): State<Application>,
-    actor: Actor,
-    Path((key, route)): Path<(String, String)>,
-    input: crate::http::jsonapi::Input,
-) -> std::result::Result<Response, Response> {
-    let v = input
-        .decode::<AssociationInput>("source-key-routes")
-        .map_err(|_| Fault("invalid_request").response(&actor.request_id))?;
-    let value = Repository(a.pool)
-        .set_association(&actor, &key, &route, &v.status, v.revision)
-        .await
-        .map_err(|e| e.response(&actor.request_id))?;
-    Ok(crate::http::jsonapi::resource("source-key-routes", value).into_response())
-}
 pub fn router() -> Router<Application> {
     Router::new()
         .merge(projection::router())
@@ -341,10 +326,6 @@ pub fn router() -> Router<Application> {
         .route(
             "/api/v2/admin/source-credentials/{key}/secret-reveals",
             post(reveal_secret),
-        )
-        .route(
-            "/api/v2/admin/source-credentials/{key}/routes/{route}",
-            axum::routing::put(association),
         )
         .route("/api/v2/source-authentications", post(machine))
         .route("/api/v2/source-route-checks", post(machine))
@@ -399,6 +380,24 @@ mod tests {
                 .unwrap();
             assert_eq!(response.status(), status);
         }
+    }
+    #[tokio::test]
+    async fn independent_association_mutation_is_not_exposed() {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://test:test@127.0.0.1:1/test")
+            .unwrap();
+        let app = router().with_state(crate::bootstrap::build_application(pool));
+        let response = app
+            .oneshot(
+                HttpRequest::builder()
+                    .method("PUT")
+                    .uri("/api/v2/admin/source-credentials/key/routes/route")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
     #[tokio::test]
     async fn secret_read_checks_management_permission_before_database_access() {

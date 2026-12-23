@@ -12,8 +12,7 @@
     "status": "active",
     "revision": null,
     "valid_from": null,
-    "valid_until": null,
-    "route_ids": null
+    "valid_until": null
   },
   "result": {
     "id": "fixture-route",
