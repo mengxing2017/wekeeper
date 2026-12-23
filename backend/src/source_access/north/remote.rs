@@ -28,6 +28,7 @@ impl Fault {
             "replay_detected" | "event_conflict" | "revision_conflict" | "cursor_stale"
             | "scope_immutable" | "invalid_transition" | "target_unavailable" => 409,
             "temporarily_unavailable"
+            | "source_search_index_incomplete"
             | "source_key_configuration_required"
             | "keyword_rules_unavailable"
             | "keyword_engine_unavailable"
@@ -53,6 +54,9 @@ impl Fault {
                 "content_empty" => "消息正文不能为空或全为空白",
                 "content_too_long" => "消息正文不能超过 200 个字符（汉字、标点、空格和换行均计入）",
                 "invalid_page" => "分页参数不合法",
+                "source_search_index_incomplete" => {
+                    "源消息搜索索引尚不完整，请联系系统管理员处理后重试"
+                }
                 "invalid_keyword" => {
                     "关键字不能为空白，原始长度最多 512 字节，规范化后最多 128 个字符"
                 }

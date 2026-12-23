@@ -12,8 +12,12 @@ impl<R: ProjectionStore> Service<R> {
         if !actor.platform_admin {
             return Err(Fault("forbidden"));
         }
-        let Command::List { page, .. } = &command;
-        page.bounds().map_err(|_| Fault("invalid_page"))?;
+        match &command {
+            Command::List { page, .. } => {
+                page.bounds().map_err(|_| Fault("invalid_page"))?;
+            }
+            Command::Search { query, .. } => query.validate()?,
+        }
         self.0.execute(actor, command).await
     }
 }

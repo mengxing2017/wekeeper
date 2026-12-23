@@ -33,6 +33,32 @@ async fn list(
     )
     .await
 }
+async fn search(
+    State(a): State<Application>,
+    actor: Actor,
+    Path(route): Path<String>,
+    input: crate::http::jsonapi::Input,
+) -> Response {
+    let query = match input
+        .decode::<crate::source_access::domain::projection::ReceiptQuery>("source-receipt-queries")
+    {
+        Ok(query) => query,
+        Err(_) => return Fault("invalid_request").response(&actor.request_id),
+    };
+    execute(
+        a,
+        actor,
+        Command::Search { route, query },
+        "source-receipt-lists",
+    )
+    .await
+    .unwrap_or_else(|response| response)
+}
 pub fn router() -> Router<Application> {
-    Router::new().route("/api/v2/admin/source-routes/{route}/receipts", get(list))
+    Router::new()
+        .route("/api/v2/admin/source-routes/{route}/receipts", get(list))
+        .route(
+            "/api/v2/admin/source-routes/{route}/receipt-queries",
+            post(search),
+        )
 }

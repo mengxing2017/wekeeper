@@ -235,12 +235,17 @@ impl Repository {
                 (id, false)
             } else {
                 let id = Uuid::now_v7();
-                let inserted = sqlx::query("INSERT INTO source_receipts(receipt_id,source_id,business_unit_id,event_id,route_id,body_sha256,schema_version) SELECT $1,source_id,business_unit_id,$3,route_id,$5,2 FROM source_routes WHERE source_id=$2 AND route_id=$4")
-                    .bind(id).bind(source).bind(s.identity).bind(&e.route_id).bind(hash).execute(&mut *tx).await?;
+                // PostgreSQL text cannot represent NUL; preserve the accepted
+                // evidence and mark search incomplete rather than rejecting it.
+                let searchable = !e.content.contains('\0');
+                let inserted = sqlx::query("INSERT INTO source_receipts(receipt_id,source_id,business_unit_id,event_id,route_id,body_sha256,schema_version,source_content_indexed) SELECT $1,source_id,business_unit_id,$3,route_id,$5,2,$6 FROM source_routes WHERE source_id=$2 AND route_id=$4")
+                    .bind(id).bind(source).bind(s.identity).bind(&e.route_id).bind(hash).bind(searchable).execute(&mut *tx).await?;
                 ensure(inserted.rows_affected() == 1, "route_unavailable")?;
-                sqlx::query("INSERT INTO source_inbox(receipt_id,request_body) VALUES($1,$2)")
+                sqlx::query("INSERT INTO source_inbox(receipt_id,request_body,source_content,source_content_grams) VALUES($1,$2,$3,$4)")
                     .bind(id)
                     .bind(&body)
+                    .bind(searchable.then_some(e.content.as_str()))
+                    .bind(searchable.then(||crate::source_access::domain::projection::scoped_content_grams(&e.route_id, &e.content)))
                     .execute(&mut *tx)
                     .await?;
                 (id, true)
