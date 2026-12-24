@@ -1,3 +1,4 @@
+import { ReloadOutlined } from '@ant-design/icons'
 import { TableText, TableIdentifier } from '../../../shared/table-text'
 import { formatDate } from '../../../shared/format-date'
 import { PaginationControls } from '../../../shared/pagination-controls'
@@ -257,9 +258,7 @@ export function Directory() {
         >
           同步
         </Button>
-        <Button onClick={() => void cache.invalidateQueries({ queryKey: ['wecom-directory'] })}>
-          刷新
-        </Button>
+        <Button title="刷新" icon={<ReloadOutlined />} aria-label="刷新" onClick={() => void cache.invalidateQueries({ queryKey: ['wecom-directory'] })} />
       </Space>
       {status.data?.server_configured && status.data.credential_rotation_required && (
         <p>
@@ -345,9 +344,7 @@ export function WecomBinding({
         <Button disabled={busy || !account.wecom_member_id} onClick={() => void save(true)}>
           解除绑定
         </Button>
-        <Button disabled={busy} onClick={() => void refresh()}>
-          刷新
-        </Button>
+        <Button title="刷新" icon={<ReloadOutlined />} aria-label="刷新" disabled={busy} onClick={() => void refresh()} />
       </Space>
     </section>
   )

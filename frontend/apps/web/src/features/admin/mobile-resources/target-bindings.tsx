@@ -1,3 +1,4 @@
+import { ReloadOutlined } from '@ant-design/icons'
 import { DrawerFooter } from '../../../shared/drawer-footer'
 import { useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
@@ -151,7 +152,7 @@ export function TargetBindings() {
       <p>{editing?.device_name ?? editing?.device_id} / {editing?.search_text ?? editing?.target_id}</p>
       <TableIdentifier value={editing?.device_id} /><TableIdentifier value={editing?.target_id} />
       <p>已累计调用：{editing?.used_calls ?? '未提供'}（只读）。修改或重新启用不重置累计调用。</p>
-      {save.error && <Alert type="error" title={save.error.message} description="若数据已变化，请刷新列表并核对最新记录后重试；当前输入保留供核对，不自动覆盖。" action={<Button onClick={() => void query.refetch()}>刷新列表</Button>} />}
+      {save.error && <Alert type="error" title={save.error.message} description="若数据已变化，请刷新列表并核对最新记录后重试；当前输入保留供核对，不自动覆盖。" action={<Button title="刷新列表" icon={<ReloadOutlined />} aria-label="刷新列表" onClick={() => void query.refetch()} />} />}
       <Form form={form} layout="vertical">
         <Form.Item name="enabled" label="启用候选绑定" valuePropName="checked"><Switch /></Form.Item>
         <Form.Item name="max_calls" label="累计调用上限" extra="留空表示未设上限；真实关系跨业务单位共享。" rules={[{ type: 'integer', min: 1, message: '上限须为正整数' }]}><InputNumber aria-label="绑定累计调用上限" min={1} precision={0} /></Form.Item>

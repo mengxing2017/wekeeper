@@ -1,3 +1,4 @@
+import { ReloadOutlined } from '@ant-design/icons'
 import { DrawerFooter } from '../../../shared/drawer-footer'
 import {PhoneDeliveries} from './phone-deliveries'
 import { PaginationControls } from '../../../shared/pagination-controls'
@@ -39,7 +40,7 @@ function MessageDetail({row,refresh}:{row:BusinessMessage;refresh:()=>void}){
   <Timeline items={[{content:`已持久接收：${formatDate(row.milestones.received_at)}`},...(row.milestones.handoff_completed_at?[{content:`内部交接完成：${formatDate(row.milestones.handoff_completed_at)}`}]:[]),...(row.milestones.delegated_at?[{content:`通道已受理（任务创建完成）：${formatDate(row.milestones.delegated_at)}`}]:[]),{content:`当前进度：${states[row.state]??row.state}；各通道并行执行`}]} />
   {row.progress.diagnostics.map((d,i)=><Diagnostic key={i} value={d} now={row.progress.observed_at}/>)}
   {q.error&&<Alert type="error" title={`目标明细读取失败：${q.error.message}`} action={<Button onClick={()=>void q.refetch()}>重试</Button>}/>}
-  {mismatch&&<Alert type="warning" title="目标进度已更新，当前明细与列表属于不同版本" description="请同步刷新后核对汇总。" action={<Button onClick={()=>{refresh();void q.refetch()}}>同步刷新</Button>}/>}
+  {mismatch&&<Alert type="warning" title="目标进度已更新，当前明细与列表属于不同版本" description="请同步刷新后核对汇总。" action={<Button title="同步刷新" icon={<ReloadOutlined />} aria-label="同步刷新" onClick={()=>{refresh();void q.refetch()}} />}/>}
   <Table rowKey="id" tableLayout="fixed" scroll={{x:850}} dataSource={q.data?.items??[]} pagination={false} columns={[
    {title:'通道',width:90,render:(_,r)=>channels[r.channel]??r.channel},
    {title:'目标群',width:150,dataIndex:'target_name'},
@@ -58,7 +59,7 @@ export function SourceAutomationTasks(){
  const q=useQuery({queryKey:['business-messages',route,receipt,page,filter],queryFn:()=>businessMessages.list(route,receipt,page,30,filter),refetchInterval:5000})
  const refresh=()=>{void q.refetch()}
  function choose(key:keyof MessageProgressFilter,value:string|undefined){setFilter({...filter,[key]:value});setPage(1)}
- return <Card className="efficient-page" title={<Space size={4}>消息进度与目标投递<Popover trigger="click" title="统计口径与处理规则" content={<div style={{maxWidth:320}}>按通道 × 目标群统计投递数量；手机换机不增加群投递数。通道受理只表示任务已创建，当前进度以目标执行事实为准。没有目标群的消息显示未下发成功。</div>}><Button type="text" aria-label="统计口径与处理规则" icon={<InfoCircleOutlined/>}/></Popover></Space>} extra={<Button loading={q.isFetching} onClick={refresh}>刷新</Button>}><Space orientation="vertical" style={{width:'100%'}}>
+ return <Card className="efficient-page" title={<Space size={4}>消息进度与目标投递<Popover trigger="click" title="统计口径与处理规则" content={<div style={{maxWidth:320}}>按通道 × 目标群统计投递数量；手机换机不增加群投递数。通道受理只表示任务已创建，当前进度以目标执行事实为准。没有目标群的消息显示未下发成功。</div>}><Button type="text" aria-label="统计口径与处理规则" icon={<InfoCircleOutlined/>}/></Popover></Space>} extra={<Button title="刷新" icon={<ReloadOutlined />} aria-label="刷新" loading={q.isFetching} onClick={refresh} />}><Space orientation="vertical" style={{width:'100%'}}>
  <div className="filter-grid">
   <label>发送通道<Select aria-label="筛选发送通道" allowClear placeholder="所有通道" value={filter.channel} onChange={v=>choose('channel',v)} options={Object.entries(channels).map(([value,label])=>({value,label}))}/></label>
   <label>处理阶段<Select aria-label="筛选处理阶段" allowClear placeholder="所有阶段" value={filter.stage} onChange={v=>choose('stage',v)} options={Object.entries(stages).map(([value,label])=>({value,label}))}/></label>

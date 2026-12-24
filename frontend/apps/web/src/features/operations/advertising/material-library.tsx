@@ -1,3 +1,4 @@
+import { ReloadOutlined } from '@ant-design/icons'
 import {useState} from 'react'
 import {useQuery,useQueryClient} from '@tanstack/react-query'
 import {Alert,Button,Card,Drawer,Input,Popover,Select,Space,Table,Tag} from 'antd'
@@ -17,7 +18,7 @@ export function MaterialLibrary() {
   async function saved(){await cache.invalidateQueries({queryKey:['advertising']});setSelected(undefined)}
   return <Card title={<Space size={4}>素材库<Popover trigger="click" content={<div style={{maxWidth:320}}>广告素材 / 素材库 · 维护正文与版本；保存素材不会自动创建投放。</div>}><Button type="text" aria-label="广告素材库说明" icon={<InfoCircleOutlined/>}/></Popover></Space>} extra={<Button type="primary" onClick={()=>setSelected(null)}>新增素材</Button>}>
     <Space orientation="vertical" style={{width:'100%'}}>
-      <Space wrap><Input aria-label="搜索素材" placeholder="素材名称或正文" value={query.q??''} onChange={event=>update({q:event.target.value})}/><Select aria-label="素材状态" style={{width:140}} value={params.get('archived')??'all'} onChange={value=>update({archived:value==='all'?undefined:value})} options={[{value:'all',label:'全部素材状态'},{value:'false',label:'未归档'},{value:'true',label:'已归档'}]}/><Button onClick={()=>update({q:undefined,archived:undefined})}>清空筛选</Button><Button onClick={()=>void materials.refetch()}>刷新素材</Button></Space>
+      <Space wrap><Input aria-label="搜索素材" placeholder="素材名称或正文" value={query.q??''} onChange={event=>update({q:event.target.value})}/><Select aria-label="素材状态" style={{width:140}} value={params.get('archived')??'all'} onChange={value=>update({archived:value==='all'?undefined:value})} options={[{value:'all',label:'全部素材状态'},{value:'false',label:'未归档'},{value:'true',label:'已归档'}]}/><Button onClick={()=>update({q:undefined,archived:undefined})}>清空筛选</Button><Button title="刷新素材" icon={<ReloadOutlined />} aria-label="刷新素材" onClick={()=>void materials.refetch()} /></Space>
       {materials.error&&<Alert type="error" title={materials.error.message} action={<Button onClick={()=>void materials.refetch()}>重试素材查询</Button>}/>}
       <Table tableLayout="fixed" scroll={{x:850}} rowKey="id" loading={materials.isFetching} dataSource={materials.data?.items??[]} pagination={false} locale={{emptyText:query.q||query.archived!==undefined?'没有符合条件的素材，请清空筛选':'暂无广告素材，请新增素材'}} columns={[
         {title:'素材名称',width:190,render:(_,row)=><a href={detailUrl(row.id,returnTo)}><TableText value={row.content.name} limit={24}/></a>},

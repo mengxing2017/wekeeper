@@ -1,3 +1,4 @@
+import { ReloadOutlined } from '@ant-design/icons'
 import { createPortal } from 'react-dom'
 import { DrawerFooter } from '../../../shared/drawer-footer'
 import { TableText, TableIdentifier } from '../../../shared/table-text'
@@ -287,7 +288,7 @@ export function Assets() {
               onChange={(v) => update({ verification: v })}
             />
           )}
-          <Button onClick={() => void list.refetch()}>刷新</Button>
+          <Button title="刷新" icon={<ReloadOutlined />} aria-label="刷新" onClick={() => void list.refetch()} />
         </Space>
       </div>
       {list.error && <Alert type="error" title={list.error.message} />}
@@ -563,7 +564,7 @@ export function GroupPicker({ onSaved, footerTarget, onActivity }: { onSaved: ()
         <Alert
           type="error"
           title={error || q.error?.message}
-          action={<Button onClick={() => void q.refetch()}>刷新</Button>}
+          action={<Button title="刷新" icon={<ReloadOutlined />} aria-label="刷新" onClick={() => void q.refetch()} />}
         />
       )}
       <Table<GroupCandidate> tableLayout="fixed" scroll={{x:560}}

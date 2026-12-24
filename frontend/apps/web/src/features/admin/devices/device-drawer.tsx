@@ -1,3 +1,4 @@
+import { ReloadOutlined } from '@ant-design/icons'
 import { DrawerFooter } from '../../../shared/drawer-footer'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -89,7 +90,7 @@ export function DeviceDrawer({ device, close, refresh }: { device: Device; close
   }
   return <Drawer open size="large" title="设备管理" onClose={close} footer={<DrawerFooter><Button onClick={close}>关闭</Button></DrawerFooter>}>
     <Typography.Title level={5}>{latest.name}</Typography.Title><div>设备 ID：<TableIdentifier value={latest.id}/></div>
-    {notice && <Alert type="success" title={notice} action={notice.includes('刷新失败') ? <Button onClick={() => void refreshAfter('状态已刷新')}>重试刷新</Button> : undefined}/>}
+    {notice && <Alert type="success" title={notice} action={notice.includes('刷新失败') ? <Button title="重试刷新" icon={<ReloadOutlined />} aria-label="重试刷新" onClick={() => void refreshAfter('状态已刷新')} /> : undefined}/>}
     {!revokeOpen && error && <Alert type="error" title={error}/>}
     <Tabs activeKey={tab} onChange={setTab} items={[
       { key: 'overview', label: '概览与连接', children: <><Space wrap><span>启用状态：<Tag>{latest.enabled ? '已启用' : '已停用'}</Tag></span><span>最近业务接触：{formatDate(latest.last_seen_at, '尚未连接')}</span></Space><DeviceControlPanel deviceId={device.id} active={tab === 'overview'}/></> },

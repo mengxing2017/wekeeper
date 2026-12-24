@@ -1,3 +1,4 @@
+import { ReloadOutlined } from '@ant-design/icons'
 import { ClientPaginatedTable } from '../../../shared/client-paginated-table'
 import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -46,7 +47,7 @@ export function MobileTaskDetail({admin,taskId,backHref}: {admin:boolean;taskId:
           {!!detail.items?.length&&admin&&<Button href={`/admin?view=mobile-manual-compose&copy_task=${encodeURIComponent(detail.id)}`}>复制为手动草稿</Button>}
           {admin && taskNeedsPolling(detail) && <Button danger onClick={()=>setAction({kind:'stop'})}>停止后续</Button>}
         </>}
-        <Button onClick={()=>void detailQuery.refetch()} loading={detailQuery.isFetching}>刷新</Button>
+        <Button title="刷新" icon={<ReloadOutlined />} aria-label="刷新" onClick={()=>void detailQuery.refetch()} loading={detailQuery.isFetching} />
         {!!detailQuery.dataUpdatedAt && <small>最近获取时间：{new Date(detailQuery.dataUpdatedAt).toLocaleString()}</small>}
       </div>
       {detailQuery.isPending && <p role="status">正在读取逐群进度…</p>}

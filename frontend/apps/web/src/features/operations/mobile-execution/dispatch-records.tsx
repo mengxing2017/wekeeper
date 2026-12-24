@@ -1,3 +1,4 @@
+import { ReloadOutlined } from '@ant-design/icons'
 import { DrawerFooter } from '../../../shared/drawer-footer'
 import { useRef } from 'react'
 import {
@@ -331,9 +332,7 @@ function AutomaticRecords() {
     <Card
       title={<Space size={4}>自动任务下发记录<Popover trigger="click" content={<div style={{ maxWidth: 320 }}>按目标责任项查看自动分发；任务尚未创建也保留记录。查询不会补发消息。</div>}><Button type="text" aria-label="自动任务下发记录说明" icon={<InfoCircleOutlined />} /></Popover></Space>}
       extra={
-        <Button aria-label="刷新" disabled={!!error} onClick={() => void query.refetch()}>
-          刷新
-        </Button>
+        <Button title="刷新" icon={<ReloadOutlined />} aria-label="刷新" disabled={!!error} onClick={() => void query.refetch()} />
       }
     >
       <Space orientation="vertical" className="dispatch-stack">

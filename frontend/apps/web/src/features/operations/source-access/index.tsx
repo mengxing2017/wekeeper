@@ -1,3 +1,4 @@
+import { ReloadOutlined } from '@ant-design/icons'
 import { DrawerFooter } from '../../../shared/drawer-footer'
 import {useEffect,useRef,useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
@@ -71,7 +72,7 @@ function CallerCredentials() {
  const act=async(action:()=>Promise<unknown>)=>{setError('');try{await action();await q.refetch()}catch(e){setError((e as Error).message)}}
  const options=editing&&!knownStatus(editing.status)?[...statusOptions,{value:editing.status,label:statusLabel(editing.status),disabled:true}]:statusOptions
  return <Card title={<Space size={4}>调用方凭据<Popover trigger="click" content={<div style={{maxWidth:320}}>每个下游对应一条凭据：key_id 是唯一的调用方凭据 ID，secret 是配套签名密钥。下游只需填写 WeKeeper 地址、key_id 和 secret。</div>}><Button type="text" aria-label="调用方凭据说明" icon={<InfoCircleOutlined/>}/></Popover></Space>} extra={<Button onClick={()=>open(null)}>新增</Button>}>
- {notice&&<Alert type={notice.type} title={notice.text} closable onClose={()=>setNotice(undefined)} action={notice.type==='warning'?<Button onClick={()=>void retryList()}>刷新列表</Button>:undefined}/>}
+ {notice&&<Alert type={notice.type} title={notice.text} closable onClose={()=>setNotice(undefined)} action={notice.type==='warning'?<Button title="刷新列表" icon={<ReloadOutlined />} aria-label="刷新列表" onClick={()=>void retryList()} />:undefined}/>}
  {((error&&editing===undefined)||(q.error&&notice?.type!=='warning'))&&<Alert type="error" title={editing===undefined&&error||q.error?.message}/>}
  <Space wrap><Input.Search aria-label="搜索调用方" onSearch={s=>{setSearch(s);setPage(1)}}/><Input aria-label="凭据 ID 筛选" placeholder="调用方凭据 ID（key_id）" value={source} onChange={e=>{setSource(e.target.value);setPage(1)}}/><Input aria-label="有效期截止筛选" placeholder="失效时间不晚于（UTC）" onBlur={e=>{setExpiry(e.target.value);setPage(1)}}/><Select aria-label="状态筛选" value={status} onChange={s=>{setStatus(s);setPage(1)}} options={[{value:'',label:'全部状态'},...statusOptions]}/></Space>
  <Table<SourceRow> rowKey="id" loading={q.isFetching} dataSource={q.data?.items??[]} pagination={false} tableLayout="fixed" scroll={{x:960}} columns={[

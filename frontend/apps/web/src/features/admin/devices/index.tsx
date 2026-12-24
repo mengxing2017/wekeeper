@@ -1,3 +1,4 @@
+import { ReloadOutlined } from '@ant-design/icons'
 import { formatDate } from '../../../shared/format-date'
 import { TableText, TableIdentifier } from '../../../shared/table-text'
 import { ControlStatus, useControlFreshness } from './control-status'
@@ -65,7 +66,7 @@ export function ExecutionDevices({ selectedDeviceId, onSelectDevice, pageNumber,
         title="手机设备列表"
         extra={
           <Space wrap>
-            <Button onClick={() => void refresh()}>刷新</Button>
+            <Button title="刷新" icon={<ReloadOutlined />} aria-label="刷新" onClick={() => void refresh()} />
             <Button type="primary" onClick={() => {registerForm.resetFields();registrationKey.current=null;setRegisterError('');setRegisterOpen(true)}}>登记</Button>
           </Space>
         }

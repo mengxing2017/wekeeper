@@ -1,3 +1,4 @@
+import { ReloadOutlined } from '@ant-design/icons'
 import { PaginationControls } from '../../../shared/pagination-controls'
 import { ClientPaginatedTable } from '../../../shared/client-paginated-table'
 import { DrawerFooter } from '../../../shared/drawer-footer'
@@ -146,7 +147,7 @@ function Details({
         <Alert
           type="error"
           title={q.error.message}
-          action={<Button autoInsertSpace={false} onClick={onRefresh}>刷新</Button>}
+          action={<Button title="刷新" icon={<ReloadOutlined />} aria-label="刷新" autoInsertSpace={false} onClick={onRefresh} />}
         />
       )}
       <Table<Detail>
@@ -545,7 +546,7 @@ export default function StatisticsOverview() {
           )}
         </Space>
       } extra={<Space wrap>
-        <Button autoInsertSpace={false} loading={queries.some(query => query.isRefetching)} onClick={() => { closeDetail(); for (const query of queries) void query.refetch() }}>刷新</Button>
+        <Button title="刷新" icon={<ReloadOutlined />} aria-label="刷新" autoInsertSpace={false} loading={queries.some(query => query.isRefetching)} onClick={() => { closeDetail(); for (const query of queries) void query.refetch() }} />
         <Dropdown menu={{ items: available.map(snapshot => ({ key: snapshot.id, label: moduleTitles[snapshot.module] })), onClick: ({ key }) => download.mutate(key) }} trigger={['click']}>
           <Button disabled={!available.length} loading={download.isPending}>导出模块 CSV</Button>
         </Dropdown>

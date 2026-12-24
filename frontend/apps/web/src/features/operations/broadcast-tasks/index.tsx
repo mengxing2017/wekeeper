@@ -1,3 +1,4 @@
+import { ReloadOutlined } from '@ant-design/icons'
 import { DrawerFooter } from '../../../shared/drawer-footer'
 import {BusinessRequests} from '../wecom-senders/business-requests'
 import { createIdempotencyKey } from '../../../shared/idempotency-key'
@@ -142,7 +143,7 @@ export default function BroadcastTasks({
             className="data-panel"
             title="群发任务列表"
             extra={
-              <Space><Button onClick={() => void refresh()} loading={query.isFetching}>刷新</Button><Button
+              <Space><Button title="刷新" icon={<ReloadOutlined />} aria-label="刷新" onClick={() => void refresh()} loading={query.isFetching} /><Button
                 type="primary"
                 onClick={() => {
                   setEditing({})

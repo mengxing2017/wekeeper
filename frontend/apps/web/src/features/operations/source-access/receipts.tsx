@@ -1,3 +1,4 @@
+import { ReloadOutlined } from '@ant-design/icons'
 import { PaginationActions } from '../../../shared/pagination-controls'
 import {useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
@@ -25,7 +26,7 @@ export function SourceReceipts({route,backHref='/admin?view=source-receipts'}:{r
  const clear=()=>{setInput('');setApplied(undefined);setError('');resetPage()}
  const refresh=()=>{setError('');if(index===0)void query.refetch();else resetPage()}
  const next=()=>{const nextCursor=query.data?.next_cursor;if(!nextCursor)return;setCursors(previous=>[...previous.slice(0,index+1),nextCursor]);setIndex(index+1)}
- return <Card className="efficient-page" title={<Space size={4}>收件与回执<Popover trigger="click" content="源消息为调用方提交的原文；通道受理不代表送达。查询不会补发消息。"><Button type="text" aria-label="收件与回执说明" icon={<InfoCircleOutlined/>}/></Popover></Space>} extra={<Space><Button href={backHref}>返回路由列表</Button><Button loading={query.isFetching} onClick={refresh}>刷新</Button></Space>}>
+ return <Card className="efficient-page" title={<Space size={4}>收件与回执<Popover trigger="click" content="源消息为调用方提交的原文；通道受理不代表送达。查询不会补发消息。"><Button type="text" aria-label="收件与回执说明" icon={<InfoCircleOutlined/>}/></Popover></Space>} extra={<Space><Button href={backHref}>返回路由列表</Button><Button title="刷新" icon={<ReloadOutlined />} aria-label="刷新" loading={query.isFetching} onClick={refresh} /></Space>}>
   {query.data&&<div style={{marginBottom:16}}><Space wrap><span>路由：{query.data.route_name??'路由信息不可用'}</span><span>调用方：{query.data.caller_name??'调用方信息不可用'}</span></Space></div>}
   <Space wrap><Select aria-label="搜索类型" value={kind} onChange={(value:SearchKind)=>{setKind(value);setInput('');setApplied(undefined);setError('');resetPage()}} options={[{value:'content',label:'源消息'},{value:'event_id',label:'消息 ID'}]}/><Input aria-label="搜索收件" placeholder={kind==='content'?'输入源消息关键词':'输入完整消息 ID'} value={input} onChange={event=>setInput(event.target.value)} onPressEnter={search} style={{width:260}}/><Button type="primary" onClick={search}>搜索</Button><Button onClick={clear}>清空筛选</Button></Space>
   {error&&<Alert type="error" title={error}/>}{query.error&&<Alert type="error" title={query.error.message} action={<Button onClick={()=>void query.refetch()}>重试</Button>}/>}

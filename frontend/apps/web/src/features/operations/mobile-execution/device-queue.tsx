@@ -1,3 +1,4 @@
+import { ReloadOutlined } from '@ant-design/icons'
 import { DrawerFooter } from '../../../shared/drawer-footer'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -93,7 +94,7 @@ export function MobileDeviceQueue() {
       <span>查看手机占用、等待目标与下一步处理。</span>
       <Space wrap>
         <span className="device-queue-meta">最近刷新 {formatDate(snapshot?.observed_at, '—')}</span>
-        <Button loading={query.isFetching} onClick={refresh}>刷新快照</Button>
+        <Button title="刷新快照" icon={<ReloadOutlined />} aria-label="刷新快照" loading={query.isFetching} onClick={refresh} />
       </Space>
     </div>
     <section className="device-queue-summary" aria-label="筛选结果概览" aria-live="polite">

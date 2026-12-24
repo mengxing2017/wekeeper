@@ -1,3 +1,4 @@
+import { ReloadOutlined } from '@ant-design/icons'
 import { DrawerFooter } from '../../../shared/drawer-footer'
 import {MobileDispatchRecords} from '../../operations/mobile-execution/dispatch-records'
 import {MobileDeliveryExchanges} from '../../operations/mobile-execution/delivery-exchanges'
@@ -250,7 +251,7 @@ function Panel({
       )}
       <Card
         title="查询结果"
-        extra={<Space wrap><Button onClick={() => q.refetch()} loading={q.isFetching}>刷新</Button>{
+        extra={<Space wrap><Button title="刷新" icon={<ReloadOutlined />} aria-label="刷新" onClick={() => q.refetch()} loading={q.isFetching} />{
           resource === 'groups' && administrator && (
             <Button
               type="primary"

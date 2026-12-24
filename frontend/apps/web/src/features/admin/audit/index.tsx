@@ -1,3 +1,4 @@
+import { ReloadOutlined } from '@ant-design/icons'
 import { DrawerFooter } from '../../../shared/drawer-footer'
 import { TableIdentifier, TableText } from '../../../shared/table-text'
 import { useState } from 'react'
@@ -14,7 +15,7 @@ export function AuditEvents() {
   const query = `?${new URLSearchParams({ 'page[number]': String(page), 'page[size]': '30', ...(search ? { search } : {}) })}`
   const records = useQuery({ queryKey: ['audit-events', query], queryFn: ({ signal }) => auditEvents.list(query, signal) })
   return <section className="efficient-page">
-    <Card title="审计记录" extra={<Button onClick={() => void records.refetch()} loading={records.isFetching}>刷新</Button>}>
+    <Card title="审计记录" extra={<Button title="刷新" icon={<ReloadOutlined />} aria-label="刷新" onClick={() => void records.refetch()} loading={records.isFetching} />}>
       <Space orientation="vertical" style={{width:'100%'}}>
       {records.error && <Alert type="error" title={records.error.message} />}
       <Input.Search aria-label="搜索审计记录" placeholder="搜索操作、执行人、对象或请求标识" style={{width:'min(100%, 360px)'}} onSearch={value => { setSearch(value); setPage(1) }} />

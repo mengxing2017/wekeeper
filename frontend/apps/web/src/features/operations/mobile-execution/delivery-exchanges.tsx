@@ -1,3 +1,4 @@
+import { ReloadOutlined } from '@ant-design/icons'
 import { DrawerFooter } from '../../../shared/drawer-footer'
 import { useRef } from 'react'
 import { Alert, Button, Card, Drawer, Grid, Popover, Space, Table } from 'antd'
@@ -84,9 +85,7 @@ function DeliveryExchanges() {
     <Card
       title={<Space size={4}>手机执行包记录<Popover trigger="click" content={<div style={{ maxWidth: 320 }}>按执行包传输事实查询，服务端写出不代表手机接收。与自动业务记录独立筛选；查询不会补发。</div>}><Button type="text" aria-label="手机执行包记录说明" icon={<InfoCircleOutlined />} /></Popover></Space>}
       extra={
-        <Button aria-label="刷新" disabled={!!error} onClick={() => void query.refetch()}>
-          刷新
-        </Button>
+        <Button title="刷新" icon={<ReloadOutlined />} aria-label="刷新" disabled={!!error} onClick={() => void query.refetch()} />
       }
     >
       <Space orientation="vertical" className="dispatch-stack">

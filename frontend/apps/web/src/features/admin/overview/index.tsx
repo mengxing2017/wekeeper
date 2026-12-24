@@ -1,3 +1,4 @@
+import { ReloadOutlined } from '@ant-design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Card, Descriptions, Space, Tag, Typography } from 'antd'
 import { getReadiness, getSystemInfo } from './api'
@@ -16,7 +17,7 @@ export function Overview() {
 
   return <Space orientation="vertical" size="large" className="full-width">
     <Alert title="当前为基础骨架" description="已连接应用状态与数据库检查。分发操作请进入运营工作台。" type="info" showIcon />
-    <Card title="服务状态" extra={<Button onClick={refresh} loading={system.isFetching || readiness.isFetching}>刷新</Button>}>
+    <Card title="服务状态" extra={<Button title="刷新" icon={<ReloadOutlined />} aria-label="刷新" onClick={refresh} loading={system.isFetching || readiness.isFetching} />}>
       {system.isPending ? <p role="status">正在连接 API…</p> : system.isError ?
         <Alert title="API 暂不可用" description={system.error.message} type="error" showIcon /> :
         <Descriptions column={{ xs: 1, sm: 3 }} items={[
