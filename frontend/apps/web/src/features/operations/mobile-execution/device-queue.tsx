@@ -12,7 +12,7 @@ import './device-queue.css'
 
 const clientLabels = { wechat: '个人微信', wecom: '企业微信' }
 const sourceLabels = { manual: '手动发送', source_route: '自动接收' }
-const presenceLabels: Record<string, string> = { online: '空闲', offline: '离线', disabled: '已停用', unauthorized: '凭据不可用', connecting: '连接中', suspect: '连接待确认' }
+const presenceLabels: Record<string, string> = { online: '在线 · 无执行占用', offline: '离线', disabled: '已停用', unauthorized: '凭据不可用', connecting: '连接中', suspect: '连接待确认' }
 const filterSelectProps = {
   allowClear: true,
   virtual: false,
@@ -24,6 +24,8 @@ const waitStates: Record<string, { label: string; description: string }> = {
   business_interval: { label: '等待发送间隔', description: '发送间隔尚未满足，到期后自动重评。' },
   business_scheme_wait: { label: '等待业务条件', description: '当前业务条件尚未满足，系统将按计划重评。' },
   quota_wait: { label: '等待额度', description: '当前额度不足，系统将按计划重评。' },
+  awaiting_round_deadline: { label: '等待候选恢复', description: '本轮候选暂不可用。手机恢复后可提前重评；若仍未恢复，则按本轮故障时间结算。' },
+  no_available_authorized_candidate: { label: '等待下一轮评估', description: '本轮已结束，系统将重新评估尚可尝试的授权候选。' },
 }
 
 type QueueEntry = DeviceQueueTarget | DeviceQueueOccupancy
@@ -148,7 +150,7 @@ export function MobileDeviceQueue() {
           </table></div>}
           {(!fetchWaiting || deviceQuery.isSuccess) && !waitingRows?.length && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前范围内没有匹配的等待目标" />}
           {((waitingCount ?? 0) > 20 || waitingPage > 1) && <PaginationControls page={waitingPage} more={(waitingCount ?? 0) > waitingPage * 20} busy={fetchWaiting && deviceQuery.isPending} change={setWaitingPage} subject="等待目标" />}
-          <Alert type="info" title="同一台手机串行执行，不同手机独立并行。任务等待期间不消耗轮询次数。" />
+          <Alert type="info" title="同一台手机串行执行，空出后优先处理较早且当前可发的目标。容量、发送间隔和额度等待不消耗故障轮次。" />
         </Card>
       </div>
     </section>}
@@ -184,7 +186,6 @@ function DeliveryDetail({ entry, deviceName, occupancy, historical }: { entry: Q
       { key: 'status', label: '当前状态', children: status.label },
       { key: 'reason', label: '状态说明', children: status.description },
       ...(waiting ? [
-        { key: 'waiting-rounds', label: '本次等待消耗轮询', children: '0 次' },
         { key: 'rounds', label: '已用轮次', children: entry.completed_rounds },
         { key: 'accepted', label: '受理时间', children: formatDate(entry.accepted_at) },
         { key: 'evaluated', label: '最近评估', children: formatDate(entry.evaluated_at) },
