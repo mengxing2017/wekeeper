@@ -15,6 +15,7 @@ export interface DeviceQueueTarget extends DeviceQueueDelivery {
   item_id:string; task_id:string; attempt_id:string; accepted_at:string; position:number;
   business_unit_id:string|null; business_unit_name:string|null; client_kind:MobileClient; target_name:string; authorization_kind:'manual'|'source_route';
   reason:string; evaluated_at:string; next_retry_at:string|null; completed_rounds:number;
+  eligible_after:string|null; interval_source:'source_not_before'|'attempt_not_before'|'task_send_interval'|null;
   candidate_ids:string[]; intake_id:string|null; configuration_id:string|null;
 }
 export interface DeviceQueueOccupancy extends DeviceQueueDelivery {

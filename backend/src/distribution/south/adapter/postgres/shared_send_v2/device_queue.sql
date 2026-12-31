@@ -10,7 +10,14 @@ WITH matching_devices AS MATERIALIZED (
            task.business_unit_id, unit.name AS business_unit_name, task.authorization_kind, target.search_text AS target_name,
            target.client_kind, ds.reason, ds.next_retry_at, ds.updated_at AS evaluated_at,
            ds.completed_rounds, scope.candidates, intake.id AS intake_id, intake.configuration_id,
-           attempt.id AS attempt_id
+           attempt.id AS attempt_id,
+           CASE WHEN ds.reason = 'business_interval' THEN greatest(attempt.not_before, task.next_eligible_at) END AS eligible_after,
+           CASE WHEN ds.reason = 'business_interval' THEN CASE
+               WHEN attempt.not_before > task.next_eligible_at THEN 'attempt_not_before'
+               WHEN task.next_eligible_at > task.initial_eligible_at THEN 'task_send_interval'
+               WHEN task.authorization_kind = 'source_route' AND task.initial_eligible_at > task.created_at THEN 'source_not_before'
+               ELSE 'attempt_not_before'
+           END END AS interval_source
     FROM mobile_v9_dispatch_state ds
     JOIN mobile_v9_task_items item ON item.id = ds.item_id
     JOIN mobile_v9_tasks task ON task.id = item.task_id
@@ -34,7 +41,7 @@ WITH matching_devices AS MATERIALIZED (
 ), waiting_rows AS (
     SELECT item_id, task_id, accepted_at, position, business_unit_id, business_unit_name, authorization_kind,
            target_name, client_kind, reason, next_retry_at, evaluated_at, completed_rounds,
-           intake_id, configuration_id, attempt_id,
+           intake_id, configuration_id, attempt_id, eligible_after, interval_source,
            coalesce((SELECT jsonb_agg(candidate->'device_id') FROM jsonb_array_elements(candidates) candidate), '[]') AS candidate_ids
     FROM matched_pending
 ), waiting_summary AS (
@@ -98,7 +105,7 @@ SELECT jsonb_build_object(
         'waiting', coalesce((SELECT jsonb_agg(to_jsonb(queue) ORDER BY accepted_at, position, item_id) FROM (
             SELECT item_id, task_id, accepted_at, position, business_unit_id, business_unit_name, authorization_kind,
                    target_name, client_kind, reason, next_retry_at, evaluated_at, completed_rounds,
-                   intake_id, configuration_id, attempt_id,
+                   intake_id, configuration_id, attempt_id, eligible_after, interval_source,
                    (SELECT jsonb_agg(candidate->'device_id') FROM jsonb_array_elements(candidates) candidate) AS candidate_ids
             FROM pending WHERE candidates @> jsonb_build_array(jsonb_build_object('device_id', device.id))
             ORDER BY accepted_at, position, item_id LIMIT 20 OFFSET $9
