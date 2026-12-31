@@ -1,50 +1,108 @@
 use super::*;
-pub(super) async fn quota(
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum BlockReason {
+    ExecutionPaused,
+    OutsideAllowedWindow,
+    QuotaCooldown,
+    QuotaWindowExhausted,
+    QuotaDailyExhausted,
+    ResourceBudgetUnavailable,
+}
+
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Scope {
+    Unit,
+    Device,
+    Target,
+    Binding,
+}
+
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PolicySource {
+    Frozen,
+    Current,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct BusinessBlock {
+    reason: BlockReason,
+    scope: Scope,
+    policy: Option<PolicySource>,
+    eligible_after: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+impl BusinessBlock {
+    pub(super) fn binding() -> Self {
+        Self {
+            reason: BlockReason::ResourceBudgetUnavailable,
+            scope: Scope::Binding,
+            policy: None,
+            eligible_after: None,
+        }
+    }
+
+    pub(super) async fn audit(&self, tx: &mut Tx<'_>, device: Uuid) -> Result<()> {
+        let (kind, reason) = match self.reason {
+            BlockReason::ExecutionPaused => ("business_scheme", "execution_paused"),
+            BlockReason::OutsideAllowedWindow => ("quota", "outside_allowed_window"),
+            BlockReason::QuotaCooldown => ("quota", "quota_cooldown"),
+            BlockReason::QuotaWindowExhausted | BlockReason::QuotaDailyExhausted => {
+                ("quota", "quota_exhausted")
+            }
+            BlockReason::ResourceBudgetUnavailable => ("quota", "resource_budget_unavailable"),
+        };
+        records::check(tx, device, kind, reason, json!(self)).await
+    }
+}
+
+pub(super) async fn business_block(
     tx: &mut Tx<'_>,
     device: Uuid,
     target: Uuid,
     attempt: Uuid,
-    reserve: bool,
-) -> Result<bool> {
-    let p = business_scheme::current_for_attempt(tx, attempt).await?;
-    if p["mode"] != "enabled" {
-        records::check(
+    include_device: bool,
+) -> Result<Option<BusinessBlock>> {
+    let current = business_scheme::current_for_attempt(tx, attempt).await?;
+    if current["mode"] != "enabled" {
+        return Ok(Some(BusinessBlock {
+            reason: BlockReason::ExecutionPaused,
+            scope: Scope::Unit,
+            policy: Some(PolicySource::Current),
+            eligible_after: None,
+        }));
+    }
+    let frozen = frozen_policy(tx, attempt).await?;
+    for (source, policy) in [
+        (PolicySource::Frozen, frozen),
+        (PolicySource::Current, current),
+    ] {
+        if let Some(block) = quota_policy(
             tx,
-            device,
-            "business_scheme",
-            "execution_paused",
-            json!({"business_unit_id":p["business_unit_id"]}),
+            (device, target, attempt),
+            &policy,
+            source,
+            include_device,
         )
-        .await?;
-        return Ok(false);
+        .await?
+        {
+            return Ok(Some(block));
+        }
     }
-    let frozen = Some(business_scheme::frozen_for_attempt(tx, attempt).await?);
-    if let Some(original) = frozen.filter(|p| p.is_object())
-        && !quota_policy(tx, device, target, attempt, &original, false, true).await?
-    {
-        return Ok(false);
-    }
-    if !quota_policy(tx, device, target, attempt, &p, false, true).await? {
-        return Ok(false);
-    }
-    if reserve {
-        quota_policy(tx, device, target, attempt, &p, true, true).await
-    } else {
-        Ok(true)
-    }
+    Ok(None)
 }
 pub(super) async fn frozen_policy(tx: &mut Tx<'_>, attempt: Uuid) -> Result<Value> {
     business_scheme::frozen_for_attempt(tx, attempt).await
 }
 async fn quota_policy(
     tx: &mut Tx<'_>,
-    device: Uuid,
-    target: Uuid,
-    attempt: Uuid,
+    (device, target, attempt): (Uuid, Uuid, Uuid),
     p: &Value,
-    reserve: bool,
+    source: PolicySource,
     include_device: bool,
-) -> Result<bool> {
+) -> Result<Option<BusinessBlock>> {
     let limits: Limits = serde_json::from_value(p["limits"].clone())
         .map_err(|_| Error::Policy("shared_send_policy_invalid"))?;
     limits.validate()?;
@@ -53,52 +111,77 @@ async fn quota_policy(
         .ok_or(Error::Policy("shared_send_policy_invalid"))?;
     let permitted:bool=sqlx::query_scalar("WITH local AS (SELECT clock_timestamp() AT TIME ZONE $1 AS t), n AS (SELECT extract(isodow FROM t)::int AS day,(extract(hour FROM t)*60+extract(minute FROM t))::int AS minute FROM local) SELECT EXISTS(SELECT 1 FROM n,jsonb_array_elements($2::jsonb) w WHERE CASE WHEN (w->>'start_minute')::int<(w->>'end_minute')::int THEN (w->'weekdays') @> to_jsonb(ARRAY[n.day]) AND n.minute>=(w->>'start_minute')::int AND n.minute<(w->>'end_minute')::int ELSE ((w->'weekdays') @> to_jsonb(ARRAY[n.day]) AND n.minute>=(w->>'start_minute')::int) OR ((w->'weekdays') @> to_jsonb(ARRAY[((n.day+5)%7)+1]) AND n.minute<(w->>'end_minute')::int) END)").bind(timezone).bind(&p["allowed_windows"]).fetch_one(&mut **tx).await?;
     if !permitted {
-        records::check(
-            tx,
-            device,
-            "quota",
-            "outside_allowed_window",
-            json!({"timezone":timezone,"allowed_windows":p["allowed_windows"]}),
-        )
-        .await?;
-        return Ok(false);
+        return Ok(Some(BusinessBlock {
+            reason: BlockReason::OutsideAllowedWindow,
+            scope: Scope::Unit,
+            policy: Some(source),
+            eligible_after: None,
+        }));
     }
+    for ((scope, key), limit) in
+        quota_keys(p, device, target)
+            .into_iter()
+            .zip([limits.total, limits.device, limits.target])
+    {
+        if !include_device && matches!(scope, Scope::Device) {
+            continue;
+        }
+        let row = sqlx::query("WITH bounds AS (SELECT statement_timestamp() AS now,date_trunc('day',statement_timestamp() AT TIME ZONE $5) AS local_day),
+            usage AS (SELECT recorded_at FROM mobile_v9_quota_reservations,bounds WHERE dimension_key=$1 AND state<>'released' AND attempt_id<>$4
+                AND recorded_at>=least(local_day AT TIME ZONE $5,now-make_interval(secs=>greatest($2,$3))))
+            SELECT (SELECT count(*) FROM usage WHERE recorded_at>=local_day AT TIME ZONE $5) AS daily,
+                (local_day+interval '1 day') AT TIME ZONE $5 AS next_day,
+                (SELECT recorded_at+make_interval(secs=>$2) FROM usage WHERE recorded_at>now-make_interval(secs=>$2)
+                    ORDER BY recorded_at DESC OFFSET ($6::bigint-1) LIMIT 1) AS window_end,
+                (SELECT max(recorded_at)+make_interval(secs=>$3) FROM usage WHERE recorded_at>now-make_interval(secs=>$3)) AS cooldown_end FROM bounds")
+            .bind(key).bind(limit.window_seconds as f64).bind(limit.interval_seconds as f64).bind(attempt).bind(timezone).bind(limit.max_calls)
+            .fetch_one(&mut **tx).await?;
+        let daily_end =
+            (row.get::<i64, _>("daily") >= limit.daily_max_calls).then(|| row.get("next_day"));
+        let rolling_end = row.get("window_end");
+        let cooldown_end = row.get("cooldown_end");
+        let reason = if daily_end.is_some() {
+            BlockReason::QuotaDailyExhausted
+        } else if Option::<chrono::DateTime<chrono::Utc>>::is_some(&rolling_end) {
+            BlockReason::QuotaWindowExhausted
+        } else if Option::<chrono::DateTime<chrono::Utc>>::is_some(&cooldown_end) {
+            BlockReason::QuotaCooldown
+        } else {
+            continue;
+        };
+        return Ok(Some(BusinessBlock {
+            reason,
+            scope,
+            policy: Some(source),
+            eligible_after: daily_end.max(rolling_end).max(cooldown_end),
+        }));
+    }
+    Ok(None)
+}
 
-    let unit = p["business_unit_id"]
+fn quota_keys(policy: &Value, device: Uuid, target: Uuid) -> [(Scope, String); 3] {
+    let unit = policy["business_unit_id"]
         .as_str()
         .map(|id| format!("unit:{id}"))
         .unwrap_or_else(|| "unassigned_manual".into());
-    let keys = [
-        (format!("{unit}:total"), limits.total),
-        (format!("{unit}:device:{device}"), limits.device),
-        (format!("{unit}:target:{target}"), limits.target),
-    ];
-    for (key, l) in keys
-        .iter()
-        .filter(|(key, _)| include_device || !key.contains(":device:"))
-    {
-        let row=sqlx::query("SELECT count(*) FILTER (WHERE recorded_at>clock_timestamp()-make_interval(secs=>$2::double precision)) AS used,coalesce(bool_or(recorded_at>clock_timestamp()-make_interval(secs=>$3::double precision)),false) AS cooling FROM mobile_v9_quota_reservations WHERE dimension_key=$1 AND state<>'released' AND attempt_id<>$4 AND (recorded_at>clock_timestamp()-make_interval(secs=>greatest($2::double precision,$3::double precision)))").bind(key).bind(l.window_seconds as f64).bind(l.interval_seconds as f64).bind(attempt).fetch_one(&mut **tx).await?;
-        let daily:i64=sqlx::query_scalar("SELECT count(*) FROM mobile_v9_quota_reservations WHERE dimension_key=$1 AND state<>'released' AND attempt_id<>$2 AND (recorded_at>=(date_trunc('day',clock_timestamp() AT TIME ZONE $3) AT TIME ZONE $3))").bind(key).bind(attempt).bind(timezone).fetch_one(&mut **tx).await?;
-        if daily >= l.daily_max_calls
-            || row.get::<i64, _>("used") >= l.max_calls
-            || row.get::<bool, _>("cooling")
-        {
-            let reason = if row.get::<bool, _>("cooling") {
-                "quota_cooldown"
-            } else {
-                "quota_exhausted"
-            };
-            records::check(tx,device,"quota",reason,json!({"dimension":key,"used":row.get::<i64,_>("used"),"daily_used":daily,"max_calls":l.max_calls,"daily_max":l.daily_max_calls,"interval_seconds":l.interval_seconds,"window_seconds":l.window_seconds})).await?;
-            return Ok(false);
-        }
-    }
-    if !reserve {
-        return Ok(true);
-    }
-    for (key, _) in keys {
+    [
+        (Scope::Unit, format!("{unit}:total")),
+        (Scope::Device, format!("{unit}:device:{device}")),
+        (Scope::Target, format!("{unit}:target:{target}")),
+    ]
+}
+
+pub(super) async fn reserve(
+    tx: &mut Tx<'_>,
+    device: Uuid,
+    target: Uuid,
+    attempt: Uuid,
+) -> Result<()> {
+    let policy = business_scheme::current_for_attempt(tx, attempt).await?;
+    for (_, key) in quota_keys(&policy, device, target) {
         sqlx::query("INSERT INTO mobile_v9_quota_reservations(attempt_id,dimension_key,state) VALUES($1,$2,'reserved') ON CONFLICT(attempt_id,dimension_key) DO UPDATE SET state='reserved',recorded_at=clock_timestamp() WHERE mobile_v9_quota_reservations.state='released'").bind(attempt).bind(key).execute(&mut **tx).await?;
     }
-    Ok(true)
+    Ok(())
 }
 pub(super) async fn write(
     repo: &Repository,
@@ -168,22 +251,4 @@ pub(super) async fn write(
     .await?;
     tx.commit().await?;
     Ok(result)
-}
-
-pub(super) async fn business_wait(
-    tx: &mut Tx<'_>,
-    device: Uuid,
-    target: Uuid,
-    attempt: Uuid,
-) -> Result<bool> {
-    let current = business_scheme::current_for_attempt(tx, attempt).await?;
-    if current["mode"] != "enabled" {
-        return Ok(true);
-    }
-    for p in [frozen_policy(tx, attempt).await?, current] {
-        if !quota_policy(tx, device, target, attempt, &p, false, false).await? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }

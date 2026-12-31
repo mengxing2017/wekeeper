@@ -5,10 +5,15 @@ WITH matching_devices AS MATERIALIZED (
     WHERE ($1::uuid IS NULL OR device.id = $1)
       AND ($10::text IS NULL OR strpos(lower(device.name), lower($10)) > 0
            OR strpos(device.id::text, lower($10)) > 0)
+), idle_devices AS MATERIALIZED (
+    SELECT device.id FROM matching_devices device WHERE device.presence = 'online'
+      AND NOT EXISTS (SELECT 1 FROM mobile_device_execution_occupancy occupancy WHERE occupancy.device_id = device.id)
 ), pending AS MATERIALIZED (
     SELECT ds.item_id, task.id AS task_id, task.created_at AS accepted_at, item.position,
            task.business_unit_id, unit.name AS business_unit_name, task.authorization_kind, target.search_text AS target_name,
-           target.client_kind, ds.reason, ds.next_retry_at, ds.updated_at AS evaluated_at,
+           target.client_kind, ds.reason, ds.next_retry_at, ds.evaluated_at, ds.updated_at AS state_updated_at,
+           CASE WHEN ds.state = 'waiting_resources' AND ds.reason IN ('business_scheme_wait', 'quota_wait')
+                THEN ds.wait_detail END AS wait_detail,
            ds.completed_rounds, scope.candidates, intake.id AS intake_id, intake.configuration_id,
            attempt.id AS attempt_id,
            CASE WHEN ds.reason = 'business_interval' THEN greatest(attempt.not_before, task.next_eligible_at) END AS eligible_after,
@@ -40,8 +45,10 @@ WITH matching_devices AS MATERIALIZED (
                   WHERE candidates @> jsonb_build_array(jsonb_build_object('device_id', device.id)))
 ), waiting_rows AS (
     SELECT item_id, task_id, accepted_at, position, business_unit_id, business_unit_name, authorization_kind,
-           target_name, client_kind, reason, next_retry_at, evaluated_at, completed_rounds,
+           target_name, client_kind, reason, next_retry_at, evaluated_at, state_updated_at, wait_detail, completed_rounds,
            intake_id, configuration_id, attempt_id, eligible_after, interval_source,
+           reason = 'device_capacity_wait' AND EXISTS (SELECT 1 FROM idle_devices device
+               WHERE candidates @> jsonb_build_array(jsonb_build_object('device_id', device.id))) AS capacity_recheck_pending,
            coalesce((SELECT jsonb_agg(candidate->'device_id') FROM jsonb_array_elements(candidates) candidate), '[]') AS candidate_ids
     FROM matched_pending
 ), waiting_summary AS (
@@ -50,7 +57,8 @@ WITH matching_devices AS MATERIALIZED (
            count(*) FILTER (WHERE reason IN ('business_interval', 'business_scheme_wait', 'quota_wait')) AS business
     FROM matched_pending
 ), occupied AS MATERIALIZED (
-    SELECT DISTINCT ON (grant_row.device_id) grant_row.id, grant_row.device_id, grant_row.attempt_id, grant_row.assigned_at, grant_row.execute_before,
+    SELECT DISTINCT ON (grant_row.device_id) grant_row.id, grant_row.device_id, grant_row.attempt_id, grant_row.assigned_at,
+           occupancy.execute_before, occupancy.reported_busy,
            grant_row.receipt_deadline_at, grant_row.result_deadline_at, grant_row.accepted_at, grant_row.state, grant_row.kind,
            item.id AS item_id, task.id AS task_id, task.business_unit_id, unit.name AS business_unit_name,
            task.authorization_kind, plan.plan->>'target_name' AS target_name, plan.plan->>'client_kind' AS client_kind,
@@ -84,7 +92,7 @@ SELECT jsonb_build_object(
         SELECT * FROM waiting_rows ORDER BY accepted_at, position, item_id LIMIT 20 OFFSET $9
     ) queue), '[]') ELSE '[]'::jsonb END,
     'summary', jsonb_build_object(
-        'in_progress', (SELECT count(*) FROM occupied WHERE matches_filter AND kind = 'send' AND state = 'active'),
+        'in_progress', (SELECT count(*) FROM occupied WHERE matches_filter AND kind = 'send' AND state = 'active' AND NOT reported_busy),
         'capacity_waiting', waiting_summary.capacity,
         'business_waiting', waiting_summary.business
     ),
@@ -95,7 +103,7 @@ SELECT jsonb_build_object(
             'execution_id', occupancy.id, 'attempt_id', occupancy.attempt_id, 'assigned_at', occupancy.assigned_at,
             'execute_before', occupancy.execute_before, 'receipt_deadline_at', occupancy.receipt_deadline_at,
             'result_deadline_at', occupancy.result_deadline_at, 'accepted_at', occupancy.accepted_at,
-            'state', occupancy.state, 'kind', occupancy.kind, 'matches_filter', occupancy.matches_filter,
+            'state', occupancy.state, 'kind', occupancy.kind, 'matches_filter', occupancy.matches_filter, 'reported_busy', occupancy.reported_busy,
             'item_id', occupancy.item_id, 'task_id', occupancy.task_id, 'target_name', occupancy.target_name,
             'client_kind', occupancy.client_kind, 'authorization_kind', occupancy.authorization_kind,
             'business_unit_id', occupancy.business_unit_id, 'business_unit_name', occupancy.business_unit_name,
@@ -104,8 +112,9 @@ SELECT jsonb_build_object(
         'waiting_count', (SELECT count(*) FROM pending WHERE candidates @> jsonb_build_array(jsonb_build_object('device_id', device.id))),
         'waiting', coalesce((SELECT jsonb_agg(to_jsonb(queue) ORDER BY accepted_at, position, item_id) FROM (
             SELECT item_id, task_id, accepted_at, position, business_unit_id, business_unit_name, authorization_kind,
-                   target_name, client_kind, reason, next_retry_at, evaluated_at, completed_rounds,
+                   target_name, client_kind, reason, next_retry_at, evaluated_at, state_updated_at, wait_detail, completed_rounds,
                    intake_id, configuration_id, attempt_id, eligible_after, interval_source,
+                   reason = 'device_capacity_wait' AND device.id IN (SELECT id FROM idle_devices) AS capacity_recheck_pending,
                    (SELECT jsonb_agg(candidate->'device_id') FROM jsonb_array_elements(candidates) candidate) AS candidate_ids
             FROM pending WHERE candidates @> jsonb_build_array(jsonb_build_object('device_id', device.id))
             ORDER BY accepted_at, position, item_id LIMIT 20 OFFSET $9

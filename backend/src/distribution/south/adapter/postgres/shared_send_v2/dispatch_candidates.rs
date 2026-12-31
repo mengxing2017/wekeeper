@@ -106,22 +106,17 @@ async fn older_ready_target(tx: &mut Tx<'_>, row: &Value, device: Uuid) -> Resul
                 }
                 Err(error) => return Err(error),
             }
-            if !device::business_wait(
+            if device::business_block(
                 tx,
                 device,
                 uid(&pending, "target_id")?,
                 uid(&pending, "id")?,
+                true,
             )
             .await?
-                && device::quota(
-                    tx,
-                    device,
-                    uid(&pending, "target_id")?,
-                    uid(&pending, "id")?,
-                    false,
-                )
-                .await?
-                && dispatch::ready(tx, snapshot, pending_item).await? == CandidateReadiness::Ready
+            .is_none()
+                && dispatch::ready(tx, snapshot, pending_item, false).await?
+                    == CandidateReadiness::Ready
             {
                 return Ok(true);
             }
@@ -185,8 +180,8 @@ pub(super) async fn reconcile(
     let mut pending_devices = Vec::new();
     let mut available = Vec::new();
     let mut capacity_wait = false;
-    let mut business_wait = false;
-    let mut quota_wait = false;
+    let mut business_wait = None;
+    let mut quota_wait = None;
     let mut fairness_wait = false;
     for offset in 0..approved.len() {
         let snapshot = &approved[(origin + offset) % approved.len()];
@@ -265,12 +260,20 @@ pub(super) async fn reconcile(
             }
             Err(error) => return Err(error),
         }
-        if device::business_wait(tx, device, uid(row, "target_id")?, attempt).await? {
+        if let Some(block) =
+            device::business_block(tx, device, uid(row, "target_id")?, attempt, false).await?
+        {
+            block.audit(tx, device).await?;
             pending_devices.push(device);
-            business_wait = true;
+            business_wait.get_or_insert(block);
             continue;
         }
-        let readiness = dispatch::ready(tx, candidate, item).await?;
+        let readiness = dispatch::ready(tx, candidate, item, true).await?;
+        if readiness.reason() == "resource_budget_unavailable" {
+            pending_devices.push(device);
+            quota_wait.get_or_insert_with(device::BusinessBlock::binding);
+            continue;
+        }
         if matches!(readiness, CandidateReadiness::Unavailable(_)) {
             if dispatch_recovery::recoverable(readiness.reason()) {
                 dispatch_recovery::remember(tx, item, device, readiness.reason()).await?;
@@ -286,9 +289,12 @@ pub(super) async fn reconcile(
             .await?;
             continue;
         }
-        if !device::quota(tx, device, uid(row, "target_id")?, attempt, false).await? {
+        if let Some(block) =
+            device::business_block(tx, device, uid(row, "target_id")?, attempt, true).await?
+        {
+            block.audit(tx, device).await?;
             pending_devices.push(device);
-            quota_wait = true;
+            quota_wait.get_or_insert(block);
             continue;
         }
         if readiness == CandidateReadiness::CapacityWait {
@@ -369,7 +375,18 @@ pub(super) async fn reconcile(
                 resume_round(tx, item).await?;
                 return dispatch::status(tx, item, "executing", "awaiting_receipt").await;
             }
-            Some(reason)
+            Some(push::Blocked::Business(block)) => {
+                sqlx::query("ROLLBACK TO SAVEPOINT dispatch_candidate")
+                    .execute(&mut **tx)
+                    .await?;
+                sqlx::query("RELEASE SAVEPOINT dispatch_candidate")
+                    .execute(&mut **tx)
+                    .await?;
+                block.audit(tx, device).await?;
+                pending_devices.push(device);
+                quota_wait.get_or_insert(block);
+            }
+            Some(push::Blocked::Other(reason))
                 if !early && reason != "device_busy" && !dispatch_recovery::recoverable(reason) =>
             {
                 sqlx::query("RELEASE SAVEPOINT dispatch_candidate")
@@ -378,7 +395,7 @@ pub(super) async fn reconcile(
                 pause_round(tx, item).await?;
                 return dispatch::status(tx, item, "assigned", reason).await;
             }
-            Some(reason) => {
+            Some(push::Blocked::Other(reason)) => {
                 sqlx::query("ROLLBACK TO SAVEPOINT dispatch_candidate")
                     .execute(&mut **tx)
                     .await?;
@@ -403,7 +420,8 @@ pub(super) async fn reconcile(
         }
     }
     dispatch_recovery::defer(tx, item, recovered).await?;
-    if early && !(capacity_wait || business_wait || fairness_wait || quota_wait) {
+    if early && !(capacity_wait || business_wait.is_some() || fairness_wait || quota_wait.is_some())
+    {
         return Ok(());
     }
     if early {
@@ -416,18 +434,18 @@ pub(super) async fn reconcile(
         .bind(&pending_devices)
         .execute(&mut **tx)
         .await?;
-    if capacity_wait || business_wait || fairness_wait || quota_wait {
+    if capacity_wait || business_wait.is_some() || fairness_wait || quota_wait.is_some() {
         pause_round(tx, item).await?;
-        let reason = if capacity_wait {
-            "device_capacity_wait"
+        let (reason, detail) = if capacity_wait {
+            ("device_capacity_wait", None)
         } else if fairness_wait {
-            "fairness_queue_wait"
-        } else if quota_wait {
-            "quota_wait"
+            ("fairness_queue_wait", None)
+        } else if quota_wait.is_some() {
+            ("quota_wait", quota_wait)
         } else {
-            "business_scheme_wait"
+            ("business_scheme_wait", business_wait)
         };
-        return dispatch::status(tx, item, "waiting_resources", reason).await;
+        return dispatch::status_with_detail(tx, item, "waiting_resources", reason, detail).await;
     }
     if !approved.iter().any(|snapshot| {
         choices.iter().any(|candidate| {

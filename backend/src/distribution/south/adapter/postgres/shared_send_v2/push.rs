@@ -2,7 +2,12 @@
 use super::*;
 use crate::distribution::domain::shared_mobile::execution::GrantRequest;
 
-pub(super) async fn prepare(tx: &mut Tx<'_>, attempt: Uuid) -> Result<Option<&'static str>> {
+pub(super) enum Blocked {
+    Business(device::BusinessBlock),
+    Other(&'static str),
+}
+
+pub(super) async fn prepare(tx: &mut Tx<'_>, attempt: Uuid) -> Result<Option<Blocked>> {
     let device: Uuid = sqlx::query_scalar("SELECT p.device_id FROM mobile_v9_attempts a JOIN mobile_v9_plans p ON p.id=a.plan_id WHERE a.id=$1")
         .bind(attempt).fetch_one(&mut **tx).await?;
     // Serialize delivery on this phone; credentials and runtime belong to this connection.
@@ -21,7 +26,7 @@ pub(super) async fn prepare(tx: &mut Tx<'_>, attempt: Uuid) -> Result<Option<&'s
             json!({"attempt_id":attempt}),
         )
         .await?;
-        return Ok(Some("delivery_connection_unavailable"));
+        return Ok(Some(Blocked::Other("delivery_connection_unavailable")));
     };
     let c = Credential {
         device_id: device,
@@ -41,17 +46,22 @@ pub(super) async fn prepare(tx: &mut Tx<'_>, attempt: Uuid) -> Result<Option<&'s
     {
         Ok(value) => value,
         Err(Error::Policy(reason @ "execution_credential_renewal_required")) => {
-            return Ok(Some(reason));
+            return Ok(Some(Blocked::Other(reason)));
         }
         Err(error) => return Err(error),
     };
     if value["state"] != "granted" {
-        return Ok(Some(match value["reason"].as_str() {
+        if let Some(detail) = value.get("wait_detail") {
+            let block = serde_json::from_value(detail.clone()).map_err(|_| Error::Conflict)?;
+            return Ok(Some(Blocked::Business(block)));
+        }
+        return Ok(Some(Blocked::Other(match value["reason"].as_str() {
             Some("device_busy") => "device_busy",
             Some("plan_dependency_changed") => "plan_dependency_changed",
             Some("candidate_execution_finished") => "candidate_execution_finished",
+            Some("execution_window_too_short") => "execution_window_too_short",
             _ => "delivery_conditions_unmet",
-        }));
+        })));
     }
     let id = uid(&value, "id")?;
     sqlx::query("INSERT INTO mobile_execution_delivery_outbox(execution_id) VALUES($1)")

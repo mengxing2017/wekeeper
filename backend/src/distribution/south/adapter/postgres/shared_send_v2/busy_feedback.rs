@@ -79,16 +79,19 @@ pub(in crate::distribution::south::adapter::postgres) async fn reject(
         .bind(execution).execute(&mut **tx).await?;
     sqlx::query("UPDATE mobile_v9_attempts SET state='invalidated',invalidation_reason='device_busy',invalidated_at=clock_timestamp(),revision=revision+1 WHERE id=$1")
         .bind(attempt).execute(&mut **tx).await?;
-    sqlx::query("UPDATE mobile_v9_quota_reservations SET state='released' WHERE attempt_id=$1 AND state='reserved'")
-        .bind(attempt).execute(&mut **tx).await?;
+    if sqlx::query("UPDATE mobile_v9_quota_reservations SET state='released' WHERE attempt_id=$1 AND state='reserved'")
+        .bind(attempt).execute(&mut **tx).await?.rows_affected() > 0 {
+        dispatch::wake_business_queue(tx, attempt).await?;
+    }
     send_interval::refresh(tx, execution).await?;
-    sqlx::query("INSERT INTO mobile_execution_slot_feedback(execution_id,device_id,blocked_until)
+    sqlx::query(
+        "INSERT INTO mobile_execution_slot_feedback(execution_id,device_id,blocked_until)
          SELECT id,device_id,clock_timestamp()+interval '600 seconds' FROM mobile_execution_grants
-         WHERE id=$1 AND result_id IS NULL
-         ON CONFLICT(execution_id) DO UPDATE SET blocked_until=EXCLUDED.blocked_until
-         WHERE mobile_execution_slot_feedback.released_at IS NULL
-           AND (mobile_execution_slot_feedback.blocked_until IS NULL OR mobile_execution_slot_feedback.blocked_until<=clock_timestamp())")
-        .bind(blocker).execute(&mut **tx).await?;
+         WHERE id=$1 ON CONFLICT(execution_id) DO NOTHING",
+    )
+    .bind(blocker)
+    .execute(&mut **tx)
+    .await?;
     dispatch_candidates::pause_round_at(tx, item, Some(assigned_at)).await?;
     dispatch::status(tx, item, "waiting_resources", "device_capacity_wait").await?;
     sqlx::query("UPDATE mobile_v9_dispatch_state SET deferred_candidate_ids=CASE WHEN $2=ANY(deferred_candidate_ids) THEN deferred_candidate_ids ELSE array_append(deferred_candidate_ids,$2) END,next_retry_at=clock_timestamp() WHERE item_id=$1")
@@ -118,22 +121,9 @@ pub(in crate::distribution::south::adapter::postgres) async fn release(
 }
 
 pub(super) async fn expire(tx: &mut Tx<'_>) -> Result<()> {
-    let devices: Vec<Uuid> = sqlx::query_scalar("WITH expired AS (UPDATE mobile_execution_slot_feedback SET blocked_until=NULL WHERE blocked_until<=clock_timestamp() RETURNING device_id) SELECT DISTINCT device_id FROM expired")
+    let devices: Vec<Uuid> = sqlx::query_scalar("WITH expired AS (UPDATE mobile_execution_slot_feedback SET expired_at=clock_timestamp(),blocked_until=NULL WHERE blocked_until<=clock_timestamp() RETURNING device_id) SELECT DISTINCT device_id FROM expired")
         .fetch_all(&mut **tx).await?;
     for device in devices {
-        dispatch::wake_device_queue(tx, device).await?;
-    }
-    Ok(())
-}
-
-pub(super) async fn result_releases_slot(
-    tx: &mut Tx<'_>,
-    device: Uuid,
-    execution: Uuid,
-) -> Result<()> {
-    if sqlx::query("UPDATE mobile_execution_slot_feedback SET blocked_until=NULL,released_at=clock_timestamp() WHERE execution_id=$1 AND released_at IS NULL")
-        .bind(execution).execute(&mut **tx).await?.rows_affected() > 0
-    {
         dispatch::wake_device_queue(tx, device).await?;
     }
     Ok(())

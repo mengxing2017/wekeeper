@@ -4,6 +4,7 @@ use crate::distribution::domain::shared_mobile::candidate_scheduling::CandidateR
 use crate::distribution::domain::shared_mobile::execution::{
     dispatch_terminal, replacement_reason,
 };
+use chrono::{DateTime, Utc};
 impl Repository {
     pub async fn reconcile_dispatch(&self) -> Result<()> {
         {
@@ -22,22 +23,31 @@ impl Repository {
             "WITH recovery AS MATERIALIZED (
                  SELECT item_id, min(probe_after) AS due_at, accepted_at, position
                  FROM mobile_v9_ready_recoveries GROUP BY item_id, accepted_at, position
+             ), free_devices AS MATERIALIZED (
+                 SELECT p.id, s.credential_generation FROM device_control_presence p JOIN device_control_sessions s ON s.device_id=p.id
+                 WHERE p.state='online' AND s.connected AND s.transport='wss' AND s.runtime_epoch IS NOT NULL
+                   AND NOT EXISTS (SELECT 1 FROM mobile_device_execution_occupancy o WHERE o.device_id=p.id)
              ), due AS (
                  SELECT ds.item_id, ds.next_retry_at AS due_at,
                         CASE WHEN ds.reason IN ('device_capacity_wait','fairness_queue_wait') THEN 1 ELSE 0 END AS lane,
-                        NULL::timestamptz AS accepted_at, NULL::integer AS position
+                        NULL::timestamptz AS accepted_at, NULL::integer AS position,
+                        CASE WHEN ds.reason IN ('device_capacity_wait','fairness_queue_wait') THEN EXISTS (
+                             SELECT 1 FROM mobile_v9_dispatch_scopes sc JOIN free_devices d
+                             ON sc.candidates @> jsonb_build_array(jsonb_build_object('device_id',d.id,'credential_generation',d.credential_generation))
+                             WHERE sc.item_id=ds.item_id
+                        ) ELSE false END AS free_candidate
                  FROM mobile_v9_dispatch_state ds
                  WHERE ds.next_retry_at<=statement_timestamp()
                    AND ds.state NOT IN ('completed','stopped','confirmation_expired','dispatch_failed')
                    AND NOT EXISTS (SELECT 1 FROM recovery WHERE item_id=ds.item_id)
                  UNION ALL
-                 SELECT item_id, due_at, 2, accepted_at, position FROM recovery
+                 SELECT item_id, due_at, 2, accepted_at, position, false FROM recovery
              ), ordered AS (
-                 SELECT *, row_number() OVER (PARTITION BY lane ORDER BY accepted_at,position,due_at,item_id) AS ordinal
+                 SELECT *, row_number() OVER (PARTITION BY lane ORDER BY free_candidate DESC,accepted_at,position,due_at,item_id) AS ordinal
                  FROM due
              )
              SELECT item_id FROM ordered
-             ORDER BY ordinal>33, CASE WHEN lane=2 THEN accepted_at ELSE due_at END, position, item_id
+             ORDER BY ordinal>33, free_candidate DESC, CASE WHEN lane=2 THEN accepted_at ELSE due_at END, position, item_id
              LIMIT 100",
         )
         .fetch_all(&self.0)
@@ -54,8 +64,9 @@ impl Repository {
                 .execute(&mut *tx)
                 .await?;
             // The due set may have changed before this writer acquired the lock.
-            let scheduled: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mobile_v9_dispatch_state WHERE item_id=$1 AND next_retry_at<=clock_timestamp() AND state NOT IN ('completed','stopped','confirmation_expired','dispatch_failed'))")
-                .bind(id).fetch_one(&mut *tx).await?;
+            let due: Option<(DateTime<Utc>, Option<DateTime<Utc>>)> = sqlx::query_as("SELECT next_retry_at,capacity_woken_at FROM mobile_v9_dispatch_state WHERE item_id=$1 AND next_retry_at<=clock_timestamp() AND state NOT IN ('completed','stopped','confirmation_expired','dispatch_failed')")
+                .bind(id).fetch_optional(&mut *tx).await?;
+            let scheduled = due.is_some();
             if !scheduled {
                 let recoverable: bool = sqlx::query_scalar(
                     "SELECT EXISTS(SELECT 1 FROM mobile_v9_ready_recoveries WHERE item_id=$1)",
@@ -72,7 +83,27 @@ impl Repository {
                 records::context(&mut tx, "wekeeper.mobile_operation", op).await?;
             }
             match reconcile(&mut tx, id).await {
-                Ok(()) => tx.commit().await?,
+                Ok(()) => {
+                    let timing = if let Some((_, Some(_))) = due {
+                        sqlx::query_as::<_, (DateTime<Utc>, bool)>("SELECT ds.evaluated_at,EXISTS(SELECT 1 FROM mobile_v9_attempts a JOIN mobile_execution_grants g ON g.attempt_id=a.id WHERE a.item_id=ds.item_id AND a.current AND g.assigned_at>=transaction_timestamp()) FROM mobile_v9_dispatch_state ds WHERE ds.item_id=$1")
+                            .bind(id).fetch_optional(&mut *tx).await?
+                    } else {
+                        None
+                    };
+                    tx.commit().await?;
+                    if let Some((deadline, released)) = due {
+                        let committed_at = Utc::now();
+                        let overdue_ms = (committed_at - deadline).num_milliseconds().max(0);
+                        if let (Some(released), Some((evaluated, granted))) = (released, timing) {
+                            tracing::debug!(item=%id, overdue_ms,
+                                release_to_evaluation_ms=(evaluated-released).num_milliseconds().max(0),
+                                release_to_grant_commit_ms=?granted.then(|| (committed_at-released).num_milliseconds().max(0)),
+                                "mobile capacity rechecked");
+                        } else {
+                            tracing::debug!(item=%id, overdue_ms, "mobile dispatch rechecked");
+                        }
+                    }
+                }
                 Err(error) => {
                     tx.rollback().await?;
                     let mut retry = self.0.begin().await?;
@@ -95,12 +126,52 @@ impl Repository {
     }
 }
 pub(super) async fn wake_device_queue(tx: &mut Tx<'_>, device: Uuid) -> Result<()> {
-    sqlx::query("WITH waiting AS (SELECT ds.item_id FROM mobile_v9_dispatch_state ds JOIN mobile_v9_dispatch_scopes sc ON sc.item_id=ds.item_id WHERE ds.state='waiting_resources' AND ds.reason IN ('device_capacity_wait','fairness_queue_wait') AND ds.infrastructure_failures=0 AND sc.candidates @> jsonb_build_array(jsonb_build_object('device_id',$1::uuid)) FOR UPDATE OF ds SKIP LOCKED) UPDATE mobile_v9_dispatch_state ds SET next_retry_at=least(ds.next_retry_at,clock_timestamp()) FROM waiting WHERE ds.item_id=waiting.item_id")
+    sqlx::query("WITH waiting AS (SELECT ds.item_id FROM mobile_v9_dispatch_state ds JOIN mobile_v9_dispatch_scopes sc ON sc.item_id=ds.item_id WHERE ds.state='waiting_resources' AND ds.reason IN ('device_capacity_wait','fairness_queue_wait') AND ds.infrastructure_failures=0 AND sc.candidates @> jsonb_build_array(jsonb_build_object('device_id',$1::uuid)) AND NOT EXISTS (SELECT 1 FROM mobile_device_execution_occupancy WHERE device_id=$1) ORDER BY ds.next_retry_at,ds.item_id LIMIT 100 FOR UPDATE OF ds SKIP LOCKED) UPDATE mobile_v9_dispatch_state ds SET next_retry_at=least(ds.next_retry_at,statement_timestamp()),capacity_woken_at=coalesce(ds.capacity_woken_at,statement_timestamp()) FROM waiting WHERE ds.item_id=waiting.item_id")
         .bind(device).execute(&mut **tx).await?;
     Ok(())
 }
+pub(super) async fn wake_business_queue(tx: &mut Tx<'_>, attempt: Uuid) -> Result<()> {
+    sqlx::query("WITH released AS MATERIALIZED (
+        SELECT item.target_id,plan.device_id,charge.budget_root,quota.dimension_key AS unit_key
+        FROM mobile_v9_attempts a JOIN mobile_v9_task_items item ON item.id=a.item_id
+        JOIN mobile_v9_plans plan ON plan.id=a.plan_id
+        JOIN mobile_v9_quota_reservations quota ON quota.attempt_id=a.id AND quota.dimension_key LIKE '%:total'
+        LEFT JOIN mobile_execution_grants grant_row ON grant_row.attempt_id=a.id
+        LEFT JOIN mobile_execution_resource_charges charge ON charge.execution_id=grant_row.id
+        WHERE a.id=$1
+    ), waiting AS (
+        SELECT ds.item_id FROM mobile_v9_dispatch_state ds
+        JOIN mobile_v9_task_items i ON i.id=ds.item_id JOIN mobile_v9_tasks t ON t.id=i.task_id
+        JOIN mobile_v9_dispatch_scopes sc ON sc.item_id=i.id
+        WHERE ds.state='waiting_resources' AND ds.reason IN ('business_scheme_wait','quota_wait')
+          AND ds.infrastructure_failures=0 AND ds.next_retry_at>statement_timestamp()
+          AND EXISTS (SELECT 1 FROM released r WHERE CASE
+                WHEN ds.wait_detail->>'scope'='binding' THEN EXISTS (
+                    SELECT 1 FROM jsonb_array_elements(sc.candidates) candidate JOIN mobile_device_target_bindings binding
+                    ON binding.id=(candidate->>'binding_id')::uuid WHERE binding.budget_root=r.budget_root)
+                WHEN ds.wait_detail->>'reason' IN ('execution_paused','outside_allowed_window') THEN false
+                ELSE r.unit_key=coalesce('unit:'||t.business_unit_id::text,'unassigned_manual')||':total'
+                    AND CASE ds.wait_detail->>'scope'
+                        WHEN 'target' THEN i.target_id=r.target_id
+                        WHEN 'device' THEN sc.candidates @> jsonb_build_array(jsonb_build_object('device_id',r.device_id))
+                        ELSE true END
+              END)
+        ORDER BY t.created_at,i.position,ds.item_id LIMIT 100 FOR UPDATE OF ds SKIP LOCKED
+    ) UPDATE mobile_v9_dispatch_state ds SET next_retry_at=statement_timestamp() FROM waiting WHERE ds.item_id=waiting.item_id")
+        .bind(attempt).execute(&mut **tx).await?;
+    Ok(())
+}
 pub(super) async fn status(tx: &mut Tx<'_>, item: Uuid, state: &str, reason: &str) -> Result<()> {
-    sqlx::query("UPDATE mobile_v9_dispatch_state SET revision=revision+CASE WHEN (state,reason) IS DISTINCT FROM ($2,$3) THEN 1 ELSE 0 END,state=$2,reason=$3,infrastructure_failures=0,next_retry_at=CASE WHEN $2 IN ('completed','stopped','confirmation_expired','dispatch_failed') THEN NULL ELSE clock_timestamp()+interval '5 seconds' END,finished_at=CASE WHEN $2 IN ('completed','stopped','confirmation_expired','dispatch_failed') THEN coalesce(finished_at,clock_timestamp()) ELSE finished_at END,updated_at=clock_timestamp() WHERE item_id=$1").bind(item).bind(state).bind(reason).execute(&mut **tx).await?;
+    status_with_detail(tx, item, state, reason, None).await
+}
+pub(super) async fn status_with_detail(
+    tx: &mut Tx<'_>,
+    item: Uuid,
+    state: &str,
+    reason: &str,
+    detail: Option<device::BusinessBlock>,
+) -> Result<()> {
+    sqlx::query("UPDATE mobile_v9_dispatch_state SET revision=revision+CASE WHEN (state,reason,wait_detail) IS DISTINCT FROM ($2,$3,$4) THEN 1 ELSE 0 END,state=$2,reason=$3,wait_detail=$4,infrastructure_failures=0,next_retry_at=CASE WHEN $2 IN ('completed','stopped','confirmation_expired','dispatch_failed') THEN NULL ELSE clock_timestamp()+interval '5 seconds' END,finished_at=CASE WHEN $2 IN ('completed','stopped','confirmation_expired','dispatch_failed') THEN coalesce(finished_at,clock_timestamp()) ELSE finished_at END,updated_at=CASE WHEN (state,reason,wait_detail) IS DISTINCT FROM ($2,$3,$4) THEN clock_timestamp() ELSE updated_at END WHERE item_id=$1").bind(item).bind(state).bind(reason).bind(detail.map(|block| json!(block))).execute(&mut **tx).await?;
     if dispatch_terminal(state) {
         dispatch_recovery::forget(tx, item, None).await?;
     }
@@ -118,6 +189,7 @@ pub(super) async fn ready(
     tx: &mut Tx<'_>,
     candidate: &Value,
     item: Uuid,
+    observe: bool,
 ) -> Result<CandidateReadiness> {
     let facts:Value=sqlx::query_scalar("SELECT jsonb_build_object('presence',(SELECT state FROM device_control_presence WHERE id=$1),'enabled',d.enabled,'generation',d.credential_generation,'expected_generation',$2::bigint,'connection_available',EXISTS(SELECT 1 FROM device_control_sessions s JOIN device_credentials c ON c.device_id=s.device_id AND c.generation=s.credential_generation WHERE s.device_id=d.id AND s.connected AND s.transport='wss' AND s.runtime_epoch IS NOT NULL AND c.revoked_at IS NULL AND c.expires_at>clock_timestamp()+make_interval(secs=>$3::int)),'busy',(SELECT jsonb_build_object('execution_id',execution_id,'attempt_id',attempt_id,'execute_before',execute_before,'reported_busy',reported_busy) FROM mobile_device_execution_occupancy WHERE device_id=$1 ORDER BY reported_busy DESC,assigned_at LIMIT 1)) FROM execution_devices d WHERE id=$1")
         .bind(uid(candidate,"device_id")?).bind(candidate["credential_generation"].as_i64()).bind(crate::distribution::domain::shared_mobile::execution::ExecutionTimingPolicy::SEND.grant_window_seconds).fetch_optional(&mut **tx).await?.unwrap_or(json!({}));
@@ -151,14 +223,16 @@ pub(super) async fn ready(
         false
     };
     let readiness = CandidateReadiness::from_reason(reason, other_execution);
-    records::check(
-        tx,
-        uid(candidate, "device_id")?,
-        "candidate_readiness",
-        readiness.reason(),
-        facts,
-    )
-    .await?;
+    if observe {
+        records::check(
+            tx,
+            uid(candidate, "device_id")?,
+            "candidate_readiness",
+            readiness.reason(),
+            facts,
+        )
+        .await?;
+    }
     Ok(readiness)
 }
 pub(super) async fn reconcile(tx: &mut Tx<'_>, item: Uuid) -> Result<()> {
@@ -183,6 +257,12 @@ pub(super) async fn reconcile(tx: &mut Tx<'_>, item: Uuid) -> Result<()> {
         records::context(tx, "wekeeper.mobile_operation", op).await?;
     }
     reconcile_inner(tx, item).await?;
+    sqlx::query(
+        "UPDATE mobile_v9_dispatch_state SET evaluated_at=clock_timestamp(),capacity_woken_at=NULL WHERE item_id=$1",
+    )
+    .bind(item)
+    .execute(&mut **tx)
+    .await?;
     if let Some(op) = op {
         sqlx::query("UPDATE mobile_dispatch_operations o SET result=d.state,reason_code=d.reason,finished_at=clock_timestamp(),retry_at=d.next_retry_at FROM mobile_v9_dispatch_state d WHERE o.id=$1 AND d.item_id=$2").bind(op).bind(item).execute(&mut **tx).await?;
     }

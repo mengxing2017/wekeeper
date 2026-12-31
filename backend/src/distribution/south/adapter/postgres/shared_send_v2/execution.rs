@@ -164,11 +164,14 @@ pub(super) async fn grant(tx: &mut Tx<'_>, c: &Credential, v: GrantRequest) -> R
             }
             Err(error) => return Err(error),
         }
-        if !device::quota(tx, c.device_id, uid(&row, "target_id")?, aid, false).await? {
-            continue;
+        let target = uid(&row, "target_id")?;
+        if let Some(block) = device::business_block(tx, c.device_id, target, aid, true).await? {
+            return Ok(json!({"id":c.device_id,"state":"waiting","wait_detail":block}));
         }
         if !resource_budgets::check(tx, uid(&row["plan"], "binding_id")?).await? {
-            continue;
+            return Ok(
+                json!({"id":c.device_id,"state":"waiting","wait_detail":device::BusinessBlock::binding()}),
+            );
         }
         let id = Uuid::now_v7();
         let secret = secrets::token();
@@ -183,13 +186,16 @@ pub(super) async fn grant(tx: &mut Tx<'_>, c: &Credential, v: GrantRequest) -> R
                     json!({"attempt_id":aid}),
                 )
                 .await?;
-                continue;
+                return Ok(
+                    json!({"id":c.device_id,"state":"waiting","reason":"execution_window_too_short"}),
+                );
             }
             Err(error) => return Err(error),
         };
-        if !device::quota(tx, c.device_id, uid(&row, "target_id")?, aid, true).await? {
-            continue;
+        if let Some(block) = device::business_block(tx, c.device_id, target, aid, true).await? {
+            return Ok(json!({"id":c.device_id,"state":"waiting","wait_detail":block}));
         }
+        device::reserve(tx, c.device_id, target, aid).await?;
         let mut envelope = json!({"id":id,"execution_id":id,"capability_id":id,"schema":"durable_execution/1","protocol_version":10,"kind":"send","state":"granted","max_calls":1,"local_budget_ms":policy.local_budget_ms,"attempt_id":aid,"task_id":row["task_id"],"target_id":row["target_id"],"device_id":c.device_id,"credential_generation":c.generation,"assignment_revision":row["revision"],"runtime_epoch":v.runtime_epoch,"plan":row["plan"],"plan_digest":digest(&row["plan"])?,"content_digest":row["content_digest"],"timing":timing,"result_credential":secret});
         let (public_key, signature) =
             secrets::sign(&envelope).map_err(|_| Error::Policy("signature_failed"))?;
@@ -275,7 +281,6 @@ pub(super) async fn complete(tx: &mut Tx<'_>, v: Completion) -> Result<Option<Va
     sqlx::query("UPDATE mobile_execution_grants SET result_id=$2,result_body=$3,result_hash=$4,receipt=$5,result_received_at=clock_timestamp(),session_closed=true,device_started_at=$6,device_finished_at=$7 WHERE id=$1").bind(v.execution_id).bind(v.result_id).bind(body).bind(h).bind(&receipt).bind(v.device_started_at).bind(v.device_finished_at).execute(&mut **tx).await?;
     sqlx::query("UPDATE mobile_v9_dispatch_state ds SET next_retry_at=clock_timestamp() FROM mobile_v9_attempts a WHERE a.id=$1 AND ds.item_id=a.item_id AND ds.state NOT IN ('completed','stopped','confirmation_expired','dispatch_failed')").bind(row["attempt_id"].as_str().and_then(|v|v.parse::<Uuid>().ok())).execute(&mut **tx).await?;
     let device = uid(&row, "device_id")?;
-    busy_feedback::result_releases_slot(tx, device, v.execution_id).await?;
     if row["session_closed"] == false {
         dispatch::wake_device_queue(tx, device).await?;
     }
@@ -353,11 +358,17 @@ pub(super) async fn settle_attempt(tx: &mut Tx<'_>, aid: Uuid, outcome: &str) ->
         "unknown" => "risk_held",
         _ => "released",
     };
-    sqlx::query("UPDATE mobile_v9_quota_reservations SET state=$2 WHERE attempt_id=$1")
-        .bind(aid)
-        .bind(quota)
-        .execute(&mut **tx)
-        .await?;
+    let changed = sqlx::query(
+        "UPDATE mobile_v9_quota_reservations SET state=$2 WHERE attempt_id=$1 AND state<>$2",
+    )
+    .bind(aid)
+    .bind(quota)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    if quota == "released" && changed > 0 {
+        dispatch::wake_business_queue(tx, aid).await?;
+    }
     if matches!(state, "observed_sent" | "manually_confirmed_sent") {
         sqlx::query("UPDATE mobile_execution_grants g SET state='superseded' FROM mobile_v9_attempts a WHERE g.attempt_id=a.id AND a.item_id=(SELECT item_id FROM mobile_v9_attempts WHERE id=$1) AND g.state='active'")
             .bind(aid).execute(&mut **tx).await?;
