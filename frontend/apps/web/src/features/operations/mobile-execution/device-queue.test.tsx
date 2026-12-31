@@ -33,6 +33,7 @@ it('keeps real phone occupancy visible and opens the deduplicated waiting target
         item_id: 'item', task_id: 'task', attempt_id: 'attempt', accepted_at: time, position: 0,
         business_unit_id: 'unit', business_unit_name: '甲单位', client_kind: 'wechat' as const, target_name: '接收群甲',
         authorization_kind: 'source_route' as const, reason: 'device_capacity_wait', evaluated_at: time,
+        eligible_after: null, interval_source: null,
         next_retry_at: time, completed_rounds: 0, candidate_ids: ['phone'], intake_id: 'intake', configuration_id: 'config',
       }],
     }],
@@ -65,6 +66,7 @@ it('distinguishes a round waiting for recovery from an available phone', async (
     item_id: 'item', task_id: 'task', attempt_id: 'attempt', accepted_at: time, position: 0,
     business_unit_id: 'unit', business_unit_name: '甲单位', client_kind: 'wechat' as const, target_name: '接收群甲',
     authorization_kind: 'manual' as const, reason: 'awaiting_round_deadline', evaluated_at: time,
+    eligible_after: null, interval_source: null,
     next_retry_at: time, completed_rounds: 1, candidate_ids: ['phone'], intake_id: null, configuration_id: null,
   }]
   vi.mocked(dispatchRecords.deviceQueue).mockResolvedValue({
@@ -81,6 +83,31 @@ it('distinguishes a round waiting for recovery from an available phone', async (
   fireEvent.click(screen.getByRole('button', { name: '查看投递详情' }))
   expect(await screen.findByText(/手机恢复后可提前重评/)).toBeTruthy()
   expect(screen.queryByText('本次等待消耗轮询')).toBeNull()
+})
+
+it.each([
+  ['2026-12-31T06:49:52Z', '同一任务的跨目标发送间隔尚未结束。'],
+  ['2026-12-31T06:49:58Z', '时间已到，待后台重评。'],
+])('shows the time gate separately from the scheduled reevaluation at %s', async (observedAt, description) => {
+  const time = '2026-12-31T06:44:11Z'
+  const waiting = [{
+    item_id: 'item', task_id: 'task', attempt_id: 'attempt', accepted_at: time, position: 1,
+    business_unit_id: 'unit', business_unit_name: '甲单位', client_kind: 'wechat' as const, target_name: '接收群甲',
+    authorization_kind: 'source_route' as const, reason: 'business_interval', evaluated_at: time,
+    eligible_after: '2026-12-31T06:49:57Z', interval_source: 'task_send_interval' as const,
+    next_retry_at: '2026-12-31T06:50:01Z', completed_rounds: 0, candidate_ids: ['phone'], intake_id: null, configuration_id: null,
+  }]
+  vi.mocked(dispatchRecords.deviceQueue).mockResolvedValue({
+    observed_at: observedAt, has_more: false, waiting_targets: 1, device_count: 1, occupied_devices: 0, offline_devices: 0,
+    summary: { in_progress: 0, capacity_waiting: 0, business_waiting: 1 }, waiting,
+    devices: [{ id: 'phone', name: '手机 A', presence: 'online', occupancy: null, waiting_count: 1, waiting }],
+  })
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><MobileDeviceQueue /></MemoryRouter></QueryClientProvider>)
+  fireEvent.click(await screen.findByRole('button', { name: '查看投递详情' }))
+  expect(await screen.findByText(description)).toBeTruthy()
+  expect(screen.getByText('最早允许发送')).toBeTruthy()
+  expect(screen.getByText('任务跨目标间隔')).toBeTruthy()
+  expect(screen.getByText('计划重评')).toBeTruthy()
 })
 
 it('shows and searches the full business unit name in the queue filter', async () => {
