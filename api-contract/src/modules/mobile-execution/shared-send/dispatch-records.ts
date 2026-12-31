@@ -14,14 +14,19 @@ export interface DeviceQueueDelivery {
 export interface DeviceQueueTarget extends DeviceQueueDelivery {
   item_id:string; task_id:string; attempt_id:string; accepted_at:string; position:number;
   business_unit_id:string|null; business_unit_name:string|null; client_kind:MobileClient; target_name:string; authorization_kind:'manual'|'source_route';
-  reason:string; evaluated_at:string; next_retry_at:string|null; completed_rounds:number;
+  reason:string; evaluated_at:string|null; state_updated_at:string; next_retry_at:string|null; completed_rounds:number;
+  capacity_recheck_pending:boolean; wait_detail:DeviceQueueBusinessWait|null;
   eligible_after:string|null; interval_source:'source_not_before'|'attempt_not_before'|'task_send_interval'|null;
   candidate_ids:string[]; intake_id:string|null; configuration_id:string|null;
+}
+export interface DeviceQueueBusinessWait {
+  reason:'execution_paused'|'outside_allowed_window'|'quota_cooldown'|'quota_window_exhausted'|'quota_daily_exhausted'|'resource_budget_unavailable';
+  scope:'unit'|'device'|'target'|'binding'|null; policy:'frozen'|'current'|null; eligible_after:string|null;
 }
 export interface DeviceQueueOccupancy extends DeviceQueueDelivery {
   execution_id:string; attempt_id:string|null; assigned_at:string; execute_before:string;
   receipt_deadline_at:string; result_deadline_at:string; accepted_at:string|null; state:string; kind:string;
-  matches_filter: boolean;
+  matches_filter: boolean; reported_busy:boolean;
 }
 export interface DeviceQueueSnapshot {
   device_count: number; occupied_devices: number; offline_devices: number; waiting: DeviceQueueTarget[];

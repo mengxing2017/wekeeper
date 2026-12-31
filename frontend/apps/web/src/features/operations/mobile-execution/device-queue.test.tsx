@@ -27,13 +27,13 @@ it('keeps real phone occupancy visible and opens the deduplicated waiting target
         execution_id: 'execution', item_id: 'other-item', task_id: 'other-task', attempt_id: 'other-attempt',
         target_name: '当前占用群', business_unit_id: 'other-unit', business_unit_name: '乙单位', client_kind: 'wecom' as const,
         authorization_kind: 'manual' as const, intake_id: null, configuration_id: null, assigned_at: time, execute_before: time,
-        receipt_deadline_at: time, result_deadline_at: time, accepted_at: time, state: 'active', kind: 'send', matches_filter: false,
+        receipt_deadline_at: time, result_deadline_at: time, accepted_at: time, state: 'active', kind: 'send', matches_filter: false, reported_busy: false,
       },
       waiting: [{
         item_id: 'item', task_id: 'task', attempt_id: 'attempt', accepted_at: time, position: 0,
         business_unit_id: 'unit', business_unit_name: '甲单位', client_kind: 'wechat' as const, target_name: '接收群甲',
         authorization_kind: 'source_route' as const, reason: 'device_capacity_wait', evaluated_at: time,
-        eligible_after: null, interval_source: null,
+        eligible_after: null, interval_source: null, state_updated_at: time, capacity_recheck_pending: false, wait_detail: null,
         next_retry_at: time, completed_rounds: 0, candidate_ids: ['phone'], intake_id: 'intake', configuration_id: 'config',
       }],
     }],
@@ -66,7 +66,7 @@ it('distinguishes a round waiting for recovery from an available phone', async (
     item_id: 'item', task_id: 'task', attempt_id: 'attempt', accepted_at: time, position: 0,
     business_unit_id: 'unit', business_unit_name: '甲单位', client_kind: 'wechat' as const, target_name: '接收群甲',
     authorization_kind: 'manual' as const, reason: 'awaiting_round_deadline', evaluated_at: time,
-    eligible_after: null, interval_source: null,
+    eligible_after: null, interval_source: null, state_updated_at: time, capacity_recheck_pending: false, wait_detail: null,
     next_retry_at: time, completed_rounds: 1, candidate_ids: ['phone'], intake_id: null, configuration_id: null,
   }]
   vi.mocked(dispatchRecords.deviceQueue).mockResolvedValue({
@@ -94,7 +94,7 @@ it.each([
     item_id: 'item', task_id: 'task', attempt_id: 'attempt', accepted_at: time, position: 1,
     business_unit_id: 'unit', business_unit_name: '甲单位', client_kind: 'wechat' as const, target_name: '接收群甲',
     authorization_kind: 'source_route' as const, reason: 'business_interval', evaluated_at: time,
-    eligible_after: '2026-12-31T06:49:57Z', interval_source: 'task_send_interval' as const,
+    eligible_after: '2026-12-31T06:49:57Z', interval_source: 'task_send_interval' as const, state_updated_at: time, capacity_recheck_pending: false, wait_detail: null,
     next_retry_at: '2026-12-31T06:50:01Z', completed_rounds: 0, candidate_ids: ['phone'], intake_id: null, configuration_id: null,
   }]
   vi.mocked(dispatchRecords.deviceQueue).mockResolvedValue({

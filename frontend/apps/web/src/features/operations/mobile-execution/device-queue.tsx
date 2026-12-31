@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Card, Descriptions, Drawer, Empty, Input, Select, Space, Tag } from 'antd'
 import { useSearchParams } from 'react-router-dom'
-import { formatDate } from '../../../shared/format-date'
+import { formatDate, parseDate } from '../../../shared/format-date'
 import { PaginationControls } from '../../../shared/pagination-controls'
 import { receivingUnits } from '../receiving-configurations/api'
 import { dispatchRecords, type DeviceQueueDelivery, type DeviceQueueOccupancy, type DeviceQueueQuery, type DeviceQueueTarget } from './api'
@@ -19,7 +19,7 @@ const filterSelectProps = {
   classNames: { content: 'device-queue-filter-value', popup: { root: 'device-queue-filter-popup', listItem: 'device-queue-filter-option' } },
 }
 const waitStates: Record<string, { label: string; description: string }> = {
-  device_capacity_wait: { label: '等待手机空闲', description: '授权手机正在执行其他任务，席位释放后自动重评。' },
+  device_capacity_wait: { label: '等待手机空闲', description: '上次检查时授权候选手机的席位不可用；系统会自动重评。' },
   fairness_queue_wait: { label: '等待较早目标', description: '较早受理且符合条件的目标优先使用该手机。' },
   business_interval: { label: '等待发送间隔', description: '发送间隔尚未满足，到期后自动重评。' },
   business_scheme_wait: { label: '等待业务条件', description: '当前业务条件尚未满足，系统将按计划重评。' },
@@ -29,6 +29,13 @@ const waitStates: Record<string, { label: string; description: string }> = {
 }
 
 type QueueEntry = DeviceQueueTarget | DeviceQueueOccupancy
+type BusinessWait = NonNullable<DeviceQueueTarget['wait_detail']>
+
+const businessLabels: Record<BusinessWait['reason'], string> = {
+  execution_paused: '业务方案暂停', outside_allowed_window: '未到允许发送时段', quota_cooldown: '额度冷却中',
+  quota_window_exhausted: '滚动额度已用尽', quota_daily_exhausted: '当日额度已用尽', resource_budget_unavailable: '绑定累计额度或有效期不可用',
+}
+const businessScopes = { unit: '业务单位', device: '手机', target: '目标群', binding: '设备与目标绑定' }
 
 const intervalSources: Record<NonNullable<DeviceQueueTarget['interval_source']>, { label: string; description: string }> = {
   source_not_before: { label: '来源时间', description: '来源指定的最早发送时间尚未到达。' },
@@ -36,8 +43,24 @@ const intervalSources: Record<NonNullable<DeviceQueueTarget['interval_source']>,
   task_send_interval: { label: '任务跨目标间隔', description: '同一任务的跨目标发送间隔尚未结束。' },
 }
 
-function entryStatus(entry: QueueEntry) {
-  if ('reason' in entry) return waitStates[entry.reason] ?? { label: '等待重评', description: '系统将自动检查等待条件。' }
+function entryStatus(entry: QueueEntry, singleDevice?: boolean, observedAt?: string) {
+  if ('reason' in entry) {
+    if (entry.capacity_recheck_pending) {
+      const retry = parseDate(entry.next_retry_at)
+      const observed = parseDate(observedAt)
+      const overdue = retry && observed && retry <= observed
+      return {
+        label: `${singleDevice ? '手机已空闲' : '有候选席位已空出'}，${overdue ? '重评已到期' : '待后台重评'}`,
+        description: '席位状态已变化。系统仍需重查连接、授权及业务条件；空闲不代表可以发送。',
+      }
+    }
+    if (entry.wait_detail) return {
+      label: businessLabels[entry.wait_detail.reason],
+      description: '这是已核实的一项阻塞；下次重评时仍需检查其他条件。',
+    }
+    return waitStates[entry.reason] ?? { label: '等待重评', description: '系统将自动检查等待条件。' }
+  }
+  if (entry.reported_busy) return { label: '等待手机交还', description: '手机报告旧执行包仍持有本机席位；收到交还反馈或达到兜底时限后重新评估。' }
   if (entry.state === 'superseded') return { label: '旧执行包仍占用手机', description: '收到最终结果或执行包有效期结束后释放席位。' }
   return entry.accepted_at
     ? { label: '已收件 · 等待执行结果', description: '手机已确认收件，平台正在等待最终结果。' }
@@ -53,6 +76,7 @@ function deliveryMetadata(entry: DeviceQueueDelivery) {
 }
 
 function occupancyDeadline(entry: DeviceQueueOccupancy) {
+  if (entry.reported_busy) return { label: '占席兜底截止', time: entry.execute_before }
   if (entry.state === 'superseded') return { label: '执行包有效期截止', time: entry.execute_before }
   return entry.accepted_at ? { label: '结果等待截止', time: entry.result_deadline_at } : { label: '接收确认截止', time: entry.receipt_deadline_at }
 }
@@ -85,13 +109,14 @@ export function MobileDeviceQueue() {
   const snapshot = isDenied ? undefined : query.data
   const selectedDevice = snapshot?.devices.find(device => device.id === selected?.deviceId)
   const waitingRows = allWaiting ? deviceQuery.data?.waiting : waitingPage > 1 ? deviceQuery.data?.devices[0]?.waiting : activeDevice?.waiting
+  const waitingObservedAt = fetchWaiting ? deviceQuery.data?.observed_at : snapshot?.observed_at
   const waitingCount = allWaiting ? snapshot?.waiting_targets : activeDevice?.waiting_count
   const selectedEntry = selected?.entry
   const latestEntry = selectedEntry && ('execution_id' in selectedEntry
     ? (selectedDevice?.occupancy?.execution_id === selectedEntry.execution_id ? selectedDevice.occupancy : undefined)
     : waitingRows?.find(target => target.item_id === selectedEntry.item_id))
   const detail = isDenied ? undefined : latestEntry ?? selectedEntry
-  const detailObservedAt = detail && 'reason' in detail && fetchWaiting ? deviceQuery.data?.observed_at : snapshot?.observed_at
+  const detailObservedAt = detail && 'reason' in detail ? waitingObservedAt : snapshot?.observed_at
   const occupancy = snapshot && activeDevice?.occupancy
   const refresh = () => {
     void query.refetch()
@@ -151,7 +176,7 @@ export function MobileDeviceQueue() {
             <tbody>{waitingRows.map(entry => <tr key={entry.item_id}>
               <td><strong>{entryName(entry)}</strong><small>{entry.business_unit_name ?? entry.business_unit_id ?? '—'}</small></td>
               <td>{clientLabels[entry.client_kind]}<small>{sourceLabels[entry.authorization_kind]}</small></td>
-              <td><Tag color="warning">{entryStatus(entry).label}</Tag></td><td>{formatDate(entry.accepted_at)}</td>
+              <td><Tag color="warning">{entryStatus(entry, !allWaiting, waitingObservedAt).label}</Tag></td><td>{formatDate(entry.accepted_at)}</td>
               <td><Button type="link" onClick={() => setSelected({ deviceId: allWaiting ? undefined : activeDevice?.id, deviceName: allWaiting ? undefined : activeDevice?.name, entry })}>查看投递详情</Button></td>
             </tr>)}</tbody>
           </table></div>}
@@ -182,7 +207,8 @@ function OccupancyEntry({ entry, open }: { entry: DeviceQueueOccupancy; open: ()
 
 function DeliveryDetail({ entry, deviceName, occupancy, historical, observedAt }: { entry: QueueEntry; deviceName?: string; occupancy?: DeviceQueueOccupancy | null; historical: boolean; observedAt?: string }) {
   const waiting = 'reason' in entry
-  const status = entryStatus(entry)
+  const status = entryStatus(entry, !!deviceName, observedAt)
+  const business = waiting ? entry.wait_detail : null
   const interval = waiting && entry.reason === 'business_interval'
   const intervalSource = interval && entry.interval_source ? intervalSources[entry.interval_source] : undefined
   const intervalElapsed = interval && entry.eligible_after && observedAt && Date.parse(entry.eligible_after) <= Date.parse(observedAt)
@@ -199,7 +225,11 @@ function DeliveryDetail({ entry, deviceName, occupancy, historical, observedAt }
       ...(waiting ? [
         { key: 'rounds', label: '已用轮次', children: entry.completed_rounds },
         { key: 'accepted', label: '受理时间', children: formatDate(entry.accepted_at) },
-        { key: 'evaluated', label: '最近评估', children: formatDate(entry.evaluated_at) },
+        { key: 'evaluated', label: '最近完成评估', children: formatDate(entry.evaluated_at, '尚未完成评估') },
+        { key: 'state-updated', label: '等待状态更新', children: formatDate(entry.state_updated_at) },
+        ...(business?.scope ? [{ key: 'business-scope', label: '受限维度', children: businessScopes[business.scope] }] : []),
+        ...(business?.policy ? [{ key: 'business-policy', label: '限制来源', children: business.policy === 'frozen' ? '受理时冻结的方案' : '当前业务方案' }] : []),
+        ...(business?.eligible_after ? [{ key: 'business-time', label: '该条件预计解除下限（额度不变时）', children: formatDate(business.eligible_after) }] : []),
         ...(interval ? [{ key: 'eligible', label: '最早允许发送', children: formatDate(entry.eligible_after) }] : []),
         ...(intervalSource ? [{ key: 'interval-source', label: '时间门槛来源', children: intervalSource.label }] : []),
         { key: 'retry', label: '计划重评', children: formatDate(entry.next_retry_at) },
