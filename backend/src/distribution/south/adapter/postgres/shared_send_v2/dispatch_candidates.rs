@@ -29,8 +29,37 @@ async fn designated_result_pending(tx: &mut Tx<'_>, item: Uuid) -> Result<bool> 
 }
 
 async fn older_ready_target(tx: &mut Tx<'_>, row: &Value, device: Uuid) -> Result<bool> {
-    let older: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(a)||jsonb_build_object('authorization_kind',t.authorization_kind,'candidates',sc.candidates,'target_id',i.target_id,'candidate_cursor',ds.candidate_cursor,'round_origin',ds.round_origin,'deferred_candidate_ids',ds.deferred_candidate_ids,'issued',EXISTS(SELECT 1 FROM mobile_execution_grants WHERE attempt_id=a.id),'plan_device_id',(SELECT device_id FROM mobile_v9_plans WHERE id=a.plan_id)) FROM mobile_v9_task_items i JOIN mobile_v9_tasks t ON t.id=i.task_id JOIN mobile_v9_attempts a ON a.item_id=i.id AND a.current JOIN mobile_v9_dispatch_state ds ON ds.item_id=i.id JOIN mobile_v9_dispatch_scopes sc ON sc.item_id=i.id WHERE (t.created_at,i.position,i.id)<(SELECT t.created_at,i.position,i.id FROM mobile_v9_task_items i JOIN mobile_v9_tasks t ON t.id=i.task_id WHERE i.id=$1) AND NOT t.stopped AND t.confirmed_until>clock_timestamp() AND t.next_eligible_at<=clock_timestamp() AND a.not_before<=clock_timestamp() AND ds.state NOT IN ('completed','stopped','confirmation_expired','dispatch_failed') AND (ds.next_retry_at<=clock_timestamp() OR ds.reason IN ('device_capacity_wait','fairness_queue_wait','quota_wait','business_scheme_wait','business_interval')) AND sc.candidates @> jsonb_build_array(jsonb_build_object('device_id',$2::text)) AND (NOT EXISTS(SELECT 1 FROM mobile_execution_grants WHERE attempt_id=a.id) OR ds.state='waiting_resources') AND NOT EXISTS(SELECT 1 FROM mobile_v9_attempts sent LEFT JOIN mobile_execution_grants g ON g.attempt_id=sent.id WHERE sent.item_id=i.id AND (sent.state IN ('observed_sent','manually_confirmed_sent') OR g.result_body->>'outcome'='observed_sent')) ORDER BY t.created_at,i.position,i.id")
-        .bind(uid(row,"item_id")?).bind(device.to_string()).fetch_all(&mut **tx).await?;
+    let older: Vec<Value> = sqlx::query_scalar(
+        "SELECT to_jsonb(a)||jsonb_build_object(
+             'authorization_kind',t.authorization_kind,'candidates',sc.candidates,'target_id',i.target_id,
+             'candidate_cursor',ds.candidate_cursor,'round_origin',ds.round_origin,'deferred_candidate_ids',ds.deferred_candidate_ids,
+             'issued',EXISTS(SELECT 1 FROM mobile_execution_grants WHERE attempt_id=a.id),
+             'plan_device_id',(SELECT device_id FROM mobile_v9_plans WHERE id=a.plan_id),
+             'normal',eligibility.normal,'recovered',eligibility.recovered)
+         FROM mobile_v9_task_items i JOIN mobile_v9_tasks t ON t.id=i.task_id
+         JOIN mobile_v9_attempts a ON a.item_id=i.id AND a.current
+         JOIN mobile_v9_dispatch_state ds ON ds.item_id=i.id
+         JOIN mobile_v9_dispatch_scopes sc ON sc.item_id=i.id
+         CROSS JOIN LATERAL (SELECT
+             ds.next_retry_at<=statement_timestamp() OR (ds.infrastructure_failures=0 AND ds.reason IN
+                 ('device_capacity_wait','fairness_queue_wait','quota_wait','business_scheme_wait','business_interval')) AS normal,
+             EXISTS(SELECT 1 FROM mobile_v9_ready_recoveries WHERE item_id=i.id AND device_id=$2) AS recovered
+         ) eligibility
+         WHERE (t.created_at,i.position,i.id)<(SELECT t.created_at,i.position,i.id FROM mobile_v9_task_items i
+                   JOIN mobile_v9_tasks t ON t.id=i.task_id WHERE i.id=$1)
+           AND NOT t.stopped AND t.confirmed_until>clock_timestamp() AND t.next_eligible_at<=clock_timestamp()
+           AND a.not_before<=clock_timestamp() AND ds.state NOT IN ('completed','stopped','confirmation_expired','dispatch_failed')
+           AND (eligibility.normal OR eligibility.recovered)
+           AND sc.candidates @> jsonb_build_array(jsonb_build_object('device_id',$2::uuid))
+           AND (NOT EXISTS(SELECT 1 FROM mobile_execution_grants WHERE attempt_id=a.id) OR ds.state='waiting_resources')
+           AND NOT EXISTS(SELECT 1 FROM mobile_v9_attempts sent LEFT JOIN mobile_execution_grants g ON g.attempt_id=sent.id
+               WHERE sent.item_id=i.id AND (sent.state IN ('observed_sent','manually_confirmed_sent') OR g.result_body->>'outcome'='observed_sent'))
+         ORDER BY t.created_at,i.position,i.id",
+    )
+    .bind(uid(row, "item_id")?)
+    .bind(device)
+    .fetch_all(&mut **tx)
+    .await?;
     for pending in older {
         let pending_item = uid(&pending, "item_id")?;
         if designated_result_pending(tx, pending_item).await? {
@@ -64,7 +93,10 @@ async fn older_ready_target(tx: &mut Tx<'_>, row: &Value, device: Uuid) -> Resul
             let current = pending["issued"] == false
                 && pending["state"] == "queued"
                 && pending["plan_device_id"] == snapshot["device_id"];
-            if offset < cursor && !current && !deferred.contains(&device) {
+            if pending["recovered"] != true
+                && (pending["normal"] != true
+                    || (offset < cursor && !current && !deferred.contains(&device)))
+            {
                 continue;
             }
             match tasks::validate_plan(tx, snapshot).await {
@@ -98,7 +130,13 @@ async fn older_ready_target(tx: &mut Tx<'_>, row: &Value, device: Uuid) -> Resul
     Ok(false)
 }
 
-pub(super) async fn reconcile(tx: &mut Tx<'_>, row: &Value, issued: bool) -> Result<()> {
+pub(super) async fn reconcile(
+    tx: &mut Tx<'_>,
+    row: &Value,
+    issued: bool,
+    recovered: &[Uuid],
+    early: bool,
+) -> Result<()> {
     let item = uid(row, "item_id")?;
     let attempt = uid(row, "id")?;
     if row["authorization_kind"] != "source_route" {
@@ -153,12 +191,17 @@ pub(super) async fn reconcile(tx: &mut Tx<'_>, row: &Value, issued: bool) -> Res
     for offset in 0..approved.len() {
         let snapshot = &approved[(origin + offset) % approved.len()];
         let device = uid(snapshot, "device_id")?;
+        let recovering = recovered.contains(&device);
         let current = !issued
             && row["state"] == "queued"
             && row["plan"]["device_id"] == snapshot["device_id"];
-        if failures.contains_key(&device)
-            || (offset < cursor && !current && !deferred.contains(&device))
-        {
+        if failures.contains_key(&device) {
+            if recovering {
+                dispatch_recovery::forget(tx, item, Some(device)).await?;
+            }
+            continue;
+        }
+        if !recovering && (early || (offset < cursor && !current && !deferred.contains(&device))) {
             continue;
         }
         if designated_unknown {
@@ -186,6 +229,9 @@ pub(super) async fn reconcile(tx: &mut Tx<'_>, row: &Value, issued: bool) -> Res
             .iter()
             .find(|candidate| tasks::dependencies(candidate) == tasks::dependencies(snapshot))
         else {
+            if recovering {
+                dispatch_recovery::forget(tx, item, Some(device)).await?;
+            }
             records::check(
                 tx,
                 device,
@@ -196,6 +242,9 @@ pub(super) async fn reconcile(tx: &mut Tx<'_>, row: &Value, issued: bool) -> Res
             .await?;
             continue;
         };
+        if recovering {
+            records::check(tx, device, "candidate_recovery", "rechecking", json!({})).await?;
+        }
         match tasks::validate_plan(tx, snapshot).await {
             Ok(()) => {}
             Err(
@@ -223,6 +272,9 @@ pub(super) async fn reconcile(tx: &mut Tx<'_>, row: &Value, issued: bool) -> Res
         }
         let readiness = dispatch::ready(tx, candidate, item).await?;
         if matches!(readiness, CandidateReadiness::Unavailable(_)) {
+            if dispatch_recovery::recoverable(readiness.reason()) {
+                dispatch_recovery::remember(tx, item, device, readiness.reason()).await?;
+            }
             dispatch::event(
                 tx,
                 item,
@@ -295,13 +347,17 @@ pub(super) async fn reconcile(tx: &mut Tx<'_>, row: &Value, issued: bool) -> Res
             next
         };
         dispatch::status(tx, item, "assigned", "candidate_ready").await?;
-        let mut remaining_devices = pending_devices.clone();
+        let mut remaining_devices = if early { deferred.clone() } else { Vec::new() };
+        remaining_devices.extend(pending_devices.iter().copied());
         remaining_devices.extend(
             available_devices
                 .iter()
                 .copied()
-                .filter(|other| *other != device && !pending_devices.contains(other)),
+                .filter(|other| *other != device),
         );
+        remaining_devices.retain(|other| *other != device);
+        remaining_devices.sort_unstable();
+        remaining_devices.dedup();
         sqlx::query("UPDATE mobile_v9_dispatch_state SET candidate_cursor=$2,deferred_candidate_ids=$3,assigned_at=clock_timestamp() WHERE item_id=$1")
             .bind(item).bind(cursor.max(offset + 1) as i32).bind(&remaining_devices).execute(&mut **tx).await?;
         match push::prepare(tx, next_attempt).await? {
@@ -309,10 +365,13 @@ pub(super) async fn reconcile(tx: &mut Tx<'_>, row: &Value, issued: bool) -> Res
                 sqlx::query("RELEASE SAVEPOINT dispatch_candidate")
                     .execute(&mut **tx)
                     .await?;
+                dispatch_recovery::forget(tx, item, Some(device)).await?;
                 resume_round(tx, item).await?;
                 return dispatch::status(tx, item, "executing", "awaiting_receipt").await;
             }
-            Some(reason) if reason != "device_busy" => {
+            Some(reason)
+                if !early && reason != "device_busy" && !dispatch_recovery::recoverable(reason) =>
+            {
                 sqlx::query("RELEASE SAVEPOINT dispatch_candidate")
                     .execute(&mut **tx)
                     .await?;
@@ -337,9 +396,20 @@ pub(super) async fn reconcile(tx: &mut Tx<'_>, row: &Value, issued: bool) -> Res
                 if reason == "device_busy" {
                     pending_devices.push(device);
                     capacity_wait = true;
+                } else if dispatch_recovery::recoverable(reason) {
+                    dispatch_recovery::remember(tx, item, device, reason).await?;
                 }
             }
         }
+    }
+    dispatch_recovery::defer(tx, item, recovered).await?;
+    if early && !(capacity_wait || business_wait || fairness_wait || quota_wait) {
+        return Ok(());
+    }
+    if early {
+        pending_devices.extend(deferred.iter().copied());
+        pending_devices.sort_unstable();
+        pending_devices.dedup();
     }
     sqlx::query("UPDATE mobile_v9_dispatch_state SET deferred_candidate_ids=$2 WHERE item_id=$1")
         .bind(item)
@@ -391,6 +461,7 @@ pub(super) async fn reconcile(tx: &mut Tx<'_>, row: &Value, issued: bool) -> Res
         round_exhausted(row["completed_rounds"].as_i64().ok_or(Error::Conflict)? as i32);
     sqlx::query("UPDATE mobile_v9_dispatch_state SET completed_rounds=completed_rounds+1,last_failed_attempt_id=$2,assigned_at=NULL,round_started_at=NULL,round_chargeable_ms=0,round_charge_started_at=NULL,candidate_cursor=0,deferred_candidate_ids='{}',revision=revision+1 WHERE item_id=$1")
         .bind(item).bind(attempt).execute(&mut **tx).await?;
+    dispatch_recovery::forget(tx, item, None).await?;
     if exhausted {
         dispatch::event(
             tx,

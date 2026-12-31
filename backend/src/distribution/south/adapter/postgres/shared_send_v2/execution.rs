@@ -361,8 +361,11 @@ pub(super) async fn settle_attempt(tx: &mut Tx<'_>, aid: Uuid, outcome: &str) ->
     if matches!(state, "observed_sent" | "manually_confirmed_sent") {
         sqlx::query("UPDATE mobile_execution_grants g SET state='superseded' FROM mobile_v9_attempts a WHERE g.attempt_id=a.id AND a.item_id=(SELECT item_id FROM mobile_v9_attempts WHERE id=$1) AND g.state='active'")
             .bind(aid).execute(&mut **tx).await?;
-        sqlx::query("UPDATE mobile_v9_dispatch_state SET state='completed',reason=$2,next_retry_at=NULL,finished_at=coalesce(finished_at,clock_timestamp()),revision=revision+1,updated_at=clock_timestamp() WHERE item_id=(SELECT item_id FROM mobile_v9_attempts WHERE id=$1)")
-            .bind(aid).bind(state).execute(&mut **tx).await?;
+        let item: Option<Uuid> = sqlx::query_scalar("UPDATE mobile_v9_dispatch_state SET state='completed',reason=$2,next_retry_at=NULL,finished_at=coalesce(finished_at,clock_timestamp()),revision=revision+1,updated_at=clock_timestamp() WHERE item_id=(SELECT item_id FROM mobile_v9_attempts WHERE id=$1) RETURNING item_id")
+            .bind(aid).bind(state).fetch_optional(&mut **tx).await?;
+        if let Some(item) = item {
+            dispatch_recovery::forget(tx, item, None).await?;
+        }
     }
     Ok(())
 }
