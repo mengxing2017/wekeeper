@@ -6,7 +6,7 @@ use wekeeper_api::{
     business::Actor,
     database,
     distribution::{
-        domain::shared_mobile::shared_send_v2::*,
+        domain::shared_mobile::{dispatch_records::DeviceQueueQuery, shared_send_v2::*},
         south::{adapter::postgres::shared_send_v2::Repository, port::shared_send_v2::*},
     },
 };
@@ -1420,7 +1420,6 @@ async fn dispatch_receipt_timeout_and_business_interval_do_not_refresh_budget() 
 #[tokio::test]
 #[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
 async fn device_queue_projects_send_time_separately_from_recheck_time() {
-    use wekeeper_api::distribution::domain::shared_mobile::dispatch_records::DeviceQueueQuery;
     let fixture = Fixture::new().await;
     pool_ready(&fixture, fixture.device).await;
     let task = pool_confirm_with_interval(
@@ -3404,6 +3403,8 @@ async fn busy_feedback_fences_the_old_delivery_and_reuses_singleton_capacity() {
         "release_first",
         "receipt_first",
         "result_first",
+        "blocker_result_first",
+        "blocker_result_after_busy",
         "contradictory_result",
         "contradictory_receipt",
         "timeout_first",
@@ -3523,6 +3524,16 @@ async fn busy_feedback_fences_the_old_delivery_and_reuses_singleton_capacity() {
         } else if exit == "release_first" {
             pulse.execution_slot_releases.push(release);
         }
+        let record_blocker_result = || async {
+            fixture
+                .repo()
+                .complete_execution(completion(&blocker, "observed_sent"))
+                .await
+                .unwrap();
+        };
+        if exit == "blocker_result_first" {
+            record_blocker_result().await;
+        }
         let ack = control
             .device(&credential, Operation::Pulse(pulse.clone()))
             .await
@@ -3554,6 +3565,57 @@ async fn busy_feedback_fences_the_old_delivery_and_reuses_singleton_capacity() {
             continue;
         }
         assert!(ack.execution_receipts.is_empty());
+        if exit == "blocker_result_after_busy" {
+            record_blocker_result().await;
+        }
+        let waiting_queue = || async {
+            fixture
+                .repo()
+                .device_queue(
+                    &fixture.actor,
+                    DeviceQueueQuery {
+                        device_id: Some(fixture.device),
+                        all_waiting: Some(true),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap()
+        };
+        let before_recheck = waiting_queue().await;
+        if exit == "release_first" {
+            assert_eq!(before_recheck["devices"][0]["occupancy"], Value::Null);
+            assert_eq!(
+                before_recheck["waiting"][0]["capacity_recheck_pending"],
+                true
+            );
+        } else {
+            assert_eq!(
+                before_recheck["devices"][0]["occupancy"]["execution_id"],
+                json!(blocker_id)
+            );
+            assert_eq!(
+                before_recheck["devices"][0]["occupancy"]["reported_busy"],
+                true
+            );
+            assert_eq!(
+                before_recheck["waiting"][0]["capacity_recheck_pending"],
+                false
+            );
+        }
+        let row = &before_recheck["waiting"][0];
+        assert_eq!(row, &before_recheck["devices"][0]["waiting"][0]);
+        let timestamp = |key: &str| {
+            row[key]
+                .as_str()
+                .unwrap()
+                .parse::<chrono::DateTime<chrono::Utc>>()
+                .unwrap()
+        };
+        assert!(
+            timestamp("evaluated_at") < timestamp("state_updated_at"),
+            "{exit}"
+        );
         assert!(sqlx::query_scalar::<_, bool>("SELECT task.next_eligible_at=task.initial_eligible_at AND task.next_eligible_at<=clock_timestamp() AND g.task_interval_until>clock_timestamp() FROM mobile_v9_tasks task CROSS JOIN mobile_execution_grants g WHERE task.id=$1 AND g.id=$2")
             .bind(task_id).bind(execution_id).fetch_one(&fixture.pool).await.unwrap());
         if matches!(exit, "contradictory_result" | "contradictory_receipt") {
@@ -3644,7 +3706,7 @@ async fn busy_feedback_fences_the_old_delivery_and_reuses_singleton_capacity() {
             assert_eq!(detail["items"][0]["dispatch"]["completed_rounds"], 0);
         }
         match exit {
-            "released" => {
+            "released" | "blocker_result_first" | "blocker_result_after_busy" => {
                 pulse.execution_rejections.clear();
                 pulse.execution_slot_releases.push(release);
                 let ack = control
@@ -3654,6 +3716,15 @@ async fn busy_feedback_fences_the_old_delivery_and_reuses_singleton_capacity() {
                 assert_eq!(
                     ack.execution_slot_release_acks[0].status,
                     ExecutionSlotReleaseStatus::Released
+                );
+                let queue = waiting_queue().await;
+                assert_eq!(queue["devices"][0]["occupancy"], Value::Null);
+                assert_eq!(queue["waiting"][0]["capacity_recheck_pending"], true);
+                fixture.repo().reconcile_dispatch().await.unwrap();
+                assert_eq!(
+                    pool_detail(&fixture, &task).await["items"][0]["dispatch"]["reason"],
+                    "awaiting_receipt",
+                    "{exit}: handback must schedule the next pass without editing retry times"
                 );
             }
             "expired" => {
@@ -3681,9 +3752,13 @@ async fn busy_feedback_fences_the_old_delivery_and_reuses_singleton_capacity() {
         assert_eq!(next["device_id"], json!(next_credential.device_id));
         assert!(sqlx::query_scalar::<_, bool>("SELECT next_grant.assigned_at<old_grant.task_interval_until FROM mobile_execution_grants next_grant CROSS JOIN mobile_execution_grants old_grant WHERE next_grant.attempt_id=$1 AND old_grant.id=$2")
             .bind(next_attempt).bind(execution_id).fetch_one(&fixture.pool).await.unwrap());
-        let blocker_untouched: bool = sqlx::query_scalar("SELECT accepted_at IS NOT NULL AND result_id IS NULL AND superseded_reason IS NULL FROM mobile_execution_grants WHERE id=$1")
-            .bind(blocker_id).fetch_one(&fixture.pool).await.unwrap();
+        let blocker_untouched: bool = sqlx::query_scalar("SELECT accepted_at IS NOT NULL AND (result_id IS NOT NULL)=$2 AND superseded_reason IS NULL FROM mobile_execution_grants WHERE id=$1")
+            .bind(blocker_id).bind(matches!(exit,"blocker_result_first" | "blocker_result_after_busy")).fetch_one(&fixture.pool).await.unwrap();
         assert!(blocker_untouched);
+        if exit == "expired" {
+            assert!(sqlx::query_scalar::<_, bool>("SELECT expired_at IS NOT NULL AND blocked_until IS NULL AND released_at IS NULL FROM mobile_execution_slot_feedback WHERE execution_id=$1")
+                .bind(blocker_id).fetch_one(&fixture.pool).await.unwrap());
+        }
         let failures: i64 = sqlx::query_scalar("SELECT count(*) FROM mobile_v9_dispatch_events WHERE attempt_id=$1 AND kind IN ('assignment_failed','candidate_execution_finished','round_exhausted','delivery_failed')")
             .bind(attempt_id).fetch_one(&fixture.pool).await.unwrap();
         assert_eq!(failures, 0);
@@ -4063,6 +4138,51 @@ async fn resource_budget_is_shared_across_units_and_uncalled_results_release_it(
 
 #[tokio::test]
 #[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn definitively_unused_binding_budget_wakes_a_waiting_target_in_another_unit() {
+    let fixture = Fixture::new().await;
+    let first_unit = scheme_unit(&fixture).await;
+    let waiting_unit = scheme_unit(&fixture).await;
+    let (credential, epoch) = pool_ready(&fixture, fixture.device).await;
+    sqlx::query(
+        "UPDATE mobile_device_target_bindings SET max_calls=1 WHERE device_id=$1 AND target_id=$2",
+    )
+    .bind(fixture.device)
+    .bind(fixture.targets[0])
+    .execute(&fixture.pool)
+    .await
+    .unwrap();
+    let preview = unit_preview(&fixture, Some(first_unit), fixture.device, "first-charge").await;
+    let first = confirm_preview(&fixture, &preview, "charge").await.unwrap();
+    let attempt = serde_json::from_value(pool_current(&first["items"][0])["id"].clone()).unwrap();
+    let packet = pool_delivery(&fixture, &credential, epoch, attempt).await;
+    let preview = unit_preview(
+        &fixture,
+        Some(waiting_unit),
+        fixture.device,
+        "wait-for-charge",
+    )
+    .await;
+    let waiting = confirm_preview(&fixture, &preview, "wait").await.unwrap();
+    assert_eq!(waiting["items"][0]["dispatch"]["reason"], "quota_wait");
+    let item: Uuid = serde_json::from_value(waiting["items"][0]["id"].clone()).unwrap();
+    sqlx::query("UPDATE mobile_v9_dispatch_state SET next_retry_at=clock_timestamp()+interval '1 minute' WHERE item_id=$1")
+        .bind(item).execute(&fixture.pool).await.unwrap();
+    fixture
+        .repo()
+        .complete_execution(completion(&packet, "not_called"))
+        .await
+        .unwrap();
+    fixture.repo().reconcile_dispatch().await.unwrap();
+    let waiting = pool_detail(&fixture, &waiting).await;
+    assert_eq!(
+        waiting["items"][0]["dispatch"]["reason"],
+        "awaiting_receipt"
+    );
+    fixture.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
 async fn singleton_phone_quota_wait_does_not_exhaust_dispatch_rounds() {
     let f = Fixture::new().await;
     let unit = scheme_unit(&f).await;
@@ -4091,6 +4211,22 @@ async fn singleton_phone_quota_wait_does_not_exhaust_dispatch_rounds() {
     let task = pool_detail(&f, &task).await;
     assert_eq!(task["items"][0]["dispatch"]["completed_rounds"], 0);
     assert_eq!(task["items"][0]["dispatch"]["reason"], "quota_wait");
+    let queue = f
+        .repo()
+        .device_queue(
+            &f.actor,
+            DeviceQueueQuery {
+                all_waiting: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let detail = &queue["waiting"][0]["wait_detail"];
+    assert_eq!(detail["reason"], "quota_daily_exhausted");
+    assert_eq!(detail["scope"], "device");
+    assert_eq!(detail["policy"], "frozen");
+    assert!(detail["eligible_after"].is_string());
     f.close().await;
 }
 
