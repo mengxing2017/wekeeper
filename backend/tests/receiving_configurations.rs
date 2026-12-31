@@ -754,6 +754,105 @@ async fn source_messages_share_one_group_cursor_across_clients_and_replay_frozen
 }
 #[tokio::test]
 #[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn mobile_receiving_does_not_delay_later_targets_on_the_same_phone() {
+    let fixture = Fixture::new().await;
+    let mut rules = Vec::new();
+    for client_kind in [MobileClient::Wecom, MobileClient::Wechat] {
+        let mut target_ids = Vec::new();
+        for index in 0..6 {
+            let target = Uuid::new_v4();
+            sqlx::query("INSERT INTO mobile_targets(id,client_kind,search_text,created_by,updated_by) VALUES($1,$2,$3,$4,$4)")
+                .bind(target).bind(client_kind.as_str()).bind(format!("同名接收群 {index}")).bind(fixture.actor.id).execute(&fixture.pool).await.unwrap();
+            target_ids.push(target);
+        }
+        fixture.bind(&target_ids, &[fixture.device]).await;
+        rules.push(MobileReceivingRule {
+            client_kind,
+            target_ids,
+            device_ids: vec![fixture.device],
+            device_dispatch_mode: SelectionMode::RoundRobin,
+        });
+    }
+    Service(Repository(fixture.pool.clone()))
+        .save(
+            &fixture.actor,
+            Channel::Mobile,
+            fixture.unit,
+            Uuid::new_v4(),
+            ConfigurationInput {
+                client_kind: None,
+                name: "双客户端全量接收".into(),
+                enabled: true,
+                target_ids: rules
+                    .iter()
+                    .flat_map(|rule| rule.target_ids.iter().copied())
+                    .collect(),
+                device_ids: vec![],
+                sender_ids: vec![],
+                device_dispatch_mode: None,
+                target_selection_mode: SelectionMode::All,
+                expected_revision: None,
+                client_rules: rules,
+            },
+        )
+        .await
+        .unwrap();
+    let (message, _) = fixture.message().await;
+    fixture.run().await;
+    let (targets, ready): (i64, bool) = sqlx::query_as("SELECT count(*),bool_and(not_before<=clock_timestamp()) FROM receiving_dispatch_targets WHERE message_id=$1")
+        .bind(message).fetch_one(&fixture.pool).await.unwrap();
+    assert_eq!(targets, 12);
+    assert!(ready);
+    let (tasks, ready): (i64, bool) = sqlx::query_as("SELECT count(*),bool_and(task.initial_eligible_at=task.created_at AND task.next_eligible_at<=clock_timestamp()) FROM mobile_dispatch_intakes intake JOIN mobile_v9_tasks task ON task.id=intake.task_id WHERE intake.message_id=$1")
+        .bind(message).fetch_one(&fixture.pool).await.unwrap();
+    assert_eq!(tasks, 12);
+    assert!(ready);
+
+    sqlx::raw_sql(
+        "CREATE FUNCTION fixture_source_not_before() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN NEW.not_before := clock_timestamp()+interval '2 minutes'; RETURN NEW; END $$;
+        CREATE TRIGGER fixture_source_not_before BEFORE INSERT ON receiving_dispatch_targets
+        FOR EACH ROW EXECUTE FUNCTION fixture_source_not_before();",
+    )
+    .execute(&fixture.pool)
+    .await
+    .unwrap();
+    let (scheduled_message, _) = fixture.message().await;
+    fixture.run().await;
+    let (item, frozen_time): (Uuid, Value) = sqlx::query_as(
+        "SELECT intake.item_id,to_jsonb(target.not_before)
+        FROM mobile_dispatch_intakes intake
+        JOIN receiving_dispatch_deliveries delivery ON delivery.id=intake.delivery_id
+        JOIN receiving_dispatch_targets target ON target.id=delivery.dispatch_target_id
+        JOIN mobile_v9_tasks task ON task.id=intake.task_id
+        WHERE intake.message_id=$1 AND task.initial_eligible_at=target.not_before
+          AND task.next_eligible_at=target.not_before AND target.not_before>clock_timestamp()
+        LIMIT 1",
+    )
+    .bind(scheduled_message)
+    .fetch_one(&fixture.pool)
+    .await
+    .unwrap();
+    let queue = wekeeper_api::distribution::south::adapter::postgres::shared_send_v2::Repository(
+        fixture.pool.clone(),
+    )
+    .device_queue(
+        &fixture.actor,
+        wekeeper_api::distribution::domain::shared_mobile::dispatch_records::DeviceQueueQuery {
+            item_id: Some(item),
+            all_waiting: Some(true),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(queue["waiting"][0]["interval_source"], "source_not_before");
+    assert_eq!(queue["waiting"][0]["eligible_after"], frozen_time);
+    fixture.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
 async fn all_phones_have_independent_tasks_but_upstream_counts_one_group() {
     let f = Fixture::new().await;
     let (devices, _) = devices_and_targets(&f, 3).await;
