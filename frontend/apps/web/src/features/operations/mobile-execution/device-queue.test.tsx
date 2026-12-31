@@ -54,8 +54,33 @@ it('keeps real phone occupancy visible and opens the deduplicated waiting target
   fireEvent.click(within(target).getByRole('button', { name: '查看投递详情' }))
   expect(await screen.findByText('投递详情')).toBeTruthy()
   expect(screen.getByText('计划重评')).toBeTruthy()
-  expect(screen.getByText('0 次')).toBeTruthy()
+  expect(screen.getByText('已用轮次')).toBeTruthy()
+  expect(screen.queryByText('本次等待消耗轮询')).toBeNull()
   expect(screen.getByRole('link', { name: '自动下发记录' }).getAttribute('href')).toBe('/admin?view=mobile-dispatch-records&intake=intake')
+})
+
+it('distinguishes a round waiting for recovery from an available phone', async () => {
+  const time = '2026-12-15T00:00:00Z'
+  const waiting = [{
+    item_id: 'item', task_id: 'task', attempt_id: 'attempt', accepted_at: time, position: 0,
+    business_unit_id: 'unit', business_unit_name: '甲单位', client_kind: 'wechat' as const, target_name: '接收群甲',
+    authorization_kind: 'manual' as const, reason: 'awaiting_round_deadline', evaluated_at: time,
+    next_retry_at: time, completed_rounds: 1, candidate_ids: ['phone'], intake_id: null, configuration_id: null,
+  }]
+  vi.mocked(dispatchRecords.deviceQueue).mockResolvedValue({
+    observed_at: time, has_more: false, waiting_targets: 1, device_count: 1, occupied_devices: 0, offline_devices: 0,
+    summary: { in_progress: 0, capacity_waiting: 0, business_waiting: 0 }, waiting: [],
+    devices: [{ id: 'phone', name: '手机 A', presence: 'online', occupancy: null, waiting_count: 1, waiting }],
+  })
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter>
+    <MobileDeviceQueue />
+  </MemoryRouter></QueryClientProvider>)
+
+  expect(await screen.findByText('在线 · 无执行占用')).toBeTruthy()
+  expect(screen.getByText('等待候选恢复')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '查看投递详情' }))
+  expect(await screen.findByText(/手机恢复后可提前重评/)).toBeTruthy()
+  expect(screen.queryByText('本次等待消耗轮询')).toBeNull()
 })
 
 it('shows and searches the full business unit name in the queue filter', async () => {
