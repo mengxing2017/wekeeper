@@ -110,6 +110,38 @@ it.each([
   expect(screen.getByText('计划重评')).toBeTruthy()
 })
 
+it('shows a vacant seat due for reevaluation separately from a business quota block', async () => {
+  const time = '2026-12-31T08:55:18Z'
+  const capacity = {
+    item_id: 'capacity', task_id: 'task', attempt_id: 'attempt', accepted_at: time, position: 0,
+    business_unit_id: 'unit', business_unit_name: '甲单位', client_kind: 'wecom' as const,
+    target_name: '企业微信目标', authorization_kind: 'source_route' as const, reason: 'device_capacity_wait',
+    evaluated_at: null, state_updated_at: time, capacity_recheck_pending: true, wait_detail: null,
+    eligible_after: null, interval_source: null, next_retry_at: time, completed_rounds: 0,
+    candidate_ids: ['phone', 'other-phone'], intake_id: null, configuration_id: null,
+  }
+  const quota = {
+    ...capacity, item_id: 'quota', target_name: '个人微信目标', client_kind: 'wechat' as const,
+    reason: 'quota_wait', capacity_recheck_pending: false,
+    wait_detail: { reason: 'quota_daily_exhausted' as const, scope: 'device' as const, policy: 'frozen' as const, eligible_after: time },
+  }
+  const waiting = [capacity, quota]
+  vi.mocked(dispatchRecords.deviceQueue).mockResolvedValue({
+    observed_at: time, has_more: false, waiting_targets: 2, device_count: 1, occupied_devices: 0, offline_devices: 0,
+    summary: { in_progress: 0, capacity_waiting: 1, business_waiting: 1 }, waiting,
+    devices: [{ id: 'phone', name: '手机 A', presence: 'online', occupancy: null, waiting_count: 2, waiting }],
+  })
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><MobileDeviceQueue /></MemoryRouter></QueryClientProvider>)
+  expect(await screen.findByText('手机已空闲，重评已到期')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '全部目标' }))
+  expect(await screen.findByText('有候选席位已空出，重评已到期')).toBeTruthy()
+  const quotaRow = screen.getByText('当日额度已用尽').closest('tr')!
+  fireEvent.click(within(quotaRow).getByRole('button', { name: '查看投递详情' }))
+  expect(await screen.findByText('受理时冻结的方案')).toBeTruthy()
+  expect(screen.getByText('该条件预计解除下限（额度不变时）')).toBeTruthy()
+  expect(screen.getByText('尚未完成评估')).toBeTruthy()
+})
+
 it('shows and searches the full business unit name in the queue filter', async () => {
   const name = '综合教育服务与协同调度管理平台 / 城东教育集团第一实验学校综合教学分校'
   vi.mocked(receivingUnits).mockResolvedValueOnce([{ id: 'long-unit', name }, { id: 'other-unit', name: '其他学校' }])
