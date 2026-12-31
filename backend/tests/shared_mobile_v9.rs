@@ -1548,6 +1548,73 @@ async fn pool_capacity_due(fixture: &Fixture) {
 
 #[tokio::test]
 #[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn recovered_singleton_joins_same_round_before_the_deadline_and_keeps_priority() {
+    let fixture = Fixture::new().await;
+    let older = pool_confirm_keyed(&fixture, vec![fixture.targets[0]], "recovery-older").await;
+    let older_item: Uuid = serde_json::from_value(older["items"][0]["id"].clone()).unwrap();
+    let (reason, deadline): (String, chrono::DateTime<chrono::Utc>) = sqlx::query_as(
+        "UPDATE mobile_v9_dispatch_state SET round_chargeable_ms=40000 WHERE item_id=$1 RETURNING reason,next_retry_at",
+    )
+    .bind(older_item)
+    .fetch_one(&fixture.pool)
+    .await
+    .unwrap();
+    assert_eq!(reason, "awaiting_round_deadline");
+    assert!(deadline > chrono::Utc::now() + chrono::Duration::minutes(4));
+
+    pool_ready(&fixture, fixture.device).await;
+    let younger = pool_confirm_keyed(&fixture, vec![fixture.targets[1]], "recovery-younger").await;
+    assert_eq!(
+        younger["items"][0]["dispatch"]["reason"],
+        "fairness_queue_wait"
+    );
+
+    let first = fixture.repo();
+    let second = fixture.repo();
+    let (left, right) = tokio::join!(first.reconcile_dispatch(), second.reconcile_dispatch());
+    left.unwrap();
+    right.unwrap();
+    fixture.repo().reconcile_dispatch().await.unwrap();
+
+    let (state, rounds, charged): (String, i32, i64) = sqlx::query_as(
+        "SELECT state,completed_rounds,round_chargeable_ms FROM mobile_v9_dispatch_state WHERE item_id=$1",
+    )
+    .bind(older_item)
+    .fetch_one(&fixture.pool)
+    .await
+    .unwrap();
+    assert_eq!((state.as_str(), rounds, charged), ("executing", 0, 40000));
+    let grants: i64 = sqlx::query_scalar("SELECT count(*) FROM mobile_execution_grants")
+        .fetch_one(&fixture.pool)
+        .await
+        .unwrap();
+    assert_eq!(grants, 1);
+    assert!(chrono::Utc::now() < deadline);
+    fixture.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
+async fn recovered_singleton_does_not_block_a_younger_target_while_the_older_is_not_due() {
+    let fixture = Fixture::new().await;
+    let older = pool_confirm_keyed(&fixture, vec![fixture.targets[0]], "interval-older").await;
+    let older_item: Uuid = serde_json::from_value(older["items"][0]["id"].clone()).unwrap();
+    sqlx::query("UPDATE mobile_v9_tasks SET next_eligible_at=clock_timestamp()+interval '2 minutes' WHERE id=(SELECT task_id FROM mobile_v9_task_items WHERE id=$1)")
+        .bind(older_item).execute(&fixture.pool).await.unwrap();
+
+    pool_ready(&fixture, fixture.device).await;
+    let younger = pool_confirm_keyed(&fixture, vec![fixture.targets[1]], "interval-younger").await;
+    fixture.repo().reconcile_dispatch().await.unwrap();
+    let detail = pool_detail(&fixture, &younger).await;
+    assert_eq!(detail["items"][0]["dispatch"]["state"], "executing");
+    let older_grants: i64 = sqlx::query_scalar("SELECT count(*) FROM mobile_execution_grants g JOIN mobile_v9_attempts a ON a.id=g.attempt_id WHERE a.item_id=$1")
+        .bind(older_item).fetch_one(&fixture.pool).await.unwrap();
+    assert_eq!(older_grants, 0);
+    fixture.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit isolated WEKEEPER_TEST_DATABASE_URL"]
 async fn failed_execution_waiting_for_another_phone_keeps_its_place_ahead_of_new_confirmations() {
     let fixture = Fixture::new().await;
     let replacement = pool_phone(&fixture, "Busy replacement").await;
