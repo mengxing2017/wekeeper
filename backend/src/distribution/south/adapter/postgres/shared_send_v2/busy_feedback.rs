@@ -81,6 +81,7 @@ pub(in crate::distribution::south::adapter::postgres) async fn reject(
         .bind(attempt).execute(&mut **tx).await?;
     sqlx::query("UPDATE mobile_v9_quota_reservations SET state='released' WHERE attempt_id=$1 AND state='reserved'")
         .bind(attempt).execute(&mut **tx).await?;
+    send_interval::refresh(tx, execution).await?;
     sqlx::query("INSERT INTO mobile_execution_slot_feedback(execution_id,device_id,blocked_until)
          SELECT id,device_id,clock_timestamp()+interval '600 seconds' FROM mobile_execution_grants
          WHERE id=$1 AND result_id IS NULL
@@ -152,6 +153,7 @@ pub(super) async fn record_contradiction(
     if contradiction.is_some() {
         sqlx::query("UPDATE mobile_v9_quota_reservations SET state='risk_held' WHERE attempt_id=(SELECT attempt_id FROM mobile_execution_grants WHERE id=$1) AND state='released'")
             .bind(execution).execute(&mut **tx).await?;
+        send_interval::refresh(tx, execution).await?;
         tracing::warn!(%execution, "execution feedback contradicts a recorded busy rejection");
     }
     Ok(contradiction.is_some())

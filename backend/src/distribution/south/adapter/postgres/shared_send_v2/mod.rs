@@ -29,6 +29,7 @@ mod readiness;
 pub mod records;
 mod resource_budgets;
 mod secrets;
+mod send_interval;
 mod task_queries;
 mod task_status;
 mod tasks;

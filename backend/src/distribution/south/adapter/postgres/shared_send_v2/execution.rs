@@ -203,13 +203,13 @@ pub(super) async fn grant(tx: &mut Tx<'_>, c: &Credential, v: GrantRequest) -> R
                     - 262144,
             "execution_delivery_too_large",
         )?;
-        sqlx::query("WITH clock AS MATERIALIZED (SELECT clock_timestamp() AS now) INSERT INTO mobile_execution_grants(id,attempt_id,device_id,credential_generation,kind,execute_before,result_credential_hash,envelope,assigned_at,result_deadline_at,receipt_deadline_at) SELECT $1,$2,$3,$4,'send',$5::text::timestamptz,$6,$7,now,now+make_interval(secs=>$8::int),now+make_interval(secs=>$9::int) FROM clock").bind(id).bind(aid).bind(c.device_id).bind(c.generation).bind(timing["execute_before"].as_str().ok_or(Error::Conflict)?).bind(hash(&secret)).bind(secrets::seal(&envelope).map_err(|_|Error::Policy("encryption_failed"))?).bind(policy.result_wait_seconds).bind(DELIVERY_RECEIPT_WAIT_SECONDS).execute(&mut **tx).await?;
+        sqlx::query("WITH clock AS MATERIALIZED (SELECT clock_timestamp() AS now) INSERT INTO mobile_execution_grants(id,attempt_id,device_id,credential_generation,kind,execute_before,result_credential_hash,envelope,assigned_at,result_deadline_at,receipt_deadline_at,task_interval_until) SELECT $1,$2,$3,$4,'send',$5::text::timestamptz,$6,$7,now,now+make_interval(secs=>$8::int),now+make_interval(secs=>$9::int),now+make_interval(secs=>greatest(1,($10::jsonb->>'between_targets_seconds')::int)) FROM clock").bind(id).bind(aid).bind(c.device_id).bind(c.generation).bind(timing["execute_before"].as_str().ok_or(Error::Conflict)?).bind(hash(&secret)).bind(secrets::seal(&envelope).map_err(|_|Error::Policy("encryption_failed"))?).bind(policy.result_wait_seconds).bind(DELIVERY_RECEIPT_WAIT_SECONDS).bind(&row["plan"]).execute(&mut **tx).await?;
         resource_budgets::record(tx, id, uid(&row["plan"], "binding_id")?).await?;
         sqlx::query("UPDATE mobile_v9_attempts SET state='leased',revision=revision+1 WHERE id=$1")
             .bind(aid)
             .execute(&mut **tx)
             .await?;
-        sqlx::query("UPDATE mobile_v9_tasks SET next_eligible_at=clock_timestamp()+make_interval(secs=>greatest(1,($2::jsonb->>'between_targets_seconds')::int)) WHERE id=$1").bind(uid(&row,"task_id")?).bind(&row["plan"]).execute(&mut **tx).await?;
+        send_interval::refresh(tx, id).await?;
         return Ok(envelope);
     }
     Ok(

@@ -584,8 +584,13 @@ pub(crate) async fn plans(
             };
             let mut individual = plan.clone();
             individual.targets = vec![target.clone()];
+            let delay_seconds = if channel == Channel::Mobile {
+                0
+            } else {
+                position * 30
+            };
             sqlx::query("INSERT INTO receiving_dispatch_targets(id,decision_id,message_id,channel,target_id,target,plan,expected_count,not_before) VALUES($1,$2,$3,$4,$5,$6,$7,$8,clock_timestamp()+make_interval(secs=>$9))")
-                .bind(Uuid::now_v7()).bind(decision_id).bind(message).bind(channel.as_str()).bind(target.id).bind(json!(target)).bind(json!(individual)).bind(count as i32).bind((position*30) as f64).execute(&mut **tx).await?;
+                .bind(Uuid::now_v7()).bind(decision_id).bind(message).bind(channel.as_str()).bind(target.id).bind(json!(target)).bind(json!(individual)).bind(count as i32).bind(delay_seconds as f64).execute(&mut **tx).await?;
         }
         if let Some(first) = targets.first() {
             let target_next = (c.target_selection_mode == SelectionMode::RoundRobin

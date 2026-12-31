@@ -9,6 +9,9 @@ pub(super) async fn attach(tx: &mut Tx<'_>, tasks: &mut [Value]) -> Result<()> {
     let risks: Vec<Uuid> = sqlx::query_scalar("SELECT DISTINCT i.task_id FROM mobile_v9_attempts a JOIN mobile_v9_task_items i ON i.id=a.item_id WHERE i.task_id=ANY($1) AND a.state='unknown'").bind(&ids).fetch_all(&mut **tx).await?;
     for task in tasks {
         let id = uid(task, "id")?;
+        task.as_object_mut()
+            .ok_or(Error::Conflict)?
+            .remove("initial_eligible_at");
         let targets: Vec<TaskTargetProgress> = rows
             .iter()
             .filter(|(task_id, _)| *task_id == id)
