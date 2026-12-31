@@ -642,13 +642,18 @@ async fn admin_list_http_pagination_and_message_authorization() {
         read(&app, protected, Some(&token), 200).await;
         read(&app, protected, None, 401).await;
     }
-    let configuration = read(&app, &protected_paths[1], Some(&token), 200).await;
+    let configuration_path = protected_paths[1].clone();
     let mut expected: Value = serde_json::from_str(include_str!(
         "../../api-contract/fixtures/source-route-configuration.json"
     ))
     .unwrap();
     expected["data"]["attributes"]["business_unit_id"] = serde_json::json!(f.unit);
-    assert_eq!(configuration, expected);
+    let mut disabled = expected.clone();
+    disabled["data"]["attributes"]["status"] = Value::from("disabled");
+    assert_eq!(
+        read(&app, &configuration_path, Some(&token), 200).await,
+        disabled
+    );
     let managers = format!("/api/v2/admin/source-routes/{}/managers", f.route);
     for method in ["GET", "PUT"] {
         let response = app
@@ -746,6 +751,19 @@ async fn admin_list_http_pagination_and_message_authorization() {
     // Seed at least two entries per related list to exercise SQL size and offset.
     let key = Uuid::new_v4().to_string();
     sqlx::query("INSERT INTO source_credentials(key_id,source_id,unit_name,encryption_version,status,valid_from,created_by) VALUES($1,$2,'pagination','v1','active',now(),$3)").bind(&key).bind(f.platform).bind(f.actor.id).execute(&f.pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO source_key_routes(key_id,route_id,source_id,status) VALUES($1,$2,$3,'active')",
+    )
+    .bind(&key)
+    .bind(&f.route)
+    .bind(f.platform)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        read(&app, &configuration_path, Some(&token), 200).await,
+        expected
+    );
     for n in 0..2 {
         let platform = Uuid::new_v4();
         sqlx::query("INSERT INTO source_callers(source_id) VALUES($1)")
